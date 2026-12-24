@@ -2,6 +2,36 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
+
+The code is on the branch `m0.3-spike-stage`. It uses Tauri 2.13.1 and Three.js 0.188.0.
+
+**Result: yes on Windows, slow on Linux under WSL, and macOS is not verified for now.** The pass mark,
+set before measuring, was 60 frames per second on the GTX 1650 and 30 on integrated graphics (STG-07).
+
+Measured full screen at 1920 x 1080 on the owner's laptop, plugged in. "Full detail" is 11 animated
+characters of about 15,000 triangles each in a room, about 250,000 triangles in all, with shadows.
+The simple shapes from the milestone were as fast or faster in every run.
+
+| Full detail, frames per second | Outlines off | Outlines on | Outlines on, no 60 limit |
+|---|---|---|---|
+| Windows, AMD integrated graphics | 60 | 60 | about 280 |
+| Windows, NVIDIA GTX 1650 | 60 | 60 | about 900 |
+| Linux in WSL2 | 4.7 | 4.8 | not measured |
+
+- **On Windows no frame took longer than 17.4 ms** in any of the runs with the normal 60 limit.
+- **Outlines can be on by default.** Without the limit they cost about 20 to 25% of the frame rate, so
+  they are still worth turning off on Low quality.
+- **Windows gives the app the integrated graphics** on this laptop, even when the page asks for the
+  faster GPU. That is fast enough, and leaves the GTX 1650 free.
+- **Linux in WSL appears to draw with the processor, not the GPU** (risk R1). Even the simple shapes
+  reached only 17. This is not a normal Linux computer, which was not tested. The owner accepts slow
+  3D on Linux; the simple view (STG-08) covers it.
+- WebKit reports the GPU as "Apple GPU" on Linux, so the app cannot use the name to detect slow 3D.
+  It has to measure the frame rate.
+- **Not measured:** speech bubbles, the chat column beside the stage, recording at the same time, and
+  weaker laptops.
+
 ## 2026-12-24: Spike S1, embedded Postgres (M0.2)
 
 The code is on the branch `m0.2-spike-postgres`. It uses Postgres 18.7.0 from
