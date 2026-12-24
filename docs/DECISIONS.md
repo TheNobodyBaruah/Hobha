@@ -2,23 +2,23 @@
 
 Newest first. Each entry says what was decided and why.
 
-## 2026-12-24: Spike S1, embedded Postgres (M0.2, macOS result pending)
+## 2026-12-24: Spike S1, embedded Postgres (M0.2)
 
 The code is on the branch `m0.2-spike-postgres`. It uses Postgres 18.7.0 from
 `theseus-rs/postgresql-binaries` and pgvector 0.8.7, which builds against it with no changes.
 
-**Result: yes on Windows and Linux.** After a forced kill during writes, every confirmed row was
+**Result: yes on Windows, macOS and Linux.** After a forced kill during writes, every confirmed row was
 still there and vector search worked, in every round of the final version. Power loss was not tested.
 
-| | Windows | Linux (WSL2) |
-|---|---|---|
-| First start, creating the database | 8 to 15 s | 1.1 to 1.3 s |
-| Normal start | 0.4 to 0.5 s | 0.13 s |
-| Start after Postgres was killed | 0.7 to 0.9 s | 0.4 to 0.6 s |
+| | Windows | Linux (WSL2) | macOS (GitHub, Apple Silicon) |
+|---|---|---|---|
+| First start, creating the database | 8 to 15 s | 1.1 to 1.3 s | 1.0 to 1.1 s |
+| Normal start | 0.4 to 0.5 s | 0.13 s | 0.13 to 0.15 s |
+| Start after Postgres was killed | 0.7 to 0.9 s | 0.4 to 0.6 s | 0.2 s |
+| Size unpacked (compressed) | 129 MB (50) | 117 MB (41) | 265 MB (89) |
 
-These are from the owner's computer. The same test passed twice each on GitHub's Windows and Linux
-machines. Unpacked, Postgres with pgvector is 129 MB on Windows and 117 MB on Linux (50 and 41 MB
-compressed).
+Windows and Linux were timed on the owner's computer, and the same test also passed on GitHub's
+machines. Intel Macs were not tested.
 
 What the real app must do:
 
