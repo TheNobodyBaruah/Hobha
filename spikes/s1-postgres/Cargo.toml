@@ -1,0 +1,15 @@
+# Spike S1 (M0.2). Throwaway code: this branch is not merged.
+[package]
+name = "s1-postgres"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+postgresql_embedded = { version = "=0.22.0", default-features = false, features = ["theseus", "tokio", "tls-rustls-ring"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["full"] }
+
+# Keeps this crate out of the main workspace.
+[workspace]

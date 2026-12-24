@@ -1,0 +1,25 @@
+name: Spike S1
+
+on:
+  push:
+    branches: [m0.2-spike-postgres]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: Postgres (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: bash spikes/s1-postgres/ci.sh "$RUNNER_TEMP"
+        shell: bash
