@@ -2,6 +2,34 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Saving conversations, in `hobha-store` (M1.2)
+
+- **The starting schema is the one in PRD section 8,** unchanged. It works on PostgreSQL 18.7 with
+  pgvector, and the tests check its rules there.
+- **Both stores use the rules in `hobha-domain`** to decide whether an event may come next, so they
+  cannot disagree with the running conversation or with each other. The same tests run on both.
+- **An event and everything it changes are saved in one transaction.** Two writers take turns, so an
+  event number is never used twice.
+- **The database tests are marked `ignored`** unless asked for, because they need a server. An ignored
+  test is visible in the results, where a skipped one would look like a pass. To run them:
+
+      docker compose up -d --wait
+      export HOBHA_DATABASE_URL=postgres://postgres:hobha@127.0.0.1:54329/hobha
+      cargo test -p hobha-store -- --include-ignored
+
+- **On GitHub they run on Linux only,** the one system there that can run containers. Windows and macOS
+  follow when Hobha starts its own database (M2.2).
+
+**New libraries:** `sqlx` (named in the PRD) and `tokio` (which it needs), `async-trait` (as in PRD
+section 9) and `thiserror`, which writes the routine code for error types. `sqlx` can check queries
+while compiling, but that needs a database for every build, so the tests check them instead.
+
+**Good to know**
+
+- Postgres keeps times to the microsecond, and Rust's clock can be finer.
+- Postgres refuses text containing the invisible "null" character. Text from models and from the user
+  must have it removed before saving (M1.3 and M1.4).
+
 ## 2026-12-24: The rules of a conversation, in `hobha-domain` (M1.1)
 
 **New libraries**

@@ -1,1 +1,92 @@
 //! Storage traits, Postgres queries and migrations.
+
+mod postgres;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use hobha_domain::{
+    AgentId, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
+    SessionKind,
+};
+use uuid::Uuid;
+
+pub use postgres::PgStore;
+
+/// Where conversations are kept. The app uses [`PgStore`]; tests can use the one in
+/// `hobha-testkit`, which keeps everything in memory.
+#[async_trait]
+pub trait EventStore: Send + Sync {
+    /// Saves a new draft and its first event, which it returns.
+    async fn create(&self, new: &NewSession) -> Result<Event, StoreError>;
+
+    /// Saves the next event, and everything it changes, in one step (ELM-04). If it is refused,
+    /// nothing is saved.
+    async fn append(&self, event: &Event) -> Result<(), StoreError>;
+
+    /// Every event so far, oldest first.
+    async fn events(&self, id: SessionId) -> Result<Vec<Event>, StoreError>;
+
+    /// The current state, without reading all the events.
+    async fn session(&self, id: SessionId) -> Result<Session, StoreError>;
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    pub id: SessionId,
+    pub kind: SessionKind,
+    /// For an after-talk, the conversation it follows.
+    pub parent: Option<SessionId>,
+    pub topic: String,
+    pub terms: String,
+    /// In seat order.
+    pub agents: Vec<NewAgent>,
+    pub at: DateTime<Utc>,
+}
+
+/// A copy of an agent's settings, so that editing the saved agent later changes nothing (AGT-04).
+#[derive(Debug, Clone)]
+pub struct NewAgent {
+    pub id: AgentId,
+    pub role: Role,
+    pub name: String,
+    pub avatar_id: String,
+    pub system_prompt: String,
+    pub provider: Option<Uuid>,
+    pub model: String,
+}
+
+impl NewSession {
+    /// The event that begins the conversation's log.
+    #[must_use]
+    pub fn first_event(&self) -> Event {
+        let participants = self.agents.iter().map(|agent| Participant {
+            id: agent.id,
+            role: agent.role,
+        });
+        Event {
+            session: self.id,
+            seq: Seq::FIRST,
+            at: self.at,
+            payload: EventPayload::SessionCreated {
+                kind: self.kind,
+                participants: participants.collect(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("there is no such conversation")]
+    NotFound,
+    /// The rules in `hobha-domain` do not allow this event next.
+    #[error("this event cannot come next: {0:?}")]
+    Refused(ReplayError),
+    /// HIST-05.
+    #[error("another conversation is already running")]
+    AnotherIsRunning,
+    #[error("saved data cannot be read: {0}")]
+    Damaged(#[from] serde_json::Error),
+    #[error("the database failed: {0}")]
+    Database(#[from] sqlx::Error),
+}
