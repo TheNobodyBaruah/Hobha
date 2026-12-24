@@ -1,0 +1,10 @@
+[package]
+name = "hobha-orchestrator"
+description = "The session actor, floor policies, timer and after-talks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
