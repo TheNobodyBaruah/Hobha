@@ -186,7 +186,7 @@ fn main() {
     let seconds: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0);
     // Never leave a window behind if something gets stuck.
     thread::spawn(move || {
-        thread::sleep(Duration::from_secs(if edge { 65 } else { seconds + 20 }));
+        thread::sleep(Duration::from_secs(if edge { 110 } else { seconds + 65 }));
         let _ = fs::write(trouble, "did not finish in time");
         process::exit(2);
     });

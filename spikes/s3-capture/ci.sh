@@ -9,11 +9,18 @@ npm ci --no-audit --no-fund && npm run build && cargo build --release --locked |
 export S3_LIGHT=1
 tools=$(dirname "$(command -v ffmpeg)")
 failed=0
-for run in "main 15" "edge 0"; do
-  set -- $run
+record() { # NAME SCENARIO SECONDS
   echo "== $1"
-  target/release/s3-capture "$work/$1" pinray "$encoder" "$tools/ffmpeg" "$1" "$2" || failed=1
+  target/release/s3-capture "$work/$1" pinray "$encoder" "$tools/ffmpeg" "$2" "$3" || failed=1
   tail -n 30 "$work/$1/trace.txt" "$work/$1/ffmpeg.log"
   python3 analyse.py "$work/$1" "$tools" || failed=1
-done
+}
+record main main 15
+record edge edge 0
+if [ "$(uname)" = Linux ]; then
+  # Normal desktops draw windows through a compositor. Does that keep a window on top out of the recording?
+  picom --backend xrender &
+  sleep 2
+  record edge-compositor edge 0
+fi
 exit $failed
