@@ -12,11 +12,15 @@ publish = false
 # One version of each library for the whole project.
 [workspace.dependencies]
 hobha-domain = { path = "crates/hobha-domain" }
+hobha-llm = { path = "crates/hobha-llm" }
 hobha-store = { path = "crates/hobha-store" }
 hobha-testkit = { path = "crates/hobha-testkit" }
 
+async-stream = "0.3.6"
 async-trait = "0.1.92"
 chrono = { version = "0.4.46", default-features = false, features = ["serde"] }
+futures = "0.3.34"
+reqwest = { version = "0.13.5", features = ["json", "stream"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }

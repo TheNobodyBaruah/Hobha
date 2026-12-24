@@ -2,6 +2,39 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Talking to models, in `hobha-llm` (M1.3)
+
+- **The first real provider is NVIDIA NIM with `thinkingmachines/inkling-2-small`** (the owner's choice).
+  It uses the OpenAI-compatible adapter, which also covers Ollama and OpenRouter.
+- **`hobha-llm` does not depend on `hobha-domain`.** PRD section 4 says that libraries build on the
+  domain, but also that this one must not mention conversations. Keeping it separate satisfies the
+  second rule, so other projects can use it.
+- **Thoughts and text are different kinds of item** (THK-03), so a thought cannot end up in a message by
+  accident.
+
+**What NVIDIA's API description says about this model** (read on 2026-12-24)
+
+- Thinking is set with `reasoning_effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.
+  The PRD expected chat template settings. NVIDIA calls the setting "a hint", so whether `none` really
+  turns thinking off has to be tested.
+- Thoughts arrive in `reasoning_content`. The reply limit includes them.
+- It can read about 1 million tokens. The free trial allows up to 40 requests a minute and 10,000 a day.
+- The trial logs its use, and asks people not to send confidential or personal information. The app must
+  say so (SEC-08).
+
+**Keeping the key safe (SEC-01)**
+
+- A key cannot be printed or saved by accident, and is removed from any error message that repeats it.
+- It is only sent over an encrypted connection, or to this computer. Redirects are not followed.
+- Until the keychain is added, the `try_model` example reads the key from the terminal it runs in.
+  Nothing stores it.
+
+**New libraries:** `reqwest` (named in the PRD), `futures` for replies that arrive in pieces, and
+`async-stream`, which makes producing them readable.
+
+**Left for later:** tool calls (M5.1), data a provider needs back (M3.1), and the list of what each model
+can do (M3.2). The test reply was written by hand from NVIDIA's description, not recorded.
+
 ## 2026-12-24: Saving conversations, in `hobha-store` (M1.2)
 
 - **The starting schema is the one in PRD section 8,** unchanged. It works on PostgreSQL 18.7 with
@@ -34,7 +67,7 @@ while compiling, but that needs a database for every build, so the tests check t
   says which of the parent's agents it is with. Both belong to M6.3, with a new migration if needed.
 - Postgres keeps times to the microsecond, and Rust's clock can be finer.
 - Postgres refuses text containing the invisible "null" character. Text from models and from the user
-  must have it removed before saving (M1.3 and M1.4).
+  must have it removed before saving. `hobha-llm` does this for models; M1.4 does it for the user.
 
 ## 2026-12-24: The rules of a conversation, in `hobha-domain` (M1.1)
 

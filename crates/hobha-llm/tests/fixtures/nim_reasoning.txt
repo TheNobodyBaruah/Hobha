@@ -1,0 +1,16 @@
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":null},"finish_reason":null}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"reasoning_content":"The user likes "}}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"reasoning_content":"tea."}}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"content":"Tea \ud83c\udf75 is "}}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"content":"better, नमस्ते."}}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}]}
+
+data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"thinkingmachines/inkling-2-small","choices":[],"usage":{"prompt_tokens":21,"completion_tokens":34,"total_tokens":55}}
+
+data: [DONE]
+
