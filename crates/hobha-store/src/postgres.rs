@@ -49,7 +49,11 @@ impl EventStore for PgStore {
         .bind(&new.terms)
         .bind(new.at)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|error| match constraint(&error) {
+            Some("sessions_pkey") => StoreError::AlreadyExists,
+            _ => error.into(),
+        })?;
         for (seat, agent) in (0_i16..).zip(&new.agents) {
             sqlx::query(
                 "INSERT INTO session_agents

@@ -90,6 +90,15 @@ impl Session {
                 found: event.seq,
             });
         }
+        // Ended is final. While it is ending, words that were cut off are still saved.
+        if self.status == SessionStatus::Ended {
+            return Err(self.impossible_change());
+        }
+        if let Some(agent) = event.payload.agent()
+            && self.seat(agent).is_none()
+        {
+            return Err(ReplayError::AgentCannotDoThis(agent));
+        }
         match &event.payload {
             EventPayload::SessionCreated { .. } => return Err(ReplayError::CreatedMustComeFirst),
             EventPayload::SessionStarted {} => {

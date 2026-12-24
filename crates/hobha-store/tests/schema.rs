@@ -112,13 +112,23 @@ async fn prd_8_an_aftertalk_can_run_beside_a_conversation() {
     with_database(async |url| {
         let store = PgStore::open(&url).await.unwrap();
         let parent = store.create(&draft(2)).await.unwrap().session;
+        let reason = EndReason::UserStopped;
+        for payload in [
+            EventPayload::SessionStarted {},
+            EventPayload::SessionEnding { reason },
+            EventPayload::SessionEnded {},
+        ] {
+            add(&store, parent, payload).await.unwrap();
+        }
         let mut aftertalk = draft(1);
         aftertalk.kind = SessionKind::Aftertalk;
         aftertalk.parent = Some(parent);
         store.create(&aftertalk).await.unwrap();
-        for id in [parent, aftertalk.id] {
-            let started = EventPayload::SessionStarted {};
-            add(&store, id, started).await.unwrap();
+        let other = store.create(&draft(2)).await.unwrap().session;
+        for id in [other, aftertalk.id] {
+            add(&store, id, EventPayload::SessionStarted {})
+                .await
+                .unwrap();
         }
     })
     .await;

@@ -79,6 +79,8 @@ impl NewSession {
 pub enum StoreError {
     #[error("there is no such conversation")]
     NotFound,
+    #[error("a conversation with this id already exists")]
+    AlreadyExists,
     /// The rules in `hobha-domain` do not allow this event next.
     #[error("this event cannot come next: {0:?}")]
     Refused(ReplayError),

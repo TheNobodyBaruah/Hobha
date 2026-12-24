@@ -42,6 +42,9 @@ on_both_stores! {
     elm_04_a_shot_changes_both_agents_together
     elm_04_a_refused_shot_saves_nothing
     an_unknown_conversation_is_not_found
+    hist_03_nothing_is_added_after_the_end
+    prd_5_3_an_event_from_an_unknown_agent_is_refused
+    an_id_is_used_only_once
 }
 
 type Store = Arc<dyn EventStore>;
@@ -218,4 +221,38 @@ async fn an_unknown_conversation_is_not_found(store: Store) {
         payload: EventPayload::SessionStarted {},
     };
     assert!(store.append(&event).await.is_err_and(not_found));
+}
+
+async fn hist_03_nothing_is_added_after_the_end(store: Store) {
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    let reason = EndReason::UserStopped;
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::SessionEnding { reason },
+        EventPayload::SessionEnded {},
+    ] {
+        add(&*store, new.id, payload).await.unwrap();
+    }
+    let late = add(&*store, new.id, message(Author::User, "Wait!")).await;
+    assert!(matches!(late, Err(StoreError::Refused(_))));
+    assert_eq!(store.events(new.id).await.unwrap().len(), 4);
+}
+
+async fn prd_5_3_an_event_from_an_unknown_agent_is_refused(store: Store) {
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    let stranger = draft(1).agents[0].id;
+    let result = add(&*store, new.id, message(Author::Agent(stranger), "Hello")).await;
+    assert!(matches!(result, Err(StoreError::Refused(_))));
+}
+
+async fn an_id_is_used_only_once(store: Store) {
+    let first = draft(2);
+    let saved = store.create(&first).await.unwrap();
+    let mut second = draft(3);
+    second.id = first.id;
+    let result = store.create(&second).await;
+    assert!(matches!(result, Err(StoreError::AlreadyExists)));
+    assert_eq!(store.events(first.id).await.unwrap(), [saved]);
 }

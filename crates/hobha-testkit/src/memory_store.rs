@@ -24,6 +24,9 @@ impl EventStore for MemoryStore {
         let events = vec![first.clone()];
         let session = Session::replay(&events).map_err(StoreError::Refused)?;
         let mut saved = self.saved.lock().unwrap();
+        if saved.contains_key(&new.id) {
+            return Err(StoreError::AlreadyExists);
+        }
         saved.insert(new.id, Saved { session, events });
         Ok(first)
     }

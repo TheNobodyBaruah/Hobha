@@ -6,8 +6,12 @@ Newest first. Each entry says what was decided and why.
 
 - **The starting schema is the one in PRD section 8,** unchanged. It works on PostgreSQL 18.7 with
   pgvector, and the tests check its rules there.
-- **Both stores use the rules in `hobha-domain`** to decide whether an event may come next, so they
-  cannot disagree with the running conversation or with each other. The same tests run on both.
+- **Both stores use the rules in `hobha-domain`** to decide whether an event may come next, so on that
+  they agree with the running conversation and with each other. The same tests run on both.
+- **Nothing can be added to an ended conversation** (HIST-03). While it is `ending`, words that were cut
+  off are still saved.
+- **Only Postgres checks a new conversation's seats:** at most 10, no avatar twice, one moderator, and a
+  parent that exists. The in-memory store does not.
 - **An event and everything it changes are saved in one transaction.** Two writers take turns, so an
   event number is never used twice.
 - **The database tests are marked `ignored`** unless asked for, because they need a server. An ignored
@@ -26,6 +30,8 @@ while compiling, but that needs a database for every build, so the tests check t
 
 **Good to know**
 
+- `create` does not yet check that an after-talk has one agent and an ended parent, and nothing stored
+  says which of the parent's agents it is with. Both belong to M6.3, with a new migration if needed.
 - Postgres keeps times to the microsecond, and Rust's clock can be finer.
 - Postgres refuses text containing the invisible "null" character. Text from models and from the user
   must have it removed before saving (M1.3 and M1.4).
