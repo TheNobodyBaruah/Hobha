@@ -1,0 +1,10 @@
+[package]
+name = "hobha-llm"
+description = "The chat provider trait and the adapters for each model provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

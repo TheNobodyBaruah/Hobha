@@ -1,0 +1,10 @@
+[package]
+name = "hobha-ingest"
+description = "Turns PDF, DOCX, HTML, Markdown and text files into plain text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
