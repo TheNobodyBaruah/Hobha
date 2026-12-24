@@ -16,11 +16,14 @@ still there and vector search worked, in every round of the final version. Power
 | Normal start | 0.4 to 0.5 s | 0.13 s |
 | Start after Postgres was killed | 0.7 to 0.9 s | 0.4 to 0.6 s |
 
-Unpacked, Postgres with pgvector is 117 MB on Linux (41 MB compressed).
+These are from the owner's computer. The same test passed twice each on GitHub's Windows and Linux
+machines. Unpacked, Postgres with pgvector is 129 MB on Windows and 117 MB on Linux (50 and 41 MB
+compressed).
 
 What the real app must do:
 
-- **Start Postgres with `pg_ctl`, not with `postgresql_embedded` 0.22 (proposal, changes PRD 4.3).**
+- **Start Postgres with `pg_ctl`, not with `postgresql_embedded` 0.22.** The owner approved this
+  change to PRD 4.3.
   The crate always passes `-F`, which turns off the protection against power loss. It also keeps
   the log inside the data folder, which made recovery on Windows take 33 s. Neither can be changed
   through its settings, although `-c fsync=on` does override the first.
