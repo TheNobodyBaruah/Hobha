@@ -8,8 +8,13 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures.workspace = true
 hobha-domain.workspace = true
+hobha-llm.workspace = true
 hobha-store.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true
