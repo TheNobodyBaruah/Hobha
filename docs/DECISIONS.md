@@ -2,6 +2,148 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: The owner's wishes for the stage (for Phase 4)
+
+After watching the S3 recording, where every character is the same shape in another colour:
+
+- **Every avatar must be unique, not only a different colour.** AGT-03, STG-12 and the cast in PRD
+  section 7.8 already ask for this in the finished creatures. It now applies to the simple placeholder
+  characters of M4.2 too: each gets its own ears, head and tail shape from its cast entry.
+- **Optional: some objects in the room, so it feels lived in.** STG-01 asks only for a simple
+  background. Consider it after the P0 stage work, within the triangle budget and STG-07.
+
+## 2026-12-24: Spike S3, recording the app window (M0.4)
+
+The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
+scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
+
+**Result: yes on Windows and on Linux with X11, using `pinray` 0.2.9 restarted at each resize. macOS is
+not verified for now.** The pass marks, set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+
+| Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
+|---|---|---|---|---|
+| **`pinray`** | 60 s | 100% | 75 to 98 ms, no drift | 60 fps |
+| `windows-capture` 2.0.1 | 60 s | 99.8% | 86 to 111 ms, no drift | 60 fps |
+| `xcap` 0.11, repeated screenshots | 10 s | 98.3% | 93 to 123 ms | 60 fps |
+
+- **Why `pinray`:** it met every mark and covers Windows, macOS and Linux. `xcap` can only stream a
+  whole monitor, which REC-01 rules out as the default. `scap` is a beta with no changes since August
+  2025, so it was not tried.
+- **Risk:** `pinray` is six months old and mostly one person's work. Pin the exact version and keep it
+  behind the `WindowCapture` trait (R3). On Windows, `windows-capture` is a tested replacement.
+- **Resizing:** `pinray` keeps the old picture size, so a larger window is cropped and a smaller one
+  shows old edges. Starting a new capture session at each resize fixed both.
+- **Only our window is recorded.** Another window on top of it never appeared. A minimised window
+  records its last picture, and the sound carries on.
+- **Sound and picture:** the picture is a steady 80 to 90 ms late. That is inside the 100 ms limit in
+  PRD section 12, but the owner noticed it when watching. Delaying the sound by 90 ms in a copy of the
+  recording brought the usual gap to about 0. The recorder should do this while recording, with the
+  delay measured on each system.
+- **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
+- **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
+  instead of waiting for it.
+
+Encoders, all H.264 at 8 Mbit/s on the owner's laptop:
+
+| Encoder | Works | Processor use, in cores |
+|---|---|---|
+| `h264_amf` (AMD) | yes | 0.6 |
+| `h264_mf` (built into Windows) | yes | 1.0 |
+| `libopenh264` (software) | yes | 0.9 |
+| `h264_nvenc` (NVIDIA) | no, it needs a newer graphics driver | |
+
+- **Try the graphics card's encoder first and fall back to `h264_mf`,** which needs no particular card.
+- `h264_mf` and `h264_amf` do not label the colour standard, which made red look dull. Adding
+  `-bsf:v h264_metadata` with the BT.709 values fixed it.
+- **Not tested:** recordings longer than a minute, recording with live streaming, real voices, and
+  protected pages (LIV-06).
+
+**Linux (X11), on GitHub's machine: `pinray` works.** That machine has no graphics card, so the page
+skipped the 3D, and these numbers do not show how fast a real computer would be.
+
+- 15 seconds at 1080p: 91% new pictures, below the 98% mark on this slow machine. The picture was 54 to
+  91 ms behind the sound.
+- Every window size recorded correctly.
+- Minimising ends the capture with an error. Trying again until the window returns fixed it, so the app
+  must do the same.
+- With a compositor, which most desktops have, another window on top never appeared. Without one, the
+  covered window recorded as solid black.
+- ffmpeg first studied its input for several seconds, which froze the start of the recording.
+  `-probesize 32 -analyzeduration 0` before each input fixed it.
+- **Not tested on Linux:** Wayland, which most new desktops use, and the 3D while recording.
+
+**macOS: not verified for now.** One run on GitHub's Mac (macOS 26, Apple chip, no 3D) showed that
+`pinray` captures the window and that another window on top stays out of the recording. It also showed
+problems to settle on the owner's Mac before Phase 8:
+
+- In full screen the test could not read the clock in the recording, and the cause is not known.
+- While another window covered ours, the page stopped, so the recording froze. Turning off Tauri's
+  `background_throttling` is the likely fix, not confirmed.
+- After shrinking the window the picture was wrong. The capture was not restarted at the resize in
+  that run, which is what fixed the same problem on Windows.
+- The user must allow screen recording in the system settings, which GitHub's machine did not ask for.
+
+
+## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
+
+The code is on the branch `m0.3-spike-stage`. It uses Tauri 2.13.1 and Three.js 0.188.0.
+
+**Result: yes on Windows, slow on Linux under WSL, and macOS is not verified for now.** The pass mark,
+set before measuring, was 60 frames per second on the GTX 1650 and 30 on integrated graphics (STG-07).
+
+Measured full screen at 1920 x 1080 on the owner's laptop, plugged in. "Full detail" is 11 animated
+characters of about 15,000 triangles each in a room, about 250,000 triangles in all, with shadows.
+The simple shapes from the milestone were as fast or faster in every run.
+
+| Full detail, frames per second | Outlines off | Outlines on | Outlines on, no 60 limit |
+|---|---|---|---|
+| Windows, AMD integrated graphics | 60 | 60 | about 280 |
+| Windows, NVIDIA GTX 1650 | 60 | 60 | about 900 |
+| Linux in WSL2 | 4.7 | 4.8 | not measured |
+
+- **On Windows no frame took longer than 17.4 ms** in any of the runs with the normal 60 limit.
+- **Outlines can be on by default.** Without the limit they cost about 20 to 25% of the frame rate, so
+  they are still worth turning off on Low quality.
+- **Windows gives the app the integrated graphics** on this laptop, even when the page asks for the
+  faster GPU. That is fast enough, and leaves the GTX 1650 free.
+- **Linux in WSL appears to draw with the processor, not the GPU** (risk R1). Even the simple shapes
+  reached only 17. This is not a normal Linux computer, which was not tested. The owner accepts slow
+  3D on Linux; the simple view (STG-08) covers it.
+- WebKit reports the GPU as "Apple GPU" on Linux, so the app cannot use the name to detect slow 3D.
+  It has to measure the frame rate.
+- **Not measured:** speech bubbles, the chat column beside the stage, recording at the same time, and
+  weaker laptops.
+
+## 2026-12-24: Spike S1, embedded Postgres (M0.2)
+
+The code is on the branch `m0.2-spike-postgres`. It uses Postgres 18.7.0 from
+`theseus-rs/postgresql-binaries` and pgvector 0.8.7, which builds against it with no changes.
+
+**Result: yes on Windows, macOS and Linux.** After a forced kill during writes, every confirmed row was
+still there and vector search worked, in every round of the final version. Power loss was not tested.
+
+| | Windows | Linux (WSL2) | macOS (GitHub, Apple Silicon) |
+|---|---|---|---|
+| First start, creating the database | 8 to 15 s | 1.1 to 1.3 s | 1.0 to 1.1 s |
+| Normal start | 0.4 to 0.5 s | 0.13 s | 0.13 to 0.15 s |
+| Start after Postgres was killed | 0.7 to 0.9 s | 0.4 to 0.6 s | 0.2 s |
+| Size unpacked (compressed) | 129 MB (50) | 117 MB (41) | 265 MB (89) |
+
+Windows and Linux were timed on the owner's computer, and the same test also passed on GitHub's
+machines. Intel Macs were not tested.
+
+What the real app must do:
+
+- **Start Postgres with `pg_ctl`, not with `postgresql_embedded` 0.22.** The owner approved this
+  change to PRD 4.3.
+  The crate always passes `-F`, which turns off the protection against power loss. It also keeps
+  the log inside the data folder, which made recovery on Windows take 33 s. Neither can be changed
+  through its settings, although `-c fsync=on` does override the first.
+- **Expect Postgres to outlive a killed app.** The next start has to find it and stop it.
+- **Do not trust `postmaster.pid` or "started".** A process killed a moment ago can still look alive,
+  and Postgres can refuse connections (code `57P03`) while it recovers. Retry both.
+- **Build pgvector with `OPTFLAGS=`**, or it may use instructions other people's processors lack.
+
 ## 2026-12-24: Workspace and CI (M0.1)
 
 - **Platforms.** The owner wants Hobha built for Windows, macOS and Linux, so CI checks all three on

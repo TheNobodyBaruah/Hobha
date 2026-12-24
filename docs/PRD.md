@@ -190,7 +190,7 @@ hobha/
 
 A desktop user should not have to install a database. Support two modes:
 
-- **Managed (default for installed builds).** The app starts its own Postgres with the `postgresql_embedded` crate, on loopback, a random free port and a generated password held in the keychain. Data lives in the app data folder. The app shuts it down cleanly on exit and recovers from a crash on the next start. pgvector is not part of the stock binaries, so CI must build it for each target OS against the same major Postgres version and ship it.
+- **Managed (default for installed builds).** The app starts its own Postgres with Postgres's `pg_ctl` tool (not the `postgresql_embedded` crate; see spike S1 in `docs/DECISIONS.md`), on loopback, a random free port and a generated password held in the keychain. Data lives in the app data folder. The app shuts it down cleanly on exit and recovers from a crash on the next start. pgvector is not part of the stock binaries, so CI must build it for each target OS against the same major Postgres version and ship it.
 - **External (default for development).** If `HOBHA_DATABASE_URL` is set, use that server. Development uses the `pgvector/pgvector:pg18-trixie` container.
 
 Both modes run the same migrations and the same test suite. Spike S1 proves managed mode before anything depends on it. If S1 fails, `pglite-oxide` (embedded Postgres with pgvector included) is the fallback to evaluate; its concurrency limits need testing first.
