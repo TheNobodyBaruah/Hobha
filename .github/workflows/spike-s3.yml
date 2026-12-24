@@ -1,0 +1,39 @@
+name: Spike S3
+
+on:
+  push:
+    branches: [m0.4-spike-capture]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libpipewire-0.3-dev clang ffmpeg xvfb openbox
+      - name: Install ffmpeg
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Record on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -s "-screen 0 1920x1080x24" bash -c 'openbox & sleep 1; bash spikes/s3-capture/ci.sh "$RUNNER_TEMP"'
+        env:
+          GDK_BACKEND: x11
+      - name: Record on macOS
+        if: runner.os == 'macOS'
+        run: bash spikes/s3-capture/ci.sh "$RUNNER_TEMP"

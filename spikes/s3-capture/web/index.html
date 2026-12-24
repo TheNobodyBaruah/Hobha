@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>S3</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #222; overflow: hidden; }
+  #stage { width: 100vw; height: 100vh; display: block; }
+  /* The time, as 24 black or white blocks across the top. analyse.py reads it back from the video. */
+  #code { position: fixed; left: 0; top: 0; width: 100vw; height: 2.6vh; image-rendering: pixelated; }
+  /* A known colour, to notice swapped red and blue. */
+  #red { position: fixed; left: 0; bottom: 0; width: 5vw; height: 8vh; background: #ff0000; }
+  #flash { position: fixed; right: 2vw; top: 5vh; width: 5vh; height: 5vh; border-radius: 50%; background: #fff; border: 2px solid #222; visibility: hidden; }
+  p { position: fixed; left: 2vw; top: 4vh; margin: 0; color: #222; font: 2vh sans-serif; }
+</style>
+<canvas id="stage"></canvas>
+<canvas id="code" width="24" height="1"></canvas>
+<div id="red"></div>
+<div id="flash"></div>
+<p>Hobha recording test. Please do not touch the computer. It closes by itself.</p>
+<script src="main.js"></script>
