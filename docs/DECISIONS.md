@@ -2,10 +2,24 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Rules the PRD left open (for Phases 1, 6 and 8)
+
+The owner agreed to all five.
+
+- **`pinray` records the window**, although it is young and mostly one person's work (R3).
+- **A crash while a conversation is `ending`:** finish ending it at the next start. PRD section 5.1 only
+  covers a crash while it is `running`.
+- **An after-talk never becomes `ended`**, because `ended` is final (5.1) and an after-talk can be
+  continued later (AFT-05).
+- **A round** is complete when every active agent has had one turn. ELM-11 uses the word without
+  defining it.
+- **A shot is refused** when the conversation is not `running`, or when the maximum number of shots has
+  been reached (ELM-11). The example code in the PRD leaves out both checks.
+
 ## 2026-12-24: Phase 0 results (M0.5)
 
-Each spike has its own entry below, with the numbers. The spike code stays on its own branch and is not
-merged.
+Each spike has its own entry below, with the numbers. The spike code is thrown away, as the PRD
+says. It reached `main` with pull request 2 and was removed again; it remains on its own branches.
 
 | Spike | Windows | Linux | macOS | Chosen |
 |---|---|---|---|---|
@@ -36,8 +50,8 @@ The code is on the branch `m0.4-spike-capture`. A Tauri window records itself wh
 scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
 
 **Result: yes on Windows, using `pinray` 0.2.9 restarted at each resize. It also works on Linux with X11
-and a compositor, but its speed there is not proven. macOS is not verified for now.** The pass marks, set before
-measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+and a compositor, but its speed there is not proven. macOS is not verified for now.** The pass marks,
+set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
 
 | Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
 |---|---|---|---|---|
@@ -56,8 +70,8 @@ measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at
   records its last picture, and the sound carries on.
 - **Sound and picture:** the picture is a steady 80 to 90 ms late. That is inside the 100 ms limit in
   PRD section 12, but the owner noticed it when watching. Delaying the sound by 90 ms in a copy of the
-  recording brought the usual gap to about 0, and the owner confirmed that it looks right. The recorder should do this while recording, with the
-  delay measured on each system.
+  recording brought the usual gap to about 0, and the owner confirmed that it looks right. The recorder
+  should do this while recording, with the delay measured on each system.
 - **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
 - **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
   instead of waiting for it.
