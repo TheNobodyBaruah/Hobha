@@ -5,7 +5,8 @@ Newest first. Each entry says what was decided and why.
 ## 2026-12-24: Talking to models, in `hobha-llm` (M1.3)
 
 - **The first real provider is NVIDIA NIM with `thinkingmachines/inkling-2-small`** (the owner's choice).
-  It uses the OpenAI-compatible adapter, which also covers Ollama and OpenRouter.
+  It uses the OpenAI-compatible adapter. That should also work with Ollama and OpenRouter, but it is
+  not tested with them: some services send thoughts under another name. Check in M3.1.
 - **`hobha-llm` does not depend on `hobha-domain`.** PRD section 4 says that libraries build on the
   domain, but also that this one must not mention conversations. Keeping it separate satisfies the
   second rule, so other projects can use it.
