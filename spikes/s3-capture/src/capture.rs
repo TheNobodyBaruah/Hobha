@@ -49,7 +49,17 @@ impl Shared {
 pub fn start(crate_name: &str, window: isize, shared: Arc<Shared>) -> JoinHandle<()> {
     let run: fn(isize, &Arc<Shared>) -> Result<(), String> = match crate_name {
         "pinray" => |window, shared| pinray(window, shared, false),
-        "pinray-restart" => |window, shared| pinray(window, shared, true),
+        "pinray-restart" => |window, shared| {
+            // A minimised window can end the capture, so try again until told to stop.
+            while let Err(error) = pinray(window, shared, true) {
+                shared.note(format!("capture restarted: {error}"));
+                thread::sleep(Duration::from_millis(250));
+                if shared.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            Ok(())
+        },
         #[cfg(windows)]
         "windows-capture" => windows_capture::run,
         #[cfg(windows)]
@@ -77,6 +87,7 @@ fn pinray(window: isize, shared: &Arc<Shared>, restart_on_resize: bool) -> Resul
     } else {
         format!("window:{window}")
     };
+    let mut last_size = (0, 0);
     while !shared.stop.load(Ordering::Relaxed) {
         let mut session = CaptureSession::builder()
             .backend_preference(backend)
@@ -95,6 +106,10 @@ fn pinray(window: isize, shared: &Arc<Shared>, restart_on_resize: bool) -> Resul
                 Ok(CaptureEvent::Video(frame)) => {
                     let bgra = frame.to_tight_bytes().ok_or("frame is not in memory")?;
                     let (width, height) = (frame.width as usize, frame.height as usize);
+                    if last_size != (width, height) {
+                        last_size = (width, height);
+                        crate::trace(&format!("pictures are now {width}x{height}"));
+                    }
                     shared.latest.put(Picture {
                         width,
                         height,

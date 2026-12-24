@@ -69,8 +69,11 @@ pub fn record(
             "-benchmark",
             "-y",
         ])
+        // Start at once: we state the formats, so ffmpeg need not study the input first.
+        .args(["-probesize", "32", "-analyzeduration", "0"])
         .args(["-f", "rawvideo", "-pixel_format", "bgra"])
         .args(["-video_size", &size, "-framerate", "30", "-i", "pipe:0"])
+        .args(["-probesize", "32", "-analyzeduration", "0"])
         .args(["-f", "s16le", "-ar", "48000", "-ch_layout", "stereo"])
         .args(["-i", &sound_address, "-map", "0:v", "-map", "1:a"])
         .args([

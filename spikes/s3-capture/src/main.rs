@@ -126,7 +126,11 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         }
     });
     let id = window_id(window);
-    trace("found the window id");
+    trace(&format!(
+        "found the window id; window {:?}, screen {:?}",
+        window.inner_size().unwrap(),
+        window.current_monitor().unwrap().map(|m| *m.size())
+    ));
     let capture = capture::start(crate_name, id, shared.clone());
     let deadline = Instant::now() + Duration::from_secs(5);
     while shared.latest.get().0 == 0 && Instant::now() < deadline {
@@ -205,6 +209,8 @@ fn main() {
                 } else {
                     ""
                 })
+                // Keep the page moving while another window covers it (macOS pauses it).
+                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .data_directory(profile);
             let window = builder.build()?;
             if edge {

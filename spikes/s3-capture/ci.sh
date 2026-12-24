@@ -11,7 +11,7 @@ tools=$(dirname "$(command -v ffmpeg)")
 failed=0
 record() { # NAME SCENARIO SECONDS
   echo "== $1"
-  target/release/s3-capture "$work/$1" pinray "$encoder" "$tools/ffmpeg" "$2" "$3" || failed=1
+  target/release/s3-capture "$work/$1" pinray-restart "$encoder" "$tools/ffmpeg" "$2" "$3" || failed=1
   tail -n 30 "$work/$1/trace.txt" "$work/$1/ffmpeg.log"
   python3 analyse.py "$work/$1" "$tools" || failed=1
 }
