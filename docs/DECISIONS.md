@@ -2,6 +2,22 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Phase 0 results (M0.5)
+
+Each spike has its own entry below, with the numbers. The spike code stays on its own branch and is not
+merged.
+
+| Spike | Windows | Linux | macOS | Chosen |
+|---|---|---|---|---|
+| S1, Postgres inside the app | yes | yes | yes, on GitHub's Mac | Postgres started with `pg_ctl` |
+| S2, the 3D stage | yes, 60 fps | too slow under WSL, about 5 fps | not verified for now | Three.js with toon shading and outlines |
+| S3, recording the window | yes, 100% new pictures | works on X11, speed not proven | not verified for now | `pinray`, behind a trait |
+
+- **No fallback is needed.** The owner accepted slow 3D on Linux, where the simple view (STG-08) helps.
+- **To do on the owner's Mac before Phase 8:** the 3D frame rate, and the four recording problems listed
+  under S3.
+- **Before Phase 8 on Linux:** recording on Wayland.
+
 ## 2026-12-24: The owner's wishes for the stage (for Phase 4)
 
 After watching the S3 recording, where every character is the same shape in another colour:
@@ -17,8 +33,9 @@ After watching the S3 recording, where every character is the same shape in anot
 The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
 scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
 
-**Result: yes on Windows and on Linux with X11, using `pinray` 0.2.9 restarted at each resize. macOS is
-not verified for now.** The pass marks, set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+**Result: yes on Windows, using `pinray` 0.2.9 restarted at each resize. It also works on Linux with X11,
+but its speed there is not proven. macOS is not verified for now.** The pass marks, set before
+measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
 
 | Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
 |---|---|---|---|---|
@@ -83,7 +100,6 @@ problems to settle on the owner's Mac before Phase 8:
   that run, which is what fixed the same problem on Windows.
 - The user must allow screen recording in the system settings, which GitHub's machine did not ask for.
 
-
 ## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
 
 The code is on the branch `m0.3-spike-stage`. It uses Tauri 2.13.1 and Three.js 0.188.0.
@@ -111,8 +127,8 @@ The simple shapes from the milestone were as fast or faster in every run.
   3D on Linux; the simple view (STG-08) covers it.
 - WebKit reports the GPU as "Apple GPU" on Linux, so the app cannot use the name to detect slow 3D.
   It has to measure the frame rate.
-- **Not measured:** speech bubbles, the chat column beside the stage, recording at the same time, and
-  weaker laptops.
+- **Not measured:** speech bubbles, the chat column beside the stage, and weaker laptops. Spike S3
+  measured the stage while recording.
 
 ## 2026-12-24: Spike S1, embedded Postgres (M0.2)
 
