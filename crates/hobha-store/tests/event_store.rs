@@ -1,0 +1,258 @@
+//! What every store must do. The same checks run on Postgres and on the in-memory store.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use hobha_domain::*;
+use hobha_store::*;
+use hobha_testkit::MemoryStore;
+use tokio::sync::Barrier;
+
+/// Makes two tests from one check.
+macro_rules! on_both_stores {
+    ($($name:ident)*) => {
+        mod memory {
+            use super::*;
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $name() {
+                super::$name(Arc::new(MemoryStore::default())).await;
+            })*
+        }
+        mod postgres {
+            use super::*;
+            $(#[tokio::test(flavor = "multi_thread")]
+            #[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+            async fn $name() {
+                with_database(async |url| {
+                    super::$name(Arc::new(PgStore::open(&url).await.unwrap())).await;
+                }).await;
+            })*
+        }
+    };
+}
+
+on_both_stores! {
+    hist_01_events_come_back_exactly_as_saved
+    hist_05_only_one_conversation_runs_at_a_time
+    prd_5_1_a_whole_conversation_ends_for_good
+    prd_5_3_two_writers_cannot_save_the_same_number
+    prd_5_3_gaps_and_repeats_are_refused
+    elm_04_a_shot_changes_both_agents_together
+    elm_04_a_refused_shot_saves_nothing
+    an_unknown_conversation_is_not_found
+    hist_03_nothing_is_added_after_the_end
+    prd_5_3_an_event_from_an_unknown_agent_is_refused
+    an_id_is_used_only_once
+}
+
+type Store = Arc<dyn EventStore>;
+
+async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
+    let new = draft(2);
+    let agent = new.agents[0].id;
+    let mut saved = vec![store.create(&new).await.unwrap()];
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::TurnStarted { agent },
+        message(Author::Agent(agent), "Tea, 茶, \"चाय\" 🍵\nsecond line"),
+        message(Author::User, "Why?"),
+        EventPayload::ThoughtRecorded {
+            agent,
+            turn: Seq(3),
+            thought: Thought::ProviderData(serde_json::json!({ "signature": "a+b/c=", "n": 1.5 })),
+        },
+        EventPayload::SessionPaused { interrupted: true },
+    ] {
+        saved.push(add(&*store, new.id, payload).await.unwrap());
+    }
+    let read = store.events(new.id).await.unwrap();
+    assert_eq!(read, saved);
+    assert_eq!(
+        store.session(new.id).await.unwrap(),
+        Session::replay(&read).unwrap()
+    );
+}
+
+async fn hist_05_only_one_conversation_runs_at_a_time(store: Store) {
+    let (first, second) = (draft(2), draft(2));
+    let (first, second) = (
+        store.create(&first).await.unwrap().session,
+        store.create(&second).await.unwrap().session,
+    );
+    let start = EventPayload::SessionStarted {};
+    add(&*store, first, start.clone()).await.unwrap();
+
+    let refused = add(&*store, second, start.clone()).await;
+    assert!(matches!(refused, Err(StoreError::AnotherIsRunning)));
+    assert_eq!(store.events(second).await.unwrap().len(), 1);
+
+    let pause = EventPayload::SessionPaused { interrupted: false };
+    add(&*store, first, pause).await.unwrap();
+    add(&*store, second, start).await.unwrap();
+}
+
+async fn prd_5_1_a_whole_conversation_ends_for_good(store: Store) {
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    let reason = EndReason::TimeLimit;
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::SessionEnding { reason },
+        EventPayload::SessionEnded {},
+    ] {
+        add(&*store, new.id, payload).await.unwrap();
+    }
+    let session = store.session(new.id).await.unwrap();
+    assert_eq!(session.status, SessionStatus::Ended);
+    assert_eq!(session.end_reason, Some(reason));
+
+    let again = add(&*store, new.id, EventPayload::SessionResumed {}).await;
+    assert!(matches!(again, Err(StoreError::Refused(_))));
+}
+
+async fn prd_5_3_two_writers_cannot_save_the_same_number(store: Store) {
+    const WRITERS: usize = 8;
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    for number in 2..22 {
+        // The barrier holds every writer until all are ready, so that they really do collide.
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let writers: Vec<_> = (0..WRITERS)
+            .map(|n| {
+                let (store, barrier) = (store.clone(), barrier.clone());
+                let event = Event {
+                    session: new.id,
+                    seq: Seq(number),
+                    at: time(0),
+                    payload: message(Author::User, &format!("Writer {n}")),
+                };
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    store.append(&event).await
+                })
+            })
+            .collect();
+        let mut saved = 0;
+        for writer in writers {
+            match writer.await.unwrap() {
+                Ok(()) => saved += 1,
+                Err(StoreError::Refused(ReplayError::OutOfOrder { .. })) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+        assert_eq!(saved, 1);
+    }
+    assert_eq!(store.events(new.id).await.unwrap().len(), 21);
+}
+
+async fn prd_5_3_gaps_and_repeats_are_refused(store: Store) {
+    let new = draft(2);
+    let first = store.create(&new).await.unwrap();
+    for wrong in [0, 1, 3] {
+        let event = Event {
+            seq: Seq(wrong),
+            payload: message(Author::User, "Hello"),
+            ..first.clone()
+        };
+        let result = store.append(&event).await;
+        assert!(matches!(
+            result,
+            Err(StoreError::Refused(ReplayError::OutOfOrder { .. }))
+        ));
+    }
+    assert_eq!(store.events(new.id).await.unwrap(), [first]);
+}
+
+async fn elm_04_a_shot_changes_both_agents_together(store: Store) {
+    let new = draft(4);
+    store.create(&new).await.unwrap();
+    add(&*store, new.id, EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+    let shot = EventPayload::ShotFired {
+        shooter: new.agents[0].id,
+        target: new.agents[1].id,
+        reason: "It dislikes tea.".into(),
+    };
+    let fired = add(&*store, new.id, shot).await.unwrap();
+
+    let seats = store.session(new.id).await.unwrap().seats;
+    let states: Vec<_> = seats.iter().map(|s| (s.state, s.state_seq)).collect();
+    let active = (AgentState::Active, None);
+    let expected = [
+        (AgentState::Silenced, Some(fired.seq)),
+        (AgentState::Eliminated, Some(fired.seq)),
+        active,
+        active,
+    ];
+    assert_eq!(states, expected);
+}
+
+async fn elm_04_a_refused_shot_saves_nothing(store: Store) {
+    let new = draft(4);
+    store.create(&new).await.unwrap();
+    add(&*store, new.id, EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+    let before = store.session(new.id).await.unwrap();
+    let stranger = draft(1).agents[0].id;
+    let shot = EventPayload::ShotFired {
+        shooter: new.agents[0].id,
+        target: stranger,
+        reason: "Nobody is there.".into(),
+    };
+    let result = add(&*store, new.id, shot).await;
+    assert!(matches!(result, Err(StoreError::Refused(_))));
+    assert_eq!(store.session(new.id).await.unwrap(), before);
+    assert_eq!(store.events(new.id).await.unwrap().len(), 2);
+}
+
+async fn an_unknown_conversation_is_not_found(store: Store) {
+    let id = draft(1).id;
+    let not_found = |error| matches!(error, StoreError::NotFound);
+    assert!(store.events(id).await.is_err_and(not_found));
+    assert!(store.session(id).await.is_err_and(not_found));
+    let event = Event {
+        session: id,
+        seq: Seq(2),
+        at: time(0),
+        payload: EventPayload::SessionStarted {},
+    };
+    assert!(store.append(&event).await.is_err_and(not_found));
+}
+
+async fn hist_03_nothing_is_added_after_the_end(store: Store) {
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    let reason = EndReason::UserStopped;
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::SessionEnding { reason },
+        EventPayload::SessionEnded {},
+    ] {
+        add(&*store, new.id, payload).await.unwrap();
+    }
+    let late = add(&*store, new.id, message(Author::User, "Wait!")).await;
+    assert!(matches!(late, Err(StoreError::Refused(_))));
+    assert_eq!(store.events(new.id).await.unwrap().len(), 4);
+}
+
+async fn prd_5_3_an_event_from_an_unknown_agent_is_refused(store: Store) {
+    let new = draft(2);
+    store.create(&new).await.unwrap();
+    let stranger = draft(1).agents[0].id;
+    let result = add(&*store, new.id, message(Author::Agent(stranger), "Hello")).await;
+    assert!(matches!(result, Err(StoreError::Refused(_))));
+}
+
+async fn an_id_is_used_only_once(store: Store) {
+    let first = draft(2);
+    let saved = store.create(&first).await.unwrap();
+    let mut second = draft(3);
+    second.id = first.id;
+    let result = store.create(&second).await;
+    assert!(matches!(result, Err(StoreError::AlreadyExists)));
+    assert_eq!(store.events(first.id).await.unwrap(), [saved]);
+}

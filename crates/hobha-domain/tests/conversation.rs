@@ -182,3 +182,22 @@ fn prd_5_3_an_event_from_another_conversation_is_refused() {
     other.session = SessionId(uuid::Uuid::from_u128(2000));
     assert_eq!(log.session.apply(&other), Err(ReplayError::OtherSession));
 }
+
+#[test]
+fn hist_03_nothing_is_added_after_the_end() {
+    let mut log = Log::running(2);
+    let reason = EndReason::UserStopped;
+    log.add(EventPayload::SessionEnding { reason }).unwrap();
+    // Words cut off by the ending are still saved.
+    log.add(message(1, "And another th")).unwrap();
+    log.add(EventPayload::SessionEnded {}).unwrap();
+    let late = log.add(message(1, "Wait!"));
+    assert_eq!(late, Err(ReplayError::ImpossibleChange { status: Ended }));
+}
+
+#[test]
+fn prd_5_3_an_event_from_an_unknown_agent_is_refused() {
+    let mut log = Log::running(2);
+    let result = log.add(message(50, "Hello"));
+    assert_eq!(result, Err(ReplayError::AgentCannotDoThis(agent(50))));
+}

@@ -1,0 +1,257 @@
+//! Conversations in Postgres.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use crate::{EventStore, NewSession, StoreError};
+
+#[derive(Debug, Clone)]
+pub struct PgStore {
+    pool: PgPool,
+}
+
+impl PgStore {
+    /// Connects, and brings the tables up to date.
+    pub async fn open(url: &str) -> Result<PgStore, StoreError> {
+        let pool = PgPool::connect(url).await?;
+        sqlx::migrate!()
+            .run(&pool)
+            .await
+            .map_err(sqlx::Error::from)?;
+        Ok(PgStore { pool })
+    }
+
+    /// Closes every connection. Do this before stopping the database.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+#[async_trait]
+impl EventStore for PgStore {
+    async fn create(&self, new: &NewSession) -> Result<Event, StoreError> {
+        let first = new.first_event();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO sessions (id, kind, parent_id, topic, terms, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(new.id.0)
+        .bind(to_text(&new.kind)?)
+        .bind(new.parent.map(|parent| parent.0))
+        .bind(&new.topic)
+        .bind(&new.terms)
+        .bind(new.at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| match constraint(&error) {
+            Some("sessions_pkey") => StoreError::AlreadyExists,
+            _ => error.into(),
+        })?;
+        for (seat, agent) in (0_i16..).zip(&new.agents) {
+            sqlx::query(
+                "INSERT INTO session_agents
+                   (id, session_id, seat, role, name, avatar_id, system_prompt, provider_id, model)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(agent.id.0)
+            .bind(new.id.0)
+            .bind(seat)
+            .bind(to_text(&agent.role)?)
+            .bind(&agent.name)
+            .bind(&agent.avatar_id)
+            .bind(&agent.system_prompt)
+            .bind(agent.provider)
+            .bind(&agent.model)
+            .execute(&mut *tx)
+            .await?;
+        }
+        insert_event(&mut tx, &first).await?;
+        tx.commit().await?;
+        Ok(first)
+    }
+
+    async fn append(&self, event: &Event) -> Result<(), StoreError> {
+        // If this function returns early, `tx` is dropped, and everything done with it is undone.
+        let mut tx = self.pool.begin().await?;
+
+        // Locking the row makes two writers take turns, so the second sees what the first saved.
+        sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE")
+            .bind(event.session.0)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+
+        let before = read_session(&mut tx, event.session).await?;
+        let mut after = before.clone();
+        after.apply(event).map_err(StoreError::Refused)?;
+
+        insert_event(&mut tx, event).await?;
+        if after.status != before.status {
+            save_status(&mut tx, &after, event.at).await?;
+        }
+        for (old, new) in before.seats.iter().zip(&after.seats) {
+            if old != new {
+                save_seat(&mut tx, new).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn events(&self, id: SessionId) -> Result<Vec<Event>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT seq, at, kind, payload FROM events WHERE session_id = $1 ORDER BY seq",
+        )
+        .bind(id.0)
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Err(StoreError::NotFound); // every conversation has at least its first event
+        }
+        let mut events = Vec::with_capacity(rows.len());
+        for row in rows {
+            let kind: String = row.try_get("kind")?;
+            let payload: Value = row.try_get("payload")?;
+            events.push(Event {
+                session: id,
+                seq: read_seq(row.try_get("seq")?),
+                at: row.try_get("at")?,
+                payload: serde_json::from_value(json!({ "kind": kind, "payload": payload }))?,
+            });
+        }
+        Ok(events)
+    }
+
+    async fn session(&self, id: SessionId) -> Result<Session, StoreError> {
+        // One transaction with a fixed view, so that a shot saved meanwhile is not half seen.
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        read_session(&mut tx, id).await
+    }
+}
+
+async fn read_session(db: &mut PgConnection, id: SessionId) -> Result<Session, StoreError> {
+    let row = sqlx::query(
+        "SELECT kind, status, end_reason,
+                (SELECT max(seq) FROM events WHERE session_id = sessions.id) AS last_seq
+         FROM sessions WHERE id = $1",
+    )
+    .bind(id.0)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(StoreError::NotFound)?;
+    let end_reason: Option<String> = row.try_get("end_reason")?;
+
+    let mut seats = Vec::new();
+    let agents = sqlx::query(
+        "SELECT id, role, state, state_seq FROM session_agents WHERE session_id = $1 ORDER BY seat",
+    )
+    .bind(id.0)
+    .fetch_all(&mut *db)
+    .await?;
+    for agent in agents {
+        let state_seq: Option<i64> = agent.try_get("state_seq")?;
+        seats.push(Seat {
+            id: AgentId(agent.try_get("id")?),
+            role: from_text(agent.try_get("role")?)?,
+            state: from_text::<AgentState>(agent.try_get("state")?)?,
+            state_seq: state_seq.map(read_seq),
+        });
+    }
+    Ok(Session {
+        id,
+        kind: from_text(row.try_get("kind")?)?,
+        status: from_text(row.try_get("status")?)?,
+        end_reason: end_reason.map(from_text).transpose()?,
+        seats,
+        last_seq: read_seq(row.try_get("last_seq")?),
+    })
+}
+
+async fn insert_event(db: &mut PgConnection, event: &Event) -> Result<(), StoreError> {
+    // An event becomes {"kind": "...", "payload": {...}}, and each half has its own column.
+    let mut stored = serde_json::to_value(&event.payload)?;
+    let kind: String = serde_json::from_value(stored["kind"].take())?;
+    let agent: Option<Uuid> = event.payload.agent().map(|agent| agent.0);
+    sqlx::query(
+        "INSERT INTO events (session_id, seq, at, kind, agent_id, visibility, payload)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(event.session.0)
+    .bind(event.seq.0.cast_signed())
+    .bind(event.at)
+    .bind(kind)
+    .bind(agent)
+    .bind(to_text(&event.payload.visibility())?)
+    .bind(stored["payload"].take())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn save_status(
+    db: &mut PgConnection,
+    session: &Session,
+    at: DateTime<Utc>,
+) -> Result<(), StoreError> {
+    let end_reason = session.end_reason.as_ref().map(to_text).transpose()?;
+    let saved = sqlx::query(
+        "UPDATE sessions SET
+           status = $2,
+           end_reason = $3,
+           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, $4) ELSE started_at END,
+           ended_at = CASE WHEN $2 = 'ended' THEN $4 END
+         WHERE id = $1",
+    )
+    .bind(session.id.0)
+    .bind(to_text(&session.status)?)
+    .bind(end_reason)
+    .bind(at)
+    .execute(db)
+    .await;
+    match saved {
+        Ok(_) => Ok(()),
+        Err(error) if constraint(&error) == Some("one_running_conversation") => {
+            Err(StoreError::AnotherIsRunning)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn save_seat(db: &mut PgConnection, seat: &Seat) -> Result<(), StoreError> {
+    sqlx::query("UPDATE session_agents SET state = $2, state_seq = $3 WHERE id = $1")
+        .bind(seat.id.0)
+        .bind(to_text(&seat.state)?)
+        .bind(seat.state_seq.map(|seq| seq.0.cast_signed()))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The name of the database rule that refused a change, if that is what went wrong.
+fn constraint(error: &sqlx::Error) -> Option<&str> {
+    error.as_database_error()?.constraint()
+}
+
+/// The database counts with signed numbers, and its own check keeps these above zero.
+fn read_seq(number: i64) -> Seq {
+    Seq(number.cast_unsigned())
+}
+
+/// `SessionStatus::Running` is stored as `running`, using the names in `hobha-domain`.
+fn to_text<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
+    serde_json::from_value(serde_json::to_value(value)?)
+}
+
+fn from_text<T: DeserializeOwned>(text: String) -> Result<T, serde_json::Error> {
+    serde_json::from_value(Value::String(text))
+}

@@ -1,0 +1,25 @@
+# The database for development and tests. Installed copies of Hobha start their own instead.
+#
+#   docker compose up -d --wait
+#   export HOBHA_DATABASE_URL=postgres://postgres:hobha@127.0.0.1:54329/hobha
+#
+# The password is not a secret: only this computer can connect.
+name: hobha-dev
+
+services:
+  db:
+    image: pgvector/pgvector:pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    environment:
+      POSTGRES_PASSWORD: hobha
+      POSTGRES_DB: hobha
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60
+
+volumes:
+  data:

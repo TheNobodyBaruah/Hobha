@@ -126,9 +126,9 @@ fn elm_04_eliminated_agent_reads_only_up_to_the_shot() {
     let after = log.add(message(3, "Goodbye")).unwrap();
 
     let eliminated = log.session.seat(agent(2)).unwrap();
-    assert!(eliminated.may_read(&before));
-    assert!(eliminated.may_read(&fired));
-    assert!(!eliminated.may_read(&after));
+    assert_eq!(eliminated.read(&before), Reading::All(&before.payload));
+    assert_ne!(eliminated.read(&fired), Reading::Nothing);
+    assert_eq!(eliminated.read(&after), Reading::Nothing);
 }
 
 #[test]
@@ -136,7 +136,30 @@ fn elm_04_silenced_agent_reads_to_the_end() {
     let mut log = Log::running(4);
     log.shoot(1, 2);
     let after = log.add(message(3, "Goodbye")).unwrap();
-    assert!(log.session.seat(agent(1)).unwrap().may_read(&after));
+    let silenced = log.session.seat(agent(1)).unwrap();
+    assert_eq!(silenced.read(&after), Reading::All(&after.payload));
+}
+
+/// The owner's decision: it learns who shot it, but not why. Everyone else reads the reason.
+#[test]
+fn elm_04_eliminated_agent_is_not_told_the_reason() {
+    let mut log = Log::running(6);
+    let fired = log.shoot(1, 2);
+    let read = |log: &Log, n| match log.session.seat(agent(n)).unwrap().read(&fired) {
+        Reading::ShotWithoutReason { shooter, target } => {
+            assert_eq!((shooter, target), (agent(1), agent(2)));
+            "who only"
+        }
+        Reading::All(_) => "who and why",
+        Reading::Nothing => "nothing",
+    };
+    assert_eq!(read(&log, 2), "who only");
+    assert_eq!(read(&log, 1), "who and why");
+    assert_eq!(read(&log, 3), "who and why");
+
+    // An agent shot later had already read about the first shot, reason included.
+    log.shoot(3, 4);
+    assert_eq!(read(&log, 4), "who and why");
 }
 
 /// The shooter's words from before the shot are saved after it, and must still be accepted.

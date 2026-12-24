@@ -225,7 +225,8 @@ fn thk_03_each_event_has_the_right_visibility() {
 fn thk_03_no_agent_reads_thoughts_or_approvals() {
     let seat = Seat::new(agent(2), Role::Speaker);
     for (payload, _, visibility) in stored() {
-        let readable = seat.may_read(&event(3, payload));
+        let event = event(3, payload);
+        let readable = seat.read(&event) != Reading::Nothing;
         assert_eq!(readable, visibility == Public);
     }
 }
