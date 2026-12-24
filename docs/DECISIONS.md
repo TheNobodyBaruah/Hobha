@@ -2,6 +2,16 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: The owner's wishes for the stage (for Phase 4)
+
+After watching the S3 recording, where every character is the same shape in another colour:
+
+- **Every avatar must be unique, not only a different colour.** AGT-03, STG-12 and the cast in PRD
+  section 7.8 already ask for this in the finished creatures. It now applies to the simple placeholder
+  characters of M4.2 too: each gets its own ears, head and tail shape from its cast entry.
+- **Optional: some objects in the room, so it feels lived in.** STG-01 asks only for a simple
+  background. Consider it after the P0 stage work, within the triangle budget and STG-07.
+
 ## 2026-12-24: Spike S3, recording the app window (M0.4)
 
 The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
@@ -25,8 +35,10 @@ measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at
   shows old edges. Starting a new capture session at each resize fixed both.
 - **Only our window is recorded.** Another window on top of it never appeared. A minimised window
   records its last picture, and the sound carries on.
-- **Sound and picture:** the picture is a steady 80 to 90 ms late, close to the 100 ms limit in PRD
-  section 12. Delaying the sound by about 80 ms while recording should centre it. Not tried yet.
+- **Sound and picture:** the picture is a steady 80 to 90 ms late. That is inside the 100 ms limit in
+  PRD section 12, but the owner noticed it when watching. Delaying the sound by 90 ms in a copy of the
+  recording brought the usual gap to about 0. The recorder should do this while recording, with the
+  delay measured on each system.
 - **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
 - **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
   instead of waiting for it.
