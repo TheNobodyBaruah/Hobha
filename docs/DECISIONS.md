@@ -11,9 +11,11 @@ merged.
 |---|---|---|---|---|
 | S1, Postgres inside the app | yes | yes | yes, on GitHub's Mac | Postgres started with `pg_ctl` |
 | S2, the 3D stage | yes, 60 fps | too slow under WSL, about 5 fps | not verified for now | Three.js with toon shading and outlines |
-| S3, recording the window | yes, 100% new pictures | works on X11, speed not proven | not verified for now | `pinray`, behind a trait |
+| S3, recording the window | yes, 100% new pictures | works on X11 with a compositor, speed not proven | not verified for now | `pinray`, behind a trait |
 
-- **No fallback is needed.** The owner accepted slow 3D on Linux, where the simple view (STG-08) helps.
+- **No fallback is needed on Windows.** `windows-capture` is ready there if `pinray` lets us down, but no
+  replacement has been tested for macOS or Linux.
+- The owner accepted slow 3D on Linux, where the simple view (STG-08) helps.
 - **To do on the owner's Mac before Phase 8:** the 3D frame rate, and the four recording problems listed
   under S3.
 - **Before Phase 8 on Linux:** recording on Wayland.
@@ -33,8 +35,8 @@ After watching the S3 recording, where every character is the same shape in anot
 The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
 scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
 
-**Result: yes on Windows, using `pinray` 0.2.9 restarted at each resize. It also works on Linux with X11,
-but its speed there is not proven. macOS is not verified for now.** The pass marks, set before
+**Result: yes on Windows, using `pinray` 0.2.9 restarted at each resize. It also works on Linux with X11
+and a compositor, but its speed there is not proven. macOS is not verified for now.** The pass marks, set before
 measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
 
 | Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
@@ -54,7 +56,7 @@ measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at
   records its last picture, and the sound carries on.
 - **Sound and picture:** the picture is a steady 80 to 90 ms late. That is inside the 100 ms limit in
   PRD section 12, but the owner noticed it when watching. Delaying the sound by 90 ms in a copy of the
-  recording brought the usual gap to about 0. The recorder should do this while recording, with the
+  recording brought the usual gap to about 0, and the owner confirmed that it looks right. The recorder should do this while recording, with the
   delay measured on each system.
 - **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
 - **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
@@ -83,8 +85,10 @@ skipped the 3D, and these numbers do not show how fast a real computer would be.
 - Every window size recorded correctly.
 - Minimising ends the capture with an error. Trying again until the window returns fixed it, so the app
   must do the same.
-- With a compositor, which most desktops have, another window on top never appeared. Without one, the
-  covered window recorded as solid black.
+- With a compositor, which most desktops have, another window on top never appeared.
+- **Without a compositor, REC-01 is not met.** While covered, our picture was lost and the recording was
+  solid black. X11 does not promise what a covered area contains, so another window's contents could be
+  recorded. The app must detect this and refuse to record, or warn.
 - ffmpeg first studied its input for several seconds, which froze the start of the recording.
   `-probesize 32 -analyzeduration 0` before each input fixed it.
 - **Not tested on Linux:** Wayland, which most new desktops use, and the 3D while recording.
