@@ -2,6 +2,50 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Spike S3, recording the app window (M0.4)
+
+The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
+scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
+
+**Result: yes on Windows, with `pinray` 0.2.9 restarted at each resize.** The pass marks, set before
+measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+
+| Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
+|---|---|---|---|---|
+| **`pinray`** | 60 s | 100% | 75 to 98 ms, no drift | 60 fps |
+| `windows-capture` 2.0.1 | 60 s | 99.8% | 86 to 111 ms, no drift | 60 fps |
+| `xcap` 0.11, repeated screenshots | 10 s | 98.3% | 93 to 123 ms | 60 fps |
+
+- **Why `pinray`:** it met every mark and covers Windows, macOS and Linux. `xcap` can only stream a
+  whole monitor, which REC-01 rules out as the default. `scap` is a beta with no changes since August
+  2025, so it was not tried.
+- **Risk:** `pinray` is six months old and mostly one person's work. Pin the exact version and keep it
+  behind the `WindowCapture` trait (R3). On Windows, `windows-capture` is a tested replacement.
+- **Resizing:** `pinray` keeps the old picture size, so a larger window is cropped and a smaller one
+  shows old edges. Starting a new capture session at each resize fixed both.
+- **Only our window is recorded.** Another window on top of it never appeared. A minimised window
+  records its last picture, and the sound carries on.
+- **Sound and picture:** the picture is a steady 80 to 90 ms late, close to the 100 ms limit in PRD
+  section 12. Delaying the sound by about 80 ms while recording should centre it. Not tried yet.
+- **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
+- **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
+  instead of waiting for it.
+
+Encoders, all H.264 at 8 Mbit/s on the owner's laptop:
+
+| Encoder | Works | Processor use, in cores |
+|---|---|---|
+| `h264_amf` (AMD) | yes | 0.6 |
+| `h264_mf` (built into Windows) | yes | 1.0 |
+| `libopenh264` (software) | yes | 0.9 |
+| `h264_nvenc` (NVIDIA) | no, it needs a newer graphics driver | |
+
+- **Try the graphics card's encoder first and fall back to `h264_mf`,** which needs no particular card.
+- `h264_mf` and `h264_amf` do not label the colour standard, which made red look dull. Adding
+  `-bsf:v h264_metadata` with the BT.709 values fixed it.
+- **Not tested:** recordings longer than a minute, recording with live streaming, real voices, and
+  protected pages (LIV-06).
+
 ## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
 
 The code is on the branch `m0.3-spike-stage`. It uses Tauri 2.13.1 and Three.js 0.188.0.
