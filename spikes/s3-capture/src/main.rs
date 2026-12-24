@@ -10,8 +10,8 @@ mod capture;
 mod record;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
@@ -23,6 +23,18 @@ use tauri::{
 };
 
 struct OutDir(PathBuf);
+
+static TRACE: OnceLock<(PathBuf, Instant)> = OnceLock::new();
+
+/// Adds a line to trace.txt, to show how far a stuck run got.
+pub fn trace(text: &str) {
+    use std::io::Write;
+    if let Some((path, start)) = TRACE.get()
+        && let Ok(mut file) = fs::File::options().create(true).append(true).open(path)
+    {
+        let _ = writeln!(file, "{:.2} s: {text}", start.elapsed().as_secs_f32());
+    }
+}
 
 #[tauri::command]
 fn save(out: State<OutDir>, name: String, text: String) -> Result<(), String> {
@@ -100,6 +112,7 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         panic!("missing arguments")
     };
     thread::sleep(Duration::from_secs(4)); // let the page load and settle
+    trace("page has had time to load");
     let shared = Arc::new(Shared {
         latest: Latest::default(),
         stop: false.into(),
@@ -112,11 +125,14 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
             for_resize.resized.store(true, Ordering::Relaxed);
         }
     });
-    let capture = capture::start(crate_name, window_id(window), shared.clone());
+    let id = window_id(window);
+    trace("found the window id");
+    let capture = capture::start(crate_name, id, shared.clone());
     let deadline = Instant::now() + Duration::from_secs(5);
     while shared.latest.get().0 == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
     }
+    trace(&format!("{} pictures so far", shared.latest.get().0));
     window.eval("window.frameTimes = []").unwrap();
 
     let recorder = {
@@ -137,10 +153,14 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         }
         Vec::new()
     };
+    trace("asking the page for its report");
     window.eval("window.report()").unwrap();
     shared.stop.store(true, Ordering::Relaxed);
+    trace("waiting for the recorder");
     let mut result = recorder.join().expect("recorder");
+    trace("waiting for the capture");
     capture.join().expect("capture");
+    trace("done");
     result["crate"] = json!(crate_name);
     result["encoder"] = json!(encoder);
     result["steps"] = json!(steps);
@@ -156,6 +176,7 @@ fn main() {
     fs::create_dir_all(&out).unwrap();
     let edge = args.get(4).is_some_and(|scenario| scenario == "edge");
 
+    let _ = TRACE.set((out.join("trace.txt"), Instant::now()));
     let trouble = out.join("trouble.txt");
     let for_panic = trouble.clone();
     std::panic::set_hook(Box::new(move |info| {

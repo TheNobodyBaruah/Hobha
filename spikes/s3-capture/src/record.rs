@@ -116,6 +116,7 @@ pub fn record(
             }
         };
         stream.set_nonblocking(false).unwrap();
+        crate::trace("ffmpeg connected for sound");
         let mut sent = 0;
         while !for_sound.stop.load(Ordering::Relaxed) {
             let due = start.elapsed().as_micros() as u64 * SAMPLE_RATE / 1_000_000;
@@ -162,9 +163,11 @@ pub fn record(
         }
         written += 1;
     }
+    crate::trace(&format!("{written} frames written, {late} late"));
     drop(pipe); // tells ffmpeg the video is complete
     let seconds = start.elapsed().as_secs_f64();
     let samples = sound_thread.join().unwrap();
+    crate::trace("sound finished, waiting for ffmpeg");
     let ffmpeg_ok = child.wait().map(|status| status.success()).unwrap_or(false);
     json!({
         "clock_at_start_ms": clock_at_start_ms, "seconds": seconds, "stopped_because": stopped_because,

@@ -13,6 +13,7 @@ for run in "main 15" "edge 0"; do
   set -- $run
   echo "== $1"
   target/release/s3-capture "$work/$1" pinray "$encoder" "$tools/ffmpeg" "$1" "$2" || failed=1
+  tail -n 30 "$work/$1/trace.txt" "$work/$1/ffmpeg.log"
   python3 analyse.py "$work/$1" "$tools" || failed=1
 done
 exit $failed
