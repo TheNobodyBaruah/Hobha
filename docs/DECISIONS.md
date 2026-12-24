@@ -17,8 +17,8 @@ After watching the S3 recording, where every character is the same shape in anot
 The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
 scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
 
-**Result: yes on Windows, with `pinray` 0.2.9 restarted at each resize.** The pass marks, set before
-measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+**Result: yes on Windows and on Linux with X11, using `pinray` 0.2.9 restarted at each resize. macOS is
+not verified for now.** The pass marks, set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
 
 | Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
 |---|---|---|---|---|
@@ -57,6 +57,32 @@ Encoders, all H.264 at 8 Mbit/s on the owner's laptop:
   `-bsf:v h264_metadata` with the BT.709 values fixed it.
 - **Not tested:** recordings longer than a minute, recording with live streaming, real voices, and
   protected pages (LIV-06).
+
+**Linux (X11), on GitHub's machine: `pinray` works.** That machine has no graphics card, so the page
+skipped the 3D, and these numbers do not show how fast a real computer would be.
+
+- 15 seconds at 1080p: 91% new pictures, below the 98% mark on this slow machine. The picture was 54 to
+  91 ms behind the sound.
+- Every window size recorded correctly.
+- Minimising ends the capture with an error. Trying again until the window returns fixed it, so the app
+  must do the same.
+- With a compositor, which most desktops have, another window on top never appeared. Without one, the
+  covered window recorded as solid black.
+- ffmpeg first studied its input for several seconds, which froze the start of the recording.
+  `-probesize 32 -analyzeduration 0` before each input fixed it.
+- **Not tested on Linux:** Wayland, which most new desktops use, and the 3D while recording.
+
+**macOS: not verified for now.** One run on GitHub's Mac (macOS 26, Apple chip, no 3D) showed that
+`pinray` captures the window and that another window on top stays out of the recording. It also showed
+problems to settle on the owner's Mac before Phase 8:
+
+- In full screen the test could not read the clock in the recording, and the cause is not known.
+- While another window covered ours, the page stopped, so the recording froze. Turning off Tauri's
+  `background_throttling` is the likely fix, not confirmed.
+- After shrinking the window the picture was wrong. The capture was not restarted at the resize in
+  that run, which is what fixed the same problem on Windows.
+- The user must allow screen recording in the system settings, which GitHub's machine did not ask for.
+
 
 ## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
 
