@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Rules for running a conversation (agreed with the owner, for M1.4)
+
+- **A conversation needs at least two agents, or one agent and the user** (CONV-04).
+- **A skipped or failed turn counts towards a round.** Otherwise one broken model could stop rounds from
+  ever finishing.
+- **The moderator does not count towards a round.**
+
 ## 2026-12-24: Talking to models, in `hobha-llm` (M1.3)
 
 - **The first real provider is NVIDIA NIM with `thinkingmachines/inkling-2-small`** (the owner's choice).
@@ -9,7 +16,7 @@ Newest first. Each entry says what was decided and why.
   not tested with them: some services send thoughts under another name. Check in M3.1.
 - **`hobha-llm` does not depend on `hobha-domain`.** PRD section 4 says that libraries build on the
   domain, but also that this one must not mention conversations. Keeping it separate satisfies the
-  second rule, so other projects can use it.
+  second rule, so other projects can use it. The owner agreed.
 - **Thoughts and text are different kinds of item** (THK-03), so a thought cannot end up in a message by
   accident.
 
@@ -101,7 +108,7 @@ while compiling, but that needs a database for every build, so the tests check t
   owner's decision). The user sees the reason in the chat (ELM-08) and also in the 3D scene, which is
   new for ELM-07 in Phase 6. The other agents read the reason too.
 
-**Left for later:** counting rounds (M1.4), including whether the moderator and skipped turns count.
+**Left for later:** counting rounds (M1.4).
 
 ## 2026-12-24: Rules the PRD left open (for Phases 1, 6 and 8)
 
