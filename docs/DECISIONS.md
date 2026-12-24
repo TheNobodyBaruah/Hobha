@@ -2,6 +2,69 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: The rules of a conversation, in `hobha-domain` (M1.1)
+
+**New libraries**
+
+- `serde` and `serde_json` turn events into the JSON the database stores.
+- `uuid` for ids, to match the database. The PRD sketch used a plain number, `u128`, which is too large
+  for the user interface to read exactly.
+- `chrono` for times. `sqlx` and `ts-rs` both support it. This crate does not ask for
+  its clock: the caller passes the time in, so tests can choose it.
+
+**Differences from the sketch in PRD section 9**
+
+- `fire`, which checked and changed the seats in one go, is now `check_shot` and then
+  `Session::apply`. The caller saves the `ShotFired` event in between, so nothing changes unless it was
+  saved.
+- `first_round_allowed` is now `rounds_without_shots`, compared with the number of *completed* rounds.
+  With the default of 2, the first shot is possible in round 3.
+- The number of shots fired is counted from the silenced agents. There is no separate counter that
+  could disagree.
+
+**Choices where the PRD is silent**
+
+- **Visibility is worked out from the event, never chosen by the caller.** Agents can read messages,
+  shots, time warnings and summaries. Everything else is `user_only`, including tool calls and their
+  results. It is safe to show more later, but not to take back what agents have read.
+- **Raw provider data** is stored as a form of `ThoughtRecorded` that is `internal` (THK-04), because the
+  PRD names no event for it.
+- **An eliminated agent can read the shot that hit it,** with the reason, and nothing after it.
+
+**Left for later:** counting rounds (M1.4), including whether the moderator and skipped turns count.
+
+## 2026-12-24: Rules the PRD left open (for Phases 1, 6 and 8)
+
+The owner agreed to all five.
+
+- **`pinray` records the window**, although it is young and mostly one person's work (R3).
+- **A crash while a conversation is `ending`:** finish ending it at the next start. PRD section 5.1 only
+  covers a crash while it is `running`.
+- **An after-talk never becomes `ended`**, because `ended` is final (5.1) and an after-talk can be
+  continued later (AFT-05).
+- **A round** is complete when every active agent has had one turn. ELM-11 uses the word without
+  defining it.
+- **A shot is refused** when the conversation is not `running`, or when the maximum number of shots has
+  been reached (ELM-11). The example code in the PRD leaves out both checks.
+
+## 2026-12-24: Phase 0 results (M0.5)
+
+Each spike has its own entry below, with the numbers. The spike code is thrown away, as the PRD
+says. It reached `main` with pull request 2 and was removed again; it remains on its own branches.
+
+| Spike | Windows | Linux | macOS | Chosen |
+|---|---|---|---|---|
+| S1, Postgres inside the app | yes | yes | yes, on GitHub's Mac | Postgres started with `pg_ctl` |
+| S2, the 3D stage | yes, 60 fps | too slow under WSL, about 5 fps | not verified for now | Three.js with toon shading and outlines |
+| S3, recording the window | yes, 100% new pictures | works on X11 with a compositor, speed not proven | not verified for now | `pinray`, behind a trait |
+
+- **No fallback is needed on Windows.** `windows-capture` is ready there if `pinray` lets us down, but no
+  replacement has been tested for macOS or Linux.
+- The owner accepted slow 3D on Linux, where the simple view (STG-08) helps.
+- **To do on the owner's Mac before Phase 8:** the 3D frame rate, and the four recording problems listed
+  under S3.
+- **Before Phase 8 on Linux:** recording on Wayland.
+
 ## 2026-12-24: The owner's wishes for the stage (for Phase 4)
 
 After watching the S3 recording, where every character is the same shape in another colour:
@@ -17,8 +80,9 @@ After watching the S3 recording, where every character is the same shape in anot
 The code is on the branch `m0.4-spike-capture`. A Tauri window records itself while showing the S2
 scene, with generated sound, through ffmpeg 9.1 (an LGPL build) into MKV, then MP4.
 
-**Result: yes on Windows and on Linux with X11, using `pinray` 0.2.9 restarted at each resize. macOS is
-not verified for now.** The pass marks, set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
+**Result: yes on Windows, using `pinray` 0.2.9 restarted at each resize. It also works on Linux with X11
+and a compositor, but its speed there is not proven. macOS is not verified for now.** The pass marks,
+set before measuring, were 98% new pictures, sound and picture within 100 ms, and the 3D at 30 frames per second.
 
 | Windows, 1080p at 30 fps | Length | New pictures | Picture behind sound | 3D while recording |
 |---|---|---|---|---|
@@ -37,8 +101,8 @@ not verified for now.** The pass marks, set before measuring, were 98% new pictu
   records its last picture, and the sound carries on.
 - **Sound and picture:** the picture is a steady 80 to 90 ms late. That is inside the 100 ms limit in
   PRD section 12, but the owner noticed it when watching. Delaying the sound by 90 ms in a copy of the
-  recording brought the usual gap to about 0. The recorder should do this while recording, with the
-  delay measured on each system.
+  recording brought the usual gap to about 0, and the owner confirmed that it looks right. The recorder
+  should do this while recording, with the delay measured on each system.
 - **If ffmpeg is killed,** the MKV still plays and converts, but the last 2 seconds or so were lost.
 - **ffmpeg can fail at once,** for example over an option its version does not know. The app must notice
   instead of waiting for it.
@@ -66,8 +130,10 @@ skipped the 3D, and these numbers do not show how fast a real computer would be.
 - Every window size recorded correctly.
 - Minimising ends the capture with an error. Trying again until the window returns fixed it, so the app
   must do the same.
-- With a compositor, which most desktops have, another window on top never appeared. Without one, the
-  covered window recorded as solid black.
+- With a compositor, which most desktops have, another window on top never appeared.
+- **Without a compositor, REC-01 is not met.** While covered, our picture was lost and the recording was
+  solid black. X11 does not promise what a covered area contains, so another window's contents could be
+  recorded. The app must detect this and refuse to record, or warn.
 - ffmpeg first studied its input for several seconds, which froze the start of the recording.
   `-probesize 32 -analyzeduration 0` before each input fixed it.
 - **Not tested on Linux:** Wayland, which most new desktops use, and the 3D while recording.
@@ -82,7 +148,6 @@ problems to settle on the owner's Mac before Phase 8:
 - After shrinking the window the picture was wrong. The capture was not restarted at the resize in
   that run, which is what fixed the same problem on Windows.
 - The user must allow screen recording in the system settings, which GitHub's machine did not ask for.
-
 
 ## 2026-12-24: Spike S2, the 3D stage in a Tauri window (M0.3)
 
@@ -111,8 +176,8 @@ The simple shapes from the milestone were as fast or faster in every run.
   3D on Linux; the simple view (STG-08) covers it.
 - WebKit reports the GPU as "Apple GPU" on Linux, so the app cannot use the name to detect slow 3D.
   It has to measure the frame rate.
-- **Not measured:** speech bubbles, the chat column beside the stage, recording at the same time, and
-  weaker laptops.
+- **Not measured:** speech bubbles, the chat column beside the stage, and weaker laptops. Spike S3
+  measured the stage while recording.
 
 ## 2026-12-24: Spike S1, embedded Postgres (M0.2)
 
