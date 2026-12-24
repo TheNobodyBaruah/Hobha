@@ -6,6 +6,8 @@ Newest first. Each entry says what was decided and why.
 
 - **Platforms.** The owner wants Hobha built for Windows, macOS and Linux, so CI checks all three on
   every push. Work on the owner's computer can cover Windows and Linux (Ubuntu in WSL2), not macOS.
+- **Slow 3D on Linux is acceptable** to the owner (PRD risk R1), so a low frame rate there does not
+  fail spike S2.
 - **Rust 1.98.1 is pinned** in `rust-toolchain.toml`, so a new Rust release cannot change the result
   of the checks. To upgrade, change `channel` there and `rust-version` in `Cargo.toml`.
 - **`ui/` and `apps/desktop` are added in Phase 2.** Until then the two `npm` checks have nothing to
