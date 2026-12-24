@@ -6,6 +6,9 @@ Newest first. Each entry says what was decided and why.
 
 - **Platforms.** The owner wants Hobha built for Windows, macOS and Linux, so CI checks all three on
   every push. Work on the owner's computer can cover Windows and Linux (Ubuntu in WSL2), not macOS.
+- **macOS results that need a real Mac are marked "not verified for now".** The owner has a Mac and
+  will test on it after the app is built. Until then this covers spikes S2 and S3 on macOS, so
+  Phase 0 can finish without them. CI still checks macOS on every push.
 - **Slow 3D on Linux is acceptable** to the owner (PRD risk R1), so a low frame rate there does not
   fail spike S2.
 - **Rust 1.98.1 is pinned** in `rust-toolchain.toml`, so a new Rust release cannot change the result
