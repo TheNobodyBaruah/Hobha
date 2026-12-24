@@ -29,7 +29,9 @@ Newest first. Each entry says what was decided and why.
   results. It is safe to show more later, but not to take back what agents have read.
 - **Raw provider data** is stored as a form of `ThoughtRecorded` that is `internal` (THK-04), because the
   PRD names no event for it.
-- **An eliminated agent can read the shot that hit it,** with the reason, and nothing after it.
+- **An eliminated agent learns who shot it, but not the reason,** and reads nothing after that (the
+  owner's decision). The user sees the reason in the chat (ELM-08) and also in the 3D scene, which is
+  new for ELM-07 in Phase 6. The other agents read the reason too.
 
 **Left for later:** counting rounds (M1.4), including whether the moderator and skipped turns count.
 

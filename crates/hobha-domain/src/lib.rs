@@ -12,7 +12,7 @@ mod status;
 
 pub use event::{Author, EndReason, Event, EventPayload, Participant, Thought, Visibility};
 pub use ids::{AgentId, Seq, SessionId};
-pub use seat::{AgentState, Role, Seat, enough_speakers};
+pub use seat::{AgentState, Reading, Role, Seat, enough_speakers};
 pub use session::{AftertalkRefused, ReplayError, Session};
 pub use shot::{ShotRefused, ShotRules, check_shot};
 pub use status::{

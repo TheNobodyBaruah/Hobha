@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, Event, Seq, Visibility};
+use crate::{AgentId, Event, EventPayload, Seq, Visibility};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +30,18 @@ pub struct Seat {
     pub state_seq: Option<Seq>,
 }
 
+/// What one agent gets to read of one event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading<'a> {
+    Nothing,
+    All(&'a EventPayload),
+    /// For the agent that was shot: who did it, but not why.
+    ShotWithoutReason {
+        shooter: AgentId,
+        target: AgentId,
+    },
+}
+
 impl Seat {
     #[must_use]
     pub fn new(id: AgentId, role: Role) -> Seat {
@@ -53,15 +65,25 @@ impl Seat {
         self.role == Role::Speaker && self.state == AgentState::Active
     }
 
-    /// May this agent read `event` as part of the thread? An eliminated agent reads up to and
-    /// including the shot that hit it.
+    /// What this agent reads of `event` as part of the thread.
     #[must_use]
-    pub fn may_read(&self, event: &Event) -> bool {
+    pub fn read<'a>(&self, event: &'a Event) -> Reading<'a> {
         let still_listening = match self.state {
             AgentState::Active | AgentState::Silenced => true,
             AgentState::Eliminated => self.state_seq.is_some_and(|shot| event.seq <= shot),
         };
-        still_listening && event.payload.visibility() == Visibility::Public
+        if !still_listening || event.payload.visibility() != Visibility::Public {
+            return Reading::Nothing;
+        }
+        match &event.payload {
+            EventPayload::ShotFired {
+                shooter, target, ..
+            } if *target == self.id => Reading::ShotWithoutReason {
+                shooter: *shooter,
+                target: *target,
+            },
+            payload => Reading::All(payload),
+        }
     }
 }
 
