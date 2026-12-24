@@ -1,0 +1,16 @@
+# Spike S2 (M0.3). Throwaway code: this branch is not merged.
+[package]
+name = "s2-stage"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "=2.13.1", features = ["custom-protocol"] }
+
+# Keeps this crate out of the main workspace.
+[workspace]
