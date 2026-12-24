@@ -2,6 +2,33 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: Spike S1, embedded Postgres (M0.2, macOS result pending)
+
+The code is on the branch `m0.2-spike-postgres`. It uses Postgres 18.7.0 from
+`theseus-rs/postgresql-binaries` and pgvector 0.8.7, which builds against it with no changes.
+
+**Result: yes on Windows and Linux.** After a forced kill during writes, every confirmed row was
+still there and vector search worked, in every round of the final version. Power loss was not tested.
+
+| | Windows | Linux (WSL2) |
+|---|---|---|
+| First start, creating the database | 8 to 15 s | 1.1 to 1.3 s |
+| Normal start | 0.4 to 0.5 s | 0.13 s |
+| Start after Postgres was killed | 0.7 to 0.9 s | 0.4 to 0.6 s |
+
+Unpacked, Postgres with pgvector is 117 MB on Linux (41 MB compressed).
+
+What the real app must do:
+
+- **Start Postgres with `pg_ctl`, not with `postgresql_embedded` 0.22 (proposal, changes PRD 4.3).**
+  The crate always passes `-F`, which turns off the protection against power loss. It also keeps
+  the log inside the data folder, which made recovery on Windows take 33 s. Neither can be changed
+  through its settings, although `-c fsync=on` does override the first.
+- **Expect Postgres to outlive a killed app.** The next start has to find it and stop it.
+- **Do not trust `postmaster.pid` or "started".** A process killed a moment ago can still look alive,
+  and Postgres can refuse connections (code `57P03`) while it recovers. Retry both.
+- **Build pgvector with `OPTFLAGS=`**, or it may use instructions other people's processors lack.
+
 ## 2026-12-24: Workspace and CI (M0.1)
 
 - **Platforms.** The owner wants Hobha built for Windows, macOS and Linux, so CI checks all three on
