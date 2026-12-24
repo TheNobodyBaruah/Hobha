@@ -2,6 +2,37 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-24: The rules of a conversation, in `hobha-domain` (M1.1)
+
+**New libraries**
+
+- `serde` and `serde_json` turn events into the JSON the database stores.
+- `uuid` for ids, to match the database. The PRD sketch used a plain number, `u128`, which is too large
+  for the user interface to read exactly.
+- `chrono` for times. `sqlx` and `ts-rs` both support it. This crate does not ask for
+  its clock: the caller passes the time in, so tests can choose it.
+
+**Differences from the sketch in PRD section 9**
+
+- `fire`, which checked and changed the seats in one go, is now `check_shot` and then
+  `Session::apply`. The caller saves the `ShotFired` event in between, so nothing changes unless it was
+  saved.
+- `first_round_allowed` is now `rounds_without_shots`, compared with the number of *completed* rounds.
+  With the default of 2, the first shot is possible in round 3.
+- The number of shots fired is counted from the silenced agents. There is no separate counter that
+  could disagree.
+
+**Choices where the PRD is silent**
+
+- **Visibility is worked out from the event, never chosen by the caller.** Agents can read messages,
+  shots, time warnings and summaries. Everything else is `user_only`, including tool calls and their
+  results. It is safe to show more later, but not to take back what agents have read.
+- **Raw provider data** is stored as a form of `ThoughtRecorded` that is `internal` (THK-04), because the
+  PRD names no event for it.
+- **An eliminated agent can read the shot that hit it,** with the reason, and nothing after it.
+
+**Left for later:** counting rounds (M1.4), including whether the moderator and skipped turns count.
+
 ## 2026-12-24: Rules the PRD left open (for Phases 1, 6 and 8)
 
 The owner agreed to all five.
