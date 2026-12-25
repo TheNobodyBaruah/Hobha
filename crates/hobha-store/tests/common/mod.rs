@@ -1,5 +1,5 @@
 //! Helpers shared by the tests in this folder.
-#![allow(dead_code)] // each test file uses only some of them
+#![allow(dead_code, unused_imports)] // each test file uses only some of them
 
 use chrono::{DateTime, Utc};
 use hobha_domain::*;
