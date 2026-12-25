@@ -5,7 +5,9 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hobha_domain::{AgentId, Role, SessionId, SessionKind, Settings, TimeLimit, one_line};
+use hobha_domain::{
+    AgentId, FloorPolicy, Role, SessionId, SessionKind, Settings, TimeLimit, one_line,
+};
 use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible};
 use hobha_orchestrator::{Clock, Providers, SystemClock};
 use hobha_store::{NewAgent, NewSession};
@@ -40,6 +42,8 @@ pub struct Plan {
     user_name: Option<String>,
     #[serde(default)]
     user_takes_part: bool,
+    #[serde(default)]
+    user_picks: bool,
     minutes: Option<f64>,
     turns: Option<u32>,
     last_speaker_seconds: Option<u32>,
@@ -125,6 +129,11 @@ impl Plan {
                 last_speaker_seconds: self
                     .last_speaker_seconds
                     .unwrap_or(usual.last_speaker_seconds),
+                floor_policy: if self.user_picks {
+                    FloorPolicy::UserPicks
+                } else {
+                    FloorPolicy::RoundRobin
+                },
             },
             agents: agents.collect(),
             at: SystemClock.now(),

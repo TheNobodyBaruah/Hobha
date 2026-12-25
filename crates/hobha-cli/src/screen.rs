@@ -7,6 +7,7 @@ use hobha_store::NewSession;
 pub const HELP: &str = "\
 Type a message and press Enter to join in. It is added after the current turn.
   @Name hello   ask one agent, who then speaks next
+  /next Name    choose who speaks next
   /pause        hold the conversation after the current turn
   /resume       go on
   /stop         end it for good
@@ -17,6 +18,7 @@ Type a message and press Enter to join in. It is added after the current turn.
 pub enum Typed {
     Nothing,
     Say { text: String, to: Option<AgentId> },
+    Next(AgentId),
     Pause,
     Resume,
     Stop,
@@ -52,6 +54,10 @@ impl Screen {
             ),
             Live::Halted { why } => {
                 format!("[The conversation halted, because something could not be saved: {why}]")
+            }
+            Live::WaitingForUser => {
+                "[Waiting for you. Write a message, or choose who speaks with /next Name]"
+                    .to_owned()
             }
             Live::Text { .. } | Live::Thought { .. } => return None,
         };
@@ -111,7 +117,13 @@ impl Screen {
             "/resume" => return Typed::Resume,
             "/stop" => return Typed::Stop,
             "/help" => return Typed::Help,
-            _ if line.starts_with('/') => return Typed::Unknown,
+            _ if line.starts_with('/') => {
+                let name = line.strip_prefix("/next ").unwrap_or_default();
+                return match self.starts_with_name(name.trim_start()) {
+                    Some((agent, "")) => Typed::Next(agent),
+                    _ => Typed::Unknown,
+                };
+            }
             _ => {}
         }
         let Some(rest) = line.strip_prefix('@') else {
@@ -120,10 +132,20 @@ impl Screen {
                 to: None,
             };
         };
-        // The longest name that fits, so that "Sam Lee" is not taken for "Sam".
+        match self.starts_with_name(rest) {
+            Some((agent, after)) => Typed::Say {
+                text: after.trim_start_matches([',', ':', ' ']).to_owned(),
+                to: Some(agent),
+            },
+            None => Typed::Unknown,
+        }
+    }
+
+    /// The agent whose name `text` begins with, and what comes after the name.
+    fn starts_with_name<'a>(&self, text: &'a str) -> Option<(AgentId, &'a str)> {
         let fits = |name: &str| {
-            let after = rest.get(name.len()..)?;
-            let same = rest[..name.len()].eq_ignore_ascii_case(name);
+            let after = text.get(name.len()..)?;
+            let same = text[..name.len()].eq_ignore_ascii_case(name);
             let ends = !after.starts_with(char::is_alphanumeric);
             (same && ends).then_some(after)
         };
@@ -131,13 +153,9 @@ impl Screen {
             .names
             .iter()
             .filter_map(|(id, name)| Some((id, name, fits(name)?)));
-        match found.max_by_key(|(_, name, _)| name.len()) {
-            Some((id, _, after)) => Typed::Say {
-                text: after.trim_start_matches([',', ':', ' ']).to_owned(),
-                to: Some(*id),
-            },
-            None => Typed::Unknown,
-        }
+        // The longest name that fits, so that "Sam Lee" is not taken for "Sam".
+        let (agent, _, after) = found.max_by_key(|(_, name, _)| name.len())?;
+        Some((*agent, after))
     }
 
     fn name(&self, agent: AgentId) -> &str {
@@ -238,6 +256,10 @@ mod tests {
             ("@Samuel why?", Typed::Unknown),
             ("@", Typed::Unknown),
             ("@é", Typed::Unknown),
+            ("/next sam", Typed::Next(SAM)),
+            ("/next  Sam Lee ", Typed::Next(SAM_LEE)),
+            ("/next Sam now", Typed::Unknown),
+            ("/next", Typed::Unknown),
             ("/stop", Typed::Stop),
             ("/stopp", Typed::Unknown),
         ] {

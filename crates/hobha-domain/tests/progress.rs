@@ -128,6 +128,37 @@ fn run_04_two_agents_asked_answer_in_that_order() {
 }
 
 #[test]
+fn run_02_with_user_picks_nobody_speaks_until_someone_is_chosen() {
+    let mut run = Run::new(Log::running(4), true);
+    let policy = |policy| EventPayload::SettingChanged(Setting::FloorPolicy(policy));
+    let pick = |number| EventPayload::SpeakerPicked {
+        agent: agent(number),
+    };
+    run.add(policy(FloorPolicy::UserPicks));
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.user_says(None); // to everyone, so it chooses nobody
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(pick(3));
+    run.user_says(Some(2));
+    assert_eq!(run.next(2), [3, 2]);
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(pick(1));
+    run.add(shot(1, 2)); // it may no longer speak
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(policy(FloorPolicy::RoundRobin));
+    assert_eq!(run.next(2), [4, 3]);
+}
+
+#[test]
+fn run_02_a_pick_lets_the_only_agent_go_on() {
+    let mut run = Run::new(Log::running(1), true);
+    run.next(1);
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(EventPayload::SpeakerPicked { agent: agent(1) });
+    assert_eq!(run.next(1), [1]);
+}
+
+#[test]
 fn elm_04_agents_that_were_shot_or_fired_get_no_turn() {
     let mut run = Run::new(Log::running(4), true);
     run.next(1);

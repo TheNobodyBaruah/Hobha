@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::{
-    AgentId, Author, CancelReason, Event, EventPayload, Seat, Seq, Session, SessionStatus, Setting,
-    Settings, TimeLimit, after_restart,
+    AgentId, Author, CancelReason, Event, EventPayload, FloorPolicy, Seat, Seq, Session,
+    SessionStatus, Setting, Settings, TimeLimit, after_restart,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub struct Progress {
     pub open_turn: Option<(AgentId, Seq)>,
     /// The smallest number of seconds the last warning gave. A new time limit clears it.
     pub warned_at: Option<u32>,
-    /// Agents the user spoke to, who go first (RUN-04).
+    /// Agents the user spoke to or picked, who go first (RUN-02, RUN-04).
     asked: VecDeque<AgentId>,
     last_turn: HashMap<AgentId, Seq>,
     had_a_turn: HashSet<AgentId>,
@@ -39,7 +39,8 @@ pub struct Progress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloorDecision {
     Speak(AgentId),
-    /// Only one agent is left with the user, and it is the user's go (the owner's decision).
+    /// It is the user's go: only one agent is left with them (the owner's decision), or they pick who
+    /// speaks (RUN-02).
     WaitForUser,
     NobodyCanSpeak,
 }
@@ -104,12 +105,11 @@ impl Progress {
                 ..
             } => {
                 self.answered = false;
-                if let Some(agent) = to
-                    && !self.asked.contains(agent)
-                {
-                    self.asked.push_back(*agent);
+                if let Some(agent) = to {
+                    self.ask(*agent);
                 }
             }
+            EventPayload::SpeakerPicked { agent } => self.ask(*agent),
             EventPayload::TimeWarning { seconds_left } => self.warned_at = Some(*seconds_left),
             EventPayload::SettingChanged(setting) => {
                 self.settings.change(*setting);
@@ -131,8 +131,8 @@ impl Progress {
         self.count_round(session);
     }
 
-    /// Round robin: whoever the user asked goes first, and then whoever has waited longest. At the
-    /// start nobody has spoken, so the first round follows the seats.
+    /// Whoever the user asked or picked goes first. Then round robin takes whoever has waited longest.
+    /// At the start nobody has spoken, so the first round follows the seats.
     #[must_use]
     pub fn next_speaker(&self, session: &Session) -> FloorDecision {
         let can_speak: Vec<AgentId> = session
@@ -141,17 +141,20 @@ impl Progress {
             .filter(|seat| seat.can_speak())
             .map(|seat| seat.id)
             .collect();
-        if can_speak.len() == 1 && self.settings.user_takes_part && self.answered {
-            return FloorDecision::WaitForUser;
+        if let Some(agent) = self.asked.iter().find(|agent| can_speak.contains(agent)) {
+            return FloorDecision::Speak(*agent);
         }
-        let asked = self.asked.iter().find(|agent| can_speak.contains(agent));
         let waited_longest = can_speak
             .iter()
             .min_by_key(|agent| self.last_turn.get(agent));
-        match asked.or(waited_longest) {
-            Some(agent) => FloorDecision::Speak(*agent),
-            None => FloorDecision::NobodyCanSpeak,
+        let Some(agent) = waited_longest else {
+            return FloorDecision::NobodyCanSpeak;
+        };
+        let users_go = can_speak.len() == 1 && self.settings.user_takes_part && self.answered;
+        if users_go || self.settings.floor_policy == FloorPolicy::UserPicks {
+            return FloorDecision::WaitForUser;
         }
+        FloorDecision::Speak(*agent)
     }
 
     /// How long the conversation has been running, without its pauses.
@@ -177,6 +180,12 @@ impl Progress {
         self.settings
             .turn_limit
             .is_some_and(|limit| self.turns >= limit)
+    }
+
+    fn ask(&mut self, agent: AgentId) {
+        if !self.asked.contains(&agent) {
+            self.asked.push_back(agent);
+        }
     }
 
     fn finish_turn(&mut self, agent: AgentId, seq: Seq) {

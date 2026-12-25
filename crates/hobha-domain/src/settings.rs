@@ -18,6 +18,17 @@ pub struct Settings {
     pub turn_limit: Option<u32>,
     /// How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
     pub last_speaker_seconds: u32,
+    pub floor_policy: FloorPolicy,
+}
+
+/// How the next speaker is chosen (RUN-02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FloorPolicy {
+    #[default]
+    RoundRobin,
+    /// Nobody speaks until the user picks someone, or writes to them.
+    UserPicks,
 }
 
 impl Default for Settings {
@@ -27,6 +38,7 @@ impl Default for Settings {
             time_limit: None,
             turn_limit: None,
             last_speaker_seconds: 60,
+            floor_policy: FloorPolicy::RoundRobin,
         }
     }
 }
@@ -49,6 +61,7 @@ pub enum Setting {
     TimeLimit(Option<TimeLimit>),
     TurnLimit(Option<u32>),
     LastSpeakerSeconds(u32),
+    FloorPolicy(FloorPolicy),
 }
 
 impl Settings {
@@ -58,6 +71,7 @@ impl Settings {
             Setting::TimeLimit(limit) => self.time_limit = limit,
             Setting::TurnLimit(limit) => self.turn_limit = limit,
             Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
+            Setting::FloorPolicy(policy) => self.floor_policy = policy,
         }
     }
 }

@@ -6,6 +6,8 @@ topic = "Is tea better than coffee?"
 user_takes_part = true
 # What the agents call you in this conversation. Without this line, the name you saved with `name`.
 # user_name = "Asha"
+# With this line, nobody speaks until you choose someone with `/next Name` or `@Name`.
+# user_picks = true
 turns = 9
 
 [[agents]]

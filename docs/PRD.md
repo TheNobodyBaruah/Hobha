@@ -222,7 +222,7 @@ Active → Silenced and Active → Eliminated are the only changes, and both are
 
 ### 5.3 Core events
 
-`SessionCreated`, `SessionStarted`, `SessionPaused`, `SessionResumed`, `SessionEnding`, `SessionEnded`, `TurnStarted`, `TurnCancelled`, `MessageCommitted`, `ThoughtRecorded`, `ToolCallRequested`, `ToolApprovalDecided`, `ToolCallFinished`, `SummaryCreated`, `UsageRecorded`, `ShotFired`, `TimeWarning`, `SettingChanged`.
+`SessionCreated`, `SessionStarted`, `SessionPaused`, `SessionResumed`, `SessionEnding`, `SessionEnded`, `TurnStarted`, `TurnCancelled`, `MessageCommitted`, `ThoughtRecorded`, `ToolCallRequested`, `ToolApprovalDecided`, `ToolCallFinished`, `SummaryCreated`, `UsageRecorded`, `ShotFired`, `TimeWarning`, `SettingChanged`, `SpeakerPicked`.
 
 Each event has a session id, a sequence number with no gaps, a time, a payload and a visibility:
 

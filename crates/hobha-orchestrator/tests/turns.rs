@@ -78,6 +78,46 @@ async fn llm_03_each_model_is_shown_what_the_others_said() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn run_02_the_user_picks_who_speaks() {
+    let settings = Settings {
+        floor_policy: FloorPolicy::UserPicks,
+        ..settings(false) // also for a user who only listens
+    };
+    let slow = always(&slowly("One two three"));
+    let table = Table::draft(settings, vec![slow; 3]).await;
+    let talk = &table.talk;
+    let refused = talk.pick(agent(2)).await;
+    assert!(matches!(refused, Err(Refused::NotStarted)));
+    let mut live = talk.watch();
+    talk.start().await.unwrap();
+    pass(seconds(60)).await;
+    assert_eq!(table.thread().await, Vec::<String>::new());
+    assert!(drain(&mut live).contains(&Live::WaitingForUser));
+
+    talk.pick(agent(2)).await.unwrap();
+    pass(seconds(1)).await;
+    talk.pick(agent(2)).await.unwrap(); // the one who is speaking may be picked again
+    talk.pick(agent(1)).await.unwrap();
+    pass(seconds(60)).await;
+    let said = [
+        "Tom: One two three",
+        "Tom: One two three",
+        "Riya: One two three",
+    ];
+    assert_eq!(table.thread().await, said);
+    let refused = talk.pick(agent(3)).await;
+    assert!(matches!(refused, Err(Refused::AgentCannotAnswer)));
+
+    let round_robin = Setting::FloorPolicy(FloorPolicy::RoundRobin);
+    talk.change(round_robin).await.unwrap();
+    pass(seconds(4)).await;
+    assert_eq!(table.thread().await[3], "Sam: One two three");
+    talk.stop().await.unwrap();
+    table.ended().await;
+    assert!(matches!(talk.pick(agent(2)).await, Err(Refused::Over)));
+}
+
+#[tokio::test(start_paused = true)]
 async fn run_04_the_users_message_waits_for_the_turn_and_is_answered_next() {
     let slow = always(&slowly("One two three"));
     let table = Table::running(settings(true), vec![slow; 3]).await;

@@ -161,6 +161,11 @@ impl Conversation {
         self.ask(Request::Say { text, to }).await
     }
 
+    /// This agent speaks next, whatever the floor policy (RUN-02). Several picks wait in line.
+    pub async fn pick(&self, agent: AgentId) -> Result<(), Refused> {
+        self.ask(Request::Pick(agent)).await
+    }
+
     pub async fn change(&self, setting: Setting) -> Result<(), Refused> {
         self.ask(Request::Change(setting)).await
     }

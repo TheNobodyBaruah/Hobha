@@ -40,8 +40,8 @@ impl EventStore for PgStore {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO sessions
-               (id, kind, parent_id, topic, terms, created_at, user_takes_part, settings)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+               (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
@@ -50,6 +50,7 @@ impl EventStore for PgStore {
         .bind(&new.terms)
         .bind(new.at)
         .bind(new.settings.user_takes_part)
+        .bind(to_text(&new.settings.floor_policy)?)
         .bind(json!({
             "time_limit": new.settings.time_limit,
             "turn_limit": new.settings.turn_limit,
@@ -149,7 +150,7 @@ impl EventStore for PgStore {
     async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError> {
         // None of this changes after the conversation is created, so two separate reads agree.
         let row = sqlx::query(
-            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, settings
+            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings
              FROM sessions WHERE id = $1",
         )
         .bind(id.0)
@@ -164,6 +165,7 @@ impl EventStore for PgStore {
         };
         let settings = Settings {
             user_takes_part: row.try_get("user_takes_part")?,
+            floor_policy: from_text(row.try_get("floor_policy")?)?,
             ..serde_json::from_value(saved)?
         };
 

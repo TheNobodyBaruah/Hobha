@@ -19,6 +19,11 @@ Newest first. Each entry says what was decided and why.
 
 - **A setup is checked where it is saved,** and not only on a screen: a topic, a name for everyone, and no
   name or avatar twice. The user's name counts too.
+- **With "user picks", nobody speaks until the user picks an agent or writes to one.** A message to everyone
+  picks nobody. Several picks wait in line. The user can also pick while only listening, and with round
+  robin, where that agent simply goes next. Time spent waiting for a pick counts towards a duration.
+- **A pick is saved as an event,** `SpeakerPicked`, so the order is the same after a restart (D5). Agents
+  are not told about it.
 
 ## 2026-12-25: Conversations in the terminal, in `hobha-cli` (M1.5)
 
@@ -87,7 +92,7 @@ Newest first. Each entry says what was decided and why.
 **New in stored events:** why a turn was cancelled, whether failures caused a pause, and settings with
 fixed names. Events saved before this can still be read.
 
-**Left for later:** the other floor policies, cost limits and prices (M3.4), the thinking switch (M3.2),
+**Left for later:** cost limits and prices (M3.4), the thinking switch (M3.2),
 keeping prompts within a budget (M5.2), shots (M6.1) and talking over each other (M9.1).
 
 ## 2026-12-24: Rules for running a conversation (agreed with the owner, for M1.4)

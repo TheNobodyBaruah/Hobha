@@ -55,6 +55,9 @@ pub enum Live {
         seconds: u64,
         why: String,
     },
+    /// Nobody speaks until the user writes, or picks a speaker. It is sent again every few seconds
+    /// while that lasts, so a screen that is opened meanwhile learns it too.
+    WaitingForUser,
     /// Something could not be saved, so the conversation stopped working. What was saved is safe, and
     /// it can be continued after [`recover`].
     Halted { why: String },

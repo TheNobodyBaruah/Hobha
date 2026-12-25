@@ -168,6 +168,10 @@ pub enum EventPayload {
         seconds_left: u32,
     },
     SettingChanged(Setting),
+    /// The user chose who speaks next (RUN-02).
+    SpeakerPicked {
+        agent: AgentId,
+    },
 }
 
 impl EventPayload {
@@ -200,6 +204,7 @@ impl EventPayload {
             | E::ToolApprovalDecided { .. }
             | E::ToolCallFinished { .. }
             | E::UsageRecorded { .. }
+            | E::SpeakerPicked { .. }
             | E::SettingChanged(_) => Visibility::UserOnly,
         }
     }
@@ -215,6 +220,7 @@ impl EventPayload {
             | E::ToolCallRequested { agent, .. }
             | E::ToolApprovalDecided { agent, .. }
             | E::ToolCallFinished { agent, .. }
+            | E::SpeakerPicked { agent }
             | E::MessageCommitted {
                 author: Author::Agent(agent),
                 ..

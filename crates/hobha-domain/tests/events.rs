@@ -193,6 +193,11 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 "name": "turn_limit", "value": 40 } }),
             UserOnly,
         ),
+        (
+            E::SpeakerPicked { agent: a },
+            json!({ "kind": "SpeakerPicked", "payload": { "agent": id } }),
+            UserOnly,
+        ),
     ]
 }
 
@@ -206,14 +211,14 @@ fn prd_5_3_events_are_stored_and_read_back_exactly() {
 }
 
 #[test]
-fn prd_5_3_the_test_above_covers_all_18_kinds() {
+fn prd_5_3_the_test_above_covers_all_19_kinds() {
     let mut kinds: Vec<String> = stored()
         .iter()
         .map(|(_, json, _)| json["kind"].as_str().unwrap().to_owned())
         .collect();
     kinds.sort();
     kinds.dedup();
-    assert_eq!(kinds.len(), 18);
+    assert_eq!(kinds.len(), 19);
 }
 
 #[test]
@@ -283,6 +288,10 @@ fn run_07_settings_are_stored_by_name() {
         (
             Setting::LastSpeakerSeconds(90),
             json!({ "name": "last_speaker_seconds", "value": 90 }),
+        ),
+        (
+            Setting::FloorPolicy(FloorPolicy::UserPicks),
+            json!({ "name": "floor_policy", "value": "user_picks" }),
         ),
         (
             Setting::UserTakesPart(true),

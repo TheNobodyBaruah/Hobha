@@ -259,3 +259,19 @@ async fn agt_05_the_users_name_is_kept_for_new_conversations() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn run_02_the_user_picks_who_speaks() {
+    with_database(async |url| {
+        let file = file("picks.toml", "turns = 2\nuser_picks = true");
+        let mut program = Program::start(&url, &["run", &file]);
+        for name in ["Tom", "Riya"] {
+            program.wait_for("Waiting for you");
+            program.types(&format!("/next {name}"));
+            program.wait_for(&format!("{name}: "));
+        }
+        program.closes_well();
+    })
+    .await;
+}
