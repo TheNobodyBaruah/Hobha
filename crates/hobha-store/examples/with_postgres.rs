@@ -27,7 +27,8 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         .status()
         .await;
     postgres.stop().await?;
-    fs::remove_dir_all(&home)?;
+    // Windows may still be busy with a file. That says nothing about the command.
+    let _ = fs::remove_dir_all(&home);
     Ok(if status?.success() {
         ExitCode::SUCCESS
     } else {

@@ -48,8 +48,11 @@ the checker's support for 7 is no longer experimental.
 - **If Hobha is killed, its Postgres keeps running** until Hobha is opened again (S1). Ctrl+C in a terminal
   counts as that.
 - **The icon is a stand-in.**
-- **Postgres is not packed into the app yet.** It is looked for next to the program, in `postgres`, or where
-  `HOBHA_POSTGRES_DIR` says. Installers are M10.1.
+- **Postgres is not packed into the app yet.** It is looked for where `HOBHA_POSTGRES_DIR` says, and
+  otherwise in a folder `postgres` next to the program. On Linux the second works only while the program is
+  in Cargo's own `target` folder. Installers are M10.1.
+- **Not tried on macOS:** the window, the keychain, closing with Cmd+Q, and whether the page reaches
+  `127.0.0.1` in a packaged app. GitHub builds the app there and runs the tests that need no window.
 
 ## 2026-12-25: The local API (M2.1)
 

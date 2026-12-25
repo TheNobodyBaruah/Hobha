@@ -21,5 +21,8 @@ hobha-orchestrator.workspace = true
 tauri.workspace = true
 tauri-plugin-single-instance.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

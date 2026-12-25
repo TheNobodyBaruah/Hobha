@@ -98,6 +98,18 @@ impl Drop for Home {
     }
 }
 
+/// The system may need a moment to clear a process away.
+async fn wait_until_gone(pid: &str) {
+    let started = Instant::now();
+    while !is_gone(pid) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{pid} still runs"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
 fn is_gone(pid: &str) -> bool {
     let found = if cfg!(windows) {
         let filter = format!("PID eq {pid}");
@@ -171,7 +183,7 @@ async fn managed_postgres_keeps_everything_between_two_starts() {
     store.close().await;
     let pid = home.postgres().unwrap();
     postgres.stop().await.unwrap();
-    assert!(is_gone(&pid));
+    wait_until_gone(&pid).await;
 
     let postgres = home.start().await.unwrap();
     let store = PgStore::open(&postgres.url()).await.unwrap();
@@ -225,7 +237,7 @@ async fn managed_postgres_that_outlived_its_app_is_stopped_first() {
     );
 
     let postgres = home.start().await.unwrap();
-    assert!(is_gone(&old));
+    wait_until_gone(&old).await;
     check_confirmed(&home, &postgres).await;
     postgres.stop().await.unwrap();
 }

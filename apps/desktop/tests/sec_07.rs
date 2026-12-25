@@ -1,0 +1,38 @@
+//! What the page may do (SEC-07). If one of these fails, the page was given more: change the test only
+//! together with the reason for it.
+
+use serde_json::{Value, json};
+
+fn read(file: &str) -> Value {
+    serde_json::from_str(file).unwrap()
+}
+
+#[test]
+fn sec_07_the_page_may_ask_the_app_for_one_thing_only() {
+    let capability = read(include_str!("../capabilities/main.json"));
+    assert_eq!(capability["permissions"], json!(["allow-connect"]));
+    assert_eq!(capability["windows"], json!(["main"]));
+    assert!(capability.get("remote").is_none(), "no other site may ask");
+
+    let config = read(include_str!("../tauri.conf.json"));
+    assert_eq!(config["app"]["security"]["capabilities"], json!(["main"]));
+}
+
+#[test]
+fn sec_07_the_window_loads_only_what_is_in_the_app() {
+    let config = read(include_str!("../tauri.conf.json"));
+    assert_eq!(config["build"], json!({ "frontendDist": "../../ui/dist" }));
+
+    let rules = config["app"]["security"]["csp"].as_str().unwrap();
+    let rules: Vec<&str> = rules.split("; ").collect();
+    let expected = [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self'",
+        "connect-src ipc: http://ipc.localhost http://127.0.0.1:*",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ];
+    assert_eq!(rules, expected);
+}

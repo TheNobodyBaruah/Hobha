@@ -1806,6 +1806,7 @@ version = "0.1.0"
 dependencies = [
  "hobha-app",
  "hobha-orchestrator",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
