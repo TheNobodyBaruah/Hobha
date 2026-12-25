@@ -19,6 +19,7 @@ hobha-testkit = { path = "crates/hobha-testkit" }
 async-stream = "0.3.6"
 async-trait = "0.1.92"
 chrono = { version = "0.4.46", default-features = false, features = ["serde"] }
+dotenvy = "0.15.7"
 futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
 serde = { version = "1.0.230", features = ["derive"] }
