@@ -160,7 +160,11 @@ async fn talk_in_terminal(
 async fn obey(talk: &Conversation, typed: Typed) -> Result<(), Refused> {
     match typed {
         Typed::Nothing => Ok(()),
-        Typed::Say { text, to } => talk.say(&text, to).await,
+        Typed::Say { text, to } => {
+            talk.say(&text, to).await?;
+            println!("[Received. It is added as soon as nobody is speaking]");
+            Ok(())
+        }
         Typed::Pause => {
             println!("[Pausing after this turn]");
             talk.pause().await
