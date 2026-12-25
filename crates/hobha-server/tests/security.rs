@@ -90,7 +90,7 @@ async fn sec_02_another_web_page_is_refused() {
     ] {
         for method in [Method::GET, Method::PUT, Method::OPTIONS] {
             let request = api.request(method, "/api/settings");
-            let request = request.json(&json!({ "user_name": "Mallory" }));
+            let request = request.json(&json!({ "user_name": "Mallory", "confirm_stop": false }));
             let refused = request.header(ORIGIN, origin).send().await.unwrap();
             assert!(!allows_anybody(refused.headers()), "{origin}");
             let problem = problem(refused, StatusCode::FORBIDDEN).await;
@@ -98,7 +98,8 @@ async fn sec_02_another_web_page_is_refused() {
         }
     }
     let settings = api.get("/api/settings").await;
-    assert_eq!(settings.text().await.unwrap(), r#"{"user_name":null}"#);
+    let untouched = r#"{"user_name":null,"confirm_stop":true}"#;
+    assert_eq!(settings.text().await.unwrap(), untouched);
 }
 
 /// The window has another origin than the API. Before a request with a token, its browser engine asks

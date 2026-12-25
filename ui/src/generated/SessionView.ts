@@ -16,6 +16,19 @@ export type SessionView = { id: SessionId, kind: SessionKind, topic: string, ter
  */
 settings: Settings, agents: Array<AgentView>, created_at: string, 
 /**
+ * How long it has been running, in thousandths of a second. Time that does not count towards a
+ * limit is left out (RUN-07).
+ */
+running_ms: number, 
+/**
+ * Is that time going on now?
+ */
+clock_runs: boolean, 
+/**
+ * Every turn that began, including those that failed.
+ */
+turns: number, 
+/**
  * The newest event this includes.
  */
 last_seq: Seq, };

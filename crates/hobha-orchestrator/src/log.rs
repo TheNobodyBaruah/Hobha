@@ -27,21 +27,18 @@ impl Log {
         id: SessionId,
     ) -> Result<Log, StoreError> {
         let setup = store.setup(id).await?;
-        let mut unread = store.events(id).await?.into_iter();
-        let first: Vec<Event> = unread.by_ref().take(1).collect();
-        let mut log = Log {
-            session: Session::replay(&first).map_err(StoreError::Refused)?,
-            progress: Progress::new(setup.settings.clone()),
-            events: first,
+        let events = store.events(id).await?;
+        let replayed = Progress::replay(setup.settings.clone(), &events);
+        let (session, progress) = replayed.map_err(StoreError::Refused)?;
+        Ok(Log {
             store,
             clock,
             live,
             setup,
-        };
-        for event in unread {
-            log.take_in(event)?;
-        }
-        Ok(log)
+            events,
+            session,
+            progress,
+        })
     }
 
     /// Saves what happened, and only then changes the state and tells the screen.

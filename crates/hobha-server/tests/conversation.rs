@@ -159,13 +159,18 @@ async fn prd_10_mistakes_in_a_request_are_not_repeated() {
 async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let request = api.request(Method::PUT, "/api/settings");
-    let request = request.json(&json!({ "user_name": " Asha\n" }));
+    let request = request.json(&json!({ "user_name": " Asha\n", "confirm_stop": false }));
     assert_eq!(
         request.send().await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
     let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
     assert_eq!(choices.user_name.as_deref(), Some("Asha"));
+    assert!(!choices.confirm_stop);
+    // Leaving one out would change it without anybody noticing.
+    let half = api.request(Method::PUT, "/api/settings");
+    let half = half.json(&json!({ "user_name": "Mina" })).send();
+    problem(half.await.unwrap(), StatusCode::BAD_REQUEST).await;
     let new = api.create(new_session(&["Sam", "Riya"])).await;
     assert_eq!(new.user_name.as_deref(), Some("Asha"));
     let mut named = new_session(&["Sam", "Riya"]);
@@ -256,6 +261,40 @@ async fn run_07_a_clock_time_ends_a_paused_conversation_after_a_restart() {
     while stream.next().await.is_some() {}
     let ended = api.view(new.id).await;
     assert_eq!(ended.end_reason, Some(EndReason::TimeLimit));
+}
+
+/// UI-03: the window shows the time from this, because only the backend knows what counts.
+#[tokio::test]
+async fn ui_03_the_view_says_how_long_it_has_been_running() {
+    let clock = std::sync::Arc::new(TestClock::new());
+    let store = std::sync::Arc::new(MemoryStore::default());
+    let mocks = Mocks {
+        reply: hangs("Tea"),
+        times: 1,
+    };
+    let mut options = options(store, std::sync::Arc::new(mocks));
+    options.clock = clock.clone();
+    let api = Api::start(options).await;
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    assert_eq!((new.running_ms, new.clock_runs, new.turns), (0, false, 0));
+
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Text { .. }))
+        .await;
+    clock.sleep_computer(Duration::from_secs(90));
+    let view = api.view(new.id).await;
+    assert!(view.clock_runs);
+    assert_eq!(view.turns, 1);
+    assert!((90_000..100_000).contains(&view.running_ms));
+
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    while stream.next().await.is_some() {}
+    let ended = api.view(new.id).await;
+    clock.sleep_computer(Duration::from_secs(90));
+    assert_eq!(api.view(new.id).await, ended); // the clock stands still
+    assert!(!ended.clock_runs && ended.running_ms >= view.running_ms);
 }
 
 /// D6: however many requests come at once, one actor owns the conversation.

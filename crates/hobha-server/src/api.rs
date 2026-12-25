@@ -13,7 +13,7 @@ use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
 use hobha_domain::{
-    AgentId, Seq, Session, SessionId, SessionKind, SessionStatus, Setting, one_line,
+    AgentId, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting, one_line,
 };
 use hobha_orchestrator::{checked, create};
 use hobha_store::{NewAgent, NewSession, StoreError};
@@ -69,14 +69,18 @@ async fn unknown() -> Problem {
 }
 
 async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
-    let user_name = rooms.store.app_settings().await?.user_name;
-    Ok(Json(AppChoices { user_name }))
+    let settings = rooms.store.app_settings().await?;
+    Ok(Json(AppChoices {
+        user_name: settings.user_name,
+        confirm_stop: settings.confirm_stop,
+    }))
 }
 
 async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Done {
     let mut settings = rooms.store.app_settings().await?;
     let name = choices.user_name.as_deref().map(one_line);
     settings.user_name = name.filter(|name| !name.is_empty());
+    settings.confirm_stop = choices.confirm_stop;
     rooms.store.save_app_settings(&settings).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -157,8 +161,10 @@ async fn open_session(State(rooms): App, Id(id): Id) -> Result<Json<SessionView>
 async fn view(rooms: &Rooms, id: SessionId) -> Result<SessionView, Problem> {
     let setup = rooms.store.setup(id).await?;
     let events = rooms.store.events(id).await?;
-    let session = Session::replay(&events).map_err(StoreError::Refused)?;
-    Ok(SessionView::new(setup, &session, &events))
+    let replayed = Progress::replay(setup.settings.clone(), &events);
+    let (session, progress) = replayed.map_err(StoreError::Refused)?;
+    let now = rooms.clock().now();
+    Ok(SessionView::new(setup, &session, progress, now))
 }
 
 async fn start(State(rooms): App, Id(id): Id) -> Done {
