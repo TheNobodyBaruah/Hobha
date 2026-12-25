@@ -29,8 +29,6 @@ const WARNING: TimeDelta = TimeDelta::seconds(60);
 /// A paused conversation with a clock-time limit warns the user earlier, and never ends without it
 /// (the owner's decision).
 const WARNING_WHILE_PAUSED: TimeDelta = TimeDelta::seconds(120);
-/// Q4: how long the current speaker may go on after the time is up.
-const GRACE: Duration = Duration::from_secs(60);
 /// RUN-10.
 const FAILURES_BEFORE_PAUSE: u32 = 3;
 /// The computer may sleep, or its clock may be changed, so the time is looked at again this often.
@@ -225,7 +223,8 @@ impl Actor {
                 Next::Item(None) => break TurnEnd::Failed("the model gave no answer".into()),
                 Next::LookAtTheTime => {
                     if self.look_at_the_time().await? {
-                        grace_ends = Some(Instant::now() + GRACE);
+                        let seconds = self.log.progress.settings.last_speaker_seconds;
+                        grace_ends = Some(Instant::now() + Duration::from_secs(seconds.into()));
                     }
                 }
             }
@@ -413,7 +412,9 @@ impl Actor {
                     return Err(Refused::LimitReached);
                 }
             }
-            Setting::TimeLimit(None) | Setting::TurnLimit(None) => {}
+            Setting::TimeLimit(None)
+            | Setting::TurnLimit(None)
+            | Setting::LastSpeakerSeconds(_) => {}
         }
         self.log
             .record(EventPayload::SettingChanged(setting))

@@ -9,6 +9,8 @@ user_takes_part = true
 # The conversation ends at whichever comes first. Leave a line out for no such limit.
 minutes = 15
 turns = 6
+# How long the last speaker may go on after the time is up. It is 60 if you leave this out.
+last_speaker_seconds = 60
 
 [providers.nvidia]
 address = "https://integrate.api.nvidia.com/v1"

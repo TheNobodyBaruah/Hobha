@@ -284,6 +284,7 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
             user_takes_part: time_limit.is_some(),
             time_limit,
             turn_limit: time_limit.map(|_| 40),
+            last_speaker_seconds: 90,
         };
         store.create(&new).await.unwrap();
         // A later change is an event. The setup keeps what the conversation began with.

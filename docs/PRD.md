@@ -91,7 +91,7 @@ The owner has not confirmed these. Each is a setting or a small change.
 | Q1 | Windows and macOS are the main targets; Linux is best effort (see R1) | Make Linux a main target and accept 3D performance work |
 | Q2 | Elimination is a per-conversation switch, **off** by default | On by default |
 | Q3 | An eliminated agent only knows the conversation up to the moment it was shot. In an after-talk the user can let it read the rest | It always knows everything |
-| Q4 | When time runs out, the current speaker may finish, for at most 60 seconds | Cut off at once |
+| Q4 | When time runs out, the current speaker may finish, for at most 60 seconds. The user can change this number (owner's decision) | Cut off at once |
 | Q5 | Stop ends a recording but **not** a live stream, which has its own End stream button | Stop ends both |
 | Q6 | Voices are off by default and run locally when turned on | Cloud voices by default |
 | Q7 | Recording captures the Hobha window; full display is an option | Full display by default |
@@ -869,7 +869,7 @@ Each phase ends with something the owner can run.
 
 ### Phase 2: First desktop version
 
-- M2.1 Local API with token, event stream with resume, generated TypeScript types.
+- M2.1 Local API with token, event stream with resume, generated TypeScript types. The "user picks" floor policy (RUN-02), as an option; round robin stays the default.
 - M2.2 Tauri app starting the server and managed Postgres.
 - M2.3 New conversation screen, saved agents, provider keys.
 - M2.4 Chat column, top bar, Pause, Stop, timer, cost.

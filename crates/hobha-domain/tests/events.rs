@@ -281,6 +281,10 @@ fn run_07_settings_are_stored_by_name() {
             json!({ "name": "time_limit", "value": { "until": time } }),
         ),
         (
+            Setting::LastSpeakerSeconds(90),
+            json!({ "name": "last_speaker_seconds", "value": 90 }),
+        ),
+        (
             Setting::UserTakesPart(true),
             json!({ "name": "user_takes_part", "value": true }),
         ),

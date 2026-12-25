@@ -40,6 +40,7 @@ pub struct Plan {
     user_takes_part: bool,
     minutes: Option<f64>,
     turns: Option<u32>,
+    last_speaker_seconds: Option<u32>,
     #[serde(default)]
     providers: HashMap<String, Provider>,
     agents: Vec<Agent>,
@@ -113,6 +114,7 @@ impl Plan {
                 model: agent.model.clone(),
             }
         });
+        let usual = Settings::default();
         let seconds = self.minutes.map(|minutes| (minutes * 60.0).ceil() as u32);
         NewSession {
             id: SessionId(Uuid::new_v4()),
@@ -124,6 +126,9 @@ impl Plan {
                 user_takes_part: self.user_takes_part,
                 time_limit: seconds.map(TimeLimit::RunningSeconds),
                 turn_limit: self.turns,
+                last_speaker_seconds: self
+                    .last_speaker_seconds
+                    .unwrap_or(usual.last_speaker_seconds),
             },
             agents: agents.collect(),
             at: SystemClock.now(),
@@ -211,6 +216,12 @@ mod tests {
         let plan = Plan::read(&format!("topic = \"Tea\"\nminutes = 0.5\n{AGENT}")).unwrap();
         let limit = plan.new_session().settings.time_limit;
         assert_eq!(limit, Some(TimeLimit::RunningSeconds(30)));
+        assert_eq!(plan.new_session().settings.last_speaker_seconds, 60);
+        let plan = Plan::read(&format!(
+            "topic = \"Tea\"\nlast_speaker_seconds = 90\n{AGENT}"
+        ));
+        let settings = plan.unwrap().new_session().settings;
+        assert_eq!(settings.last_speaker_seconds, 90);
         for wrong in ["0", "-1", "nan", "inf"] {
             assert!(Plan::read(&format!("topic = \"Tea\"\nminutes = {wrong}\n{AGENT}")).is_err());
         }

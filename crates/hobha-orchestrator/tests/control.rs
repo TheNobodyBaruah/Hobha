@@ -16,7 +16,7 @@ fn time_limit(limit: TimeLimit) -> Settings {
     Settings {
         user_takes_part: true,
         time_limit: Some(limit),
-        turn_limit: None,
+        ..Settings::default()
     }
 }
 
@@ -158,6 +158,25 @@ async fn run_07_after_60_more_seconds_the_speaker_is_cut_off() {
     assert_eq!(table.ended().await, EndReason::TimeLimit);
     assert_eq!(table.thread().await, ["Sam: Tea--"]);
     assert_eq!(table.last_event_at().await, 160);
+}
+
+/// The owner's decision: 60 seconds unless the user changes it, before the start or while it runs.
+#[tokio::test(start_paused = true)]
+async fn run_08_the_user_can_change_how_long_the_last_speaker_gets() {
+    for (at_start, changed, ends_at) in [(90, None, 190), (0, None, 100), (90, Some(20), 120)] {
+        let settings = Settings {
+            last_speaker_seconds: at_start,
+            ..time_limit(TimeLimit::RunningSeconds(100))
+        };
+        let table = Table::running(settings, vec![vec![hangs("Tea")], vec![]]).await;
+        if let Some(seconds) = changed {
+            let change = Setting::LastSpeakerSeconds(seconds);
+            table.talk.change(change).await.unwrap();
+        }
+        assert_eq!(table.ended().await, EndReason::TimeLimit);
+        assert_eq!(table.thread().await, ["Sam: Tea--"]);
+        assert_eq!(table.last_event_at().await, ends_at);
+    }
 }
 
 #[tokio::test(start_paused = true)]
