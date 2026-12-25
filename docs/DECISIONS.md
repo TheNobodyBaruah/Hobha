@@ -12,8 +12,8 @@ Newest first. Each entry says what was decided and why.
 - **A speech bubble does not have to show everything.** It marks what is left out with `...`, and the chat
   always has the whole message (STG-04).
 - **The user can set what agents call them.** It is saved once for the app, and each conversation keeps its
-  own copy, as with agents (AGT-04). The prompt always adds "(the user)" to it, so an agent with the same
-  name could not give orders. The name is sent to the model's provider like the rest of the prompt.
+  own copy, as with agents (AGT-04). The prompt always adds "(the user)" to it, and no
+  agent may be called that, so an agent cannot pass its words off as the user's (SEC-03). The name is sent to the model's provider like the rest of the prompt.
 
 **How it works**
 
@@ -42,6 +42,14 @@ Newest first. Each entry says what was decided and why.
 
 **New libraries:** `axum` (the web server), `ts-rs` (writes the TypeScript types), `getrandom` (random numbers
 for the token) and `subtle` (compares it without its timing giving anything away).
+
+**Known limits**
+
+- **A paused conversation with a clock-time limit is ended only once it has been opened,** which happens
+  when the user presses something, not when they look at it. After a restart nobody has. Handle it in M2.3,
+  when clock times can be set.
+- **The app keeps a little memory for every conversation somebody has looked at,** until it closes. Look at
+  it again with the library (M2.5).
 
 **Left for later:** saved agents, providers and keys (M2.3), list, search and delete (M2.5), and the other
 addresses in PRD section 10, each with its milestone.

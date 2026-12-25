@@ -239,6 +239,25 @@ async fn agt_03_names_and_avatars_are_used_once() {
     assert_eq!(refusal(|_| {}).await, None);
 }
 
+#[tokio::test(start_paused = true)]
+async fn sec_03_an_agent_cannot_be_called_the_user() {
+    let store = MemoryStore::default();
+    for name in [
+        "The user",
+        " the \n USER",
+        "Asha (the user)",
+        "Asha (The User) 2",
+    ] {
+        let mut new = setup(1, 2, settings(true));
+        new.agents[1].name = name.into();
+        let refused = create(&store, &new).await;
+        assert!(
+            matches!(refused, Err(Refused::Setup(SetupRefused::UsersLabel))),
+            "{name}"
+        );
+    }
+}
+
 /// Postgres refuses the invisible "null" character, which would look like a broken database.
 #[tokio::test(start_paused = true)]
 async fn hist_01_setup_text_is_cleaned() {

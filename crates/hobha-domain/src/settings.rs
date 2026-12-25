@@ -90,6 +90,9 @@ pub enum SetupRefused {
     NoName,
     /// Names tell the speakers apart, so agents and the user all need their own.
     SameName,
+    /// In a prompt "the user" marks the user's own words, and an agent could pass its words off as
+    /// theirs (SEC-03).
+    UsersLabel,
     /// AGT-03.
     SameAvatar,
 }
@@ -106,6 +109,7 @@ impl fmt::Display for SetupRefused {
             SetupRefused::NoTopic => "A conversation needs a topic.",
             SetupRefused::NoName => "Every agent needs a name.",
             SetupRefused::SameName => "Two of you have the same name.",
+            SetupRefused::UsersLabel => "An agent cannot be called \"the user\".",
             SetupRefused::SameAvatar => "An avatar can only be used once.",
         })
     }

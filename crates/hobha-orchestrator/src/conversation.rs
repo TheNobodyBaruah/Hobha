@@ -74,8 +74,12 @@ fn check_names(new: &NewSession) -> Result<(), SetupRefused> {
         if agent.name.is_empty() {
             return Err(SetupRefused::NoName);
         }
+        let name = agent.name.to_lowercase();
+        if name == "the user" || name.contains("(the user)") {
+            return Err(SetupRefused::UsersLabel);
+        }
         // `insert` says `false` when the set already has it.
-        if !names.insert(agent.name.to_lowercase()) {
+        if !names.insert(name) {
             return Err(SetupRefused::SameName);
         }
         if !avatars.insert(&agent.avatar_id) {

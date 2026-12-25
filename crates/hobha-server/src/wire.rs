@@ -143,7 +143,8 @@ pub enum Update {
         seconds: u64,
         why: String,
     },
-    /// Nobody speaks until the user writes, or picks a speaker. True until the next event.
+    /// Nobody speaks until the user picks an agent or writes to one. If only one agent is left, any
+    /// message will do. True until the next event.
     WaitingForUser,
     /// Some words of the turn going on now were missed. The whole text still follows in an event.
     Gap,

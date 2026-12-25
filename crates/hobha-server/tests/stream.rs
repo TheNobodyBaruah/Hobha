@@ -62,9 +62,9 @@ async fn prd_10_a_slow_viewer_gets_every_event_too() {
     let mut slow = api.watch(new.id, 0).await;
     let mut quick = api.watch(new.id, 0).await;
     api.done(&path(new.id, "/start"), json!(null)).await;
-    let (quick_words, _) = everything(&mut quick).await;
+    while quick.next().await.is_some() {} // the conversation is over before the slow one reads
     let (slow_words, seen) = everything(&mut slow).await;
-    assert!(slow_words < quick_words, "it did not fall behind");
+    assert!(slow_words < 12 * 500, "it did not fall behind");
     assert!(seen == store.events(new.id).await.unwrap()); // too long to print
 }
 

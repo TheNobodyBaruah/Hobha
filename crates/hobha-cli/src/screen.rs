@@ -56,7 +56,7 @@ impl Screen {
                 format!("[The conversation halted, because something could not be saved: {why}]")
             }
             Live::WaitingForUser => {
-                "[Waiting for you. Write a message, or choose who speaks with /next Name]"
+                "[Waiting for you. Write to someone with @Name, or choose who speaks with /next Name]"
                     .to_owned()
             }
             Live::Text { .. } | Live::Thought { .. } => return None,
