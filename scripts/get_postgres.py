@@ -83,7 +83,9 @@ def build_windows(source: Path, postgres: Path):
         "nmake /NOLOGO /F Makefile.win install || exit /b 1\n",
         newline="\r\n",
     )
-    run(f"{drive}/Windows/System32/cmd.exe", "/d", "/c", ".\\build_hobha.bat", cwd=source)
+    # Not with its path on Windows: cmd would take the "/c" in "C:/Windows/System32/cmd.exe" for an option.
+    cmd = "/mnt/c/Windows/System32/cmd.exe" if inside_wsl else "cmd"
+    run(cmd, "/d", "/c", ".\\build_hobha.bat", cwd=source)
 
 
 def main():
