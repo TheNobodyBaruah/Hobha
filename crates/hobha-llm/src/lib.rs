@@ -96,6 +96,12 @@ pub enum ProviderError {
     Refused { status: u16, message: String },
     #[error("the provider cannot be reached: {0}")]
     Unavailable(String),
+    #[error("the provider is too busy or has a problem ({0})")]
+    Busy(String),
+    #[error(
+        "the model sent nothing for {0:?}. It may be overloaded: try later, or use another model"
+    )]
+    Silent(Duration),
     #[error("the reply broke off: {0}")]
     Broken(String),
 }
@@ -107,6 +113,8 @@ impl ProviderError {
         match self {
             ProviderError::RateLimited { .. }
             | ProviderError::Unavailable(_)
+            | ProviderError::Busy(_)
+            | ProviderError::Silent(_)
             | ProviderError::Broken(_) => true,
             ProviderError::BadAddress
             | ProviderError::NotEncrypted

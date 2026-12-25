@@ -108,7 +108,7 @@
     {#each lines as line (line.seq)}
       <li class={{ soft: !line.who }}>{#if line.who}<strong>{line.who}:</strong>{/if} {line.text}</li>
     {:else}
-      <li class="soft">Nobody has spoken yet. The first words can take a minute.</li>
+      <li class="soft">Nobody has spoken yet. The first words can take a few minutes if the model is busy.</li>
     {/each}
   </ol>
 </div>

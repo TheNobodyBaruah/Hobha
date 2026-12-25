@@ -202,8 +202,44 @@ async fn run_10_errors_say_whether_to_try_again() {
         assert_eq!(expected.worth_retrying(), retry);
         assert_eq!(ask_for(response).await, [Err(expected)]);
     }
-    let busy = ask_for(error("503 Service Unavailable", "", "")).await;
-    assert!(matches!(busy[..], [Err(ProviderError::Unavailable(_))]));
+    let items = ask_for(error("503 Service Unavailable", "", "")).await;
+    let [Err(busy @ ProviderError::Busy(_))] = &items[..] else {
+        panic!("{items:?}");
+    };
+    assert!(busy.worth_retrying());
+}
+
+/// It was reached, so the user should not go looking for a wrong address or a broken network.
+#[tokio::test]
+async fn run_10_a_model_that_stays_silent_is_not_called_unreachable() {
+    let limit = Duration::from_millis(200);
+    // One never answers. The other accepts the request, and then says nothing more.
+    for start in [
+        "",
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n",
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            read_request(&mut connection).await;
+            connection.write_all(start.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let provider = OpenAiCompatible::with_silence_limit(&address, None, limit).unwrap();
+        let reply = provider.stream(request()).collect();
+        let items: Items = tokio::time::timeout(Duration::from_secs(10), reply)
+            .await
+            .expect("no hanging");
+        server.abort();
+        assert_eq!(items, [Err(ProviderError::Silent(limit))]);
+        assert!(ProviderError::Silent(limit).worth_retrying());
+        let text = ProviderError::Silent(limit).to_string();
+        assert!(
+            !text.contains("reached") && text.contains("another model"),
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]
