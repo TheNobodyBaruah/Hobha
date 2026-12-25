@@ -1763,6 +1763,7 @@ dependencies = [
  "hobha-orchestrator",
  "hobha-server",
  "hobha-store",
+ "hobha-testkit",
  "keyring",
  "reqwest",
  "serde",

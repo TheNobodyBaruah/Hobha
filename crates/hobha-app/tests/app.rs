@@ -10,6 +10,7 @@ use std::{env, fs, thread};
 
 use hobha_app::{App, Connection, Database, Failure, OpenProblem, Secrets, Setup};
 use hobha_orchestrator::Providers;
+use hobha_testkit::with_database;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -168,6 +169,22 @@ async fn sec_01_a_database_without_its_password_is_left_alone() {
     let connection = app.connection().await.unwrap();
     assert!(settings(&connection).await.contains("Asha"));
     app.close().await;
+}
+
+#[tokio::test]
+#[ignore = "needs HOBHA_DATABASE_URL"]
+async fn app_can_use_a_server_that_somebody_else_started() {
+    with_database(|address| async move {
+        let first = app(Database::External(address.clone()));
+        set_name(&first.connection().await.unwrap(), "Asha").await;
+        first.close().await;
+
+        let second = app(Database::External(address)); // the server is still there
+        let connection = second.connection().await.unwrap();
+        assert!(settings(&connection).await.contains("Asha"));
+        second.close().await;
+    })
+    .await;
 }
 
 #[tokio::test]
