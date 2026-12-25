@@ -5,7 +5,8 @@ mod common;
 use common::*;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, Live, Refused, create};
+use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, create};
+use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockReply};
 use std::sync::Arc;
 
@@ -205,7 +206,7 @@ async fn conv_04_the_backend_refuses_impossible_setups() {
 #[tokio::test(start_paused = true)]
 async fn agt_03_names_and_avatars_are_used_once() {
     let store = MemoryStore::default();
-    let refusal = async |change: fn(&mut hobha_store::NewSession)| {
+    let refusal = async |change: fn(&mut NewSession)| {
         let mut new = setup(1, 2, settings(true));
         new.user_name = Some("Asha".into());
         change(&mut new);
@@ -249,9 +250,7 @@ async fn hist_01_setup_text_is_cleaned() {
     new.agents[0].name = " Sam\n\0Lee ".into();
     new.agents[0].system_prompt = "  You\0 like tea.\n".into();
     create(&store, &new).await.unwrap();
-    let saved = hobha_store::EventStore::setup(&store, new.id)
-        .await
-        .unwrap();
+    let saved = store.setup(new.id).await.unwrap();
     assert_eq!(saved.topic, "Tea?");
     assert_eq!(saved.terms, "Be kind.\nPlease.");
     assert_eq!(saved.user_name, None);
@@ -371,7 +370,12 @@ async fn hist_05_a_second_conversation_waits_for_the_first() {
     for agent in &second.agents {
         models.insert(agent.id, Arc::new(table.mocks[0].clone()));
     }
-    let open = Conversation::open(table.store.clone(), table.clock.clone(), models, second.id);
+    let open = Conversation::open(
+        table.store.clone(),
+        table.clock.clone(),
+        Arc::new(models),
+        second.id,
+    );
     let second = open.await.unwrap();
     assert!(matches!(
         second.start().await,
@@ -387,7 +391,34 @@ async fn agt_02_every_agent_needs_a_provider() {
     let new = setup(1, 2, settings(false));
     create(&*store, &new).await.unwrap();
     let clock = Arc::new(hobha_testkit::TestClock::new());
-    let none = hobha_orchestrator::Providers::new();
-    let refused = Conversation::open(store, clock, none, new.id).await;
-    assert!(matches!(refused.err(), Some(Refused::NoProvider(_))));
+    let keys = Arc::new(Keys::default());
+    let talk = Conversation::open(store.clone(), clock, keys.clone(), new.id);
+    let talk = talk.await.unwrap();
+    let refused = talk.start().await;
+    assert!(matches!(refused, Err(Refused::NoProvider(_))));
+    // The user adds the key and tries again.
+    let mocks = vec![hobha_testkit::MockProvider::new(always(&slowly("Tea"))); 2];
+    *keys.0.lock().unwrap() = providers(&mocks);
+    talk.start().await.unwrap();
+    talk.pause().await.unwrap();
+    pass(seconds(5)).await;
+    // Without a key it can still be stopped.
+    keys.0.lock().unwrap().clear();
+    assert!(matches!(talk.resume().await, Err(Refused::NoProvider(_))));
+    talk.stop().await.unwrap();
+    let events = store.events(new.id).await.unwrap();
+    assert_eq!(
+        events.last().unwrap().payload,
+        EventPayload::SessionEnded {}
+    );
+}
+
+#[derive(Default)]
+struct Keys(std::sync::Mutex<Providers>);
+
+#[async_trait::async_trait]
+impl Connect for Keys {
+    async fn connect(&self, _: &NewSession) -> Providers {
+        self.0.lock().unwrap().clone()
+    }
 }

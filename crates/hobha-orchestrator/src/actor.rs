@@ -5,6 +5,7 @@
 //! saved inside it. Otherwise a save could be dropped halfway, and nobody would know whether it
 //! happened.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -22,7 +23,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::attempts::{TurnItem, attempts};
 use crate::log::Log;
-use crate::{Live, Providers, Refused};
+use crate::{Connect, Live, Providers, Refused};
 
 /// RUN-08: when agents are told to wrap up.
 const WARNING: TimeDelta = TimeDelta::seconds(60);
@@ -41,13 +42,20 @@ pub struct Command {
 
 pub enum Request {
     Control(Control),
-    Say { text: String, to: Option<AgentId> },
+    Say {
+        text: String,
+        to: Option<AgentId>,
+    },
     Pick(AgentId),
     Change(Setting),
+    /// The app is closing.
+    Leave,
 }
 
 pub struct Actor {
     log: Log,
+    connect: Arc<dyn Connect>,
+    /// How to reach every agent's model. Filled at each start and resume.
     providers: Providers,
     inbox: mpsc::Receiver<Command>,
     /// When the last warning said the conversation would end. `None` if there was none since it was
@@ -64,7 +72,7 @@ pub struct Actor {
 
 /// Why the actor stops working before the conversation has ended.
 enum Halt {
-    /// Every `Conversation` is gone.
+    /// Every `Conversation` is gone, or the app is closing.
     NobodyLeft,
     Store(StoreError),
 }
@@ -99,11 +107,12 @@ enum TurnEnd {
 }
 
 impl Actor {
-    pub fn new(log: Log, providers: Providers, inbox: mpsc::Receiver<Command>) -> Actor {
+    pub fn new(log: Log, connect: Arc<dyn Connect>, inbox: mpsc::Receiver<Command>) -> Actor {
         Actor {
             announced_end: None,
             log,
-            providers,
+            connect,
+            providers: Providers::new(),
             inbox,
             pause_after_turn: false,
             stop_now: false,
@@ -120,6 +129,7 @@ impl Actor {
         // After a failed save the actor must not guess what was saved. It stops, and `recover` works
         // out the rest from the store.
         if let Err(error) = result {
+            self.inbox.close(); // so that whoever hears about it can already open it again
             let why = error.to_string();
             self.log.send(Live::Halted { why });
         }
@@ -200,7 +210,7 @@ impl Actor {
     async fn take_turn(&mut self, agent: AgentId) -> Result<(), Halt> {
         let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
         let request = self.request(agent);
-        // `open` made sure that every agent has a provider.
+        // Starting and resuming made sure that every agent has a provider.
         let mut items = attempts(self.providers[&agent].clone(), request);
         let mut reply = Reply::default();
         let mut grace_ends: Option<Instant> = None;
@@ -325,6 +335,7 @@ impl Actor {
             Request::Say { text, to } => self.say(&text, to, in_turn).await,
             Request::Pick(agent) => self.pick(agent, in_turn).await,
             Request::Change(setting) => self.change(setting).await,
+            Request::Leave => return Err(Halt::NobodyLeft), // it waits until the inbox closes
         };
         // Sending fails when the asker has stopped waiting, which is fine.
         match result {
@@ -359,6 +370,11 @@ impl Actor {
                     .is_some_and(|left| left <= TimeDelta::zero())
                 {
                     return Err(Refused::LimitReached);
+                }
+                self.providers = self.connect.connect(&self.log.setup).await;
+                let mut seats = self.log.session.seats.iter();
+                if let Some(seat) = seats.find(|seat| !self.providers.contains_key(&seat.id)) {
+                    return Err(Refused::NoProvider(seat.id));
                 }
                 if request == Control::Start {
                     EventPayload::SessionStarted {}

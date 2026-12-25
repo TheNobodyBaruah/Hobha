@@ -41,7 +41,12 @@ async fn run_06_a_conversation_survives_a_restart_and_stops_in_time() {
 
         let store = Arc::new(PgStore::open(&url).await.unwrap());
         create(&*store, &new).await.unwrap();
-        let open = Conversation::open(store.clone(), clock.clone(), providers(&mocks), new.id);
+        let open = Conversation::open(
+            store.clone(),
+            clock.clone(),
+            Arc::new(providers(&mocks)),
+            new.id,
+        );
         let talk = open.await.unwrap();
         talk.start().await.unwrap();
         wait_for_messages(&store, new.id, 4).await;
@@ -56,7 +61,7 @@ async fn run_06_a_conversation_survives_a_restart_and_stops_in_time() {
         let found = recover(store.clone(), clock.clone()).await.unwrap();
         assert_eq!(found, [new.id]);
 
-        let open = Conversation::open(store.clone(), clock, providers(&mocks), new.id);
+        let open = Conversation::open(store.clone(), clock, Arc::new(providers(&mocks)), new.id);
         let talk = open.await.unwrap();
         talk.say("Why?", Some(agent(1))).await.unwrap();
         talk.resume().await.unwrap();

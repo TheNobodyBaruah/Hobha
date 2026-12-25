@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
-pub use conversation::{Conversation, Providers, create, recover};
+pub use conversation::{
+    Connect, Conversation, LIVE_UPDATES, Providers, create, recover, recover_one,
+};
 
 /// Tells the time. Tests use one they control.
 pub trait Clock: Send + Sync {

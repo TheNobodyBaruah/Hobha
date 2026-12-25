@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use common::*;
 use hobha_domain::*;
-use hobha_orchestrator::{Clock, Conversation, Refused, recover};
+use hobha_orchestrator::{Clock, Conversation, Refused, recover, recover_one};
 use hobha_store::EventStore;
 use hobha_testkit::{MockReply, TestClock};
 use tokio::time::Instant;
@@ -256,7 +256,7 @@ async fn run_07_a_conversation_cannot_start_after_its_clock_time() {
 
 /// Another part of the app opens the conversation again, as after a restart.
 async fn reopen(table: &Table) -> Conversation {
-    let models = providers(&table.mocks);
+    let models = Arc::new(providers(&table.mocks));
     Conversation::open(table.store.clone(), table.clock.clone(), models, table.id)
         .await
         .unwrap()
@@ -273,7 +273,7 @@ async fn prd_5_1_closing_the_app_pauses_and_the_same_agent_goes_on() {
         // The last `Conversation` goes away, as when the app closes.
         let id = table.id;
         let (store, clock) = (table.store.clone(), table.clock.clone());
-        let models = providers(&table.mocks);
+        let models = Arc::new(providers(&table.mocks));
         drop(table.talk);
         pass(seconds(1)).await;
         assert_eq!(table.mocks[1].open_requests(), 0);
@@ -287,6 +287,31 @@ async fn prd_5_1_closing_the_app_pauses_and_the_same_agent_goes_on() {
     let expected = ["Sam: Tea.", "User: Wait!", "Riya: Coffee.", "Sam: Yes."];
     assert_eq!(table.thread().await, expected);
     stop(&table).await;
+}
+
+/// When the app closes, other parts of it may still hold the conversation. The pause is saved before
+/// `close` returns.
+#[tokio::test(start_paused = true)]
+async fn prd_5_1_the_app_can_wait_for_the_pause_to_be_saved() {
+    let table = Table::running(
+        settings(true),
+        vec![vec![hangs("Lost")], always(&slowly("Yes"))],
+    )
+    .await;
+    pass(seconds(1)).await;
+    let copy = table.talk.clone();
+    table.talk.say("Wait!", None).await.unwrap();
+    table.talk.close().await;
+    assert_eq!(table.status().await, SessionStatus::Paused);
+    assert_eq!(table.thread().await, ["User: Wait!"]);
+    assert_eq!(table.open_requests(), 0);
+    table.check().await;
+    assert!(!copy.is_open());
+    assert!(matches!(copy.resume().await, Err(Refused::Halted)));
+    copy.close().await; // again, which does nothing
+    let talk = reopen(&table).await;
+    talk.resume().await.unwrap();
+    talk.stop().await.unwrap();
 }
 
 /// A crash saves nothing more. What it leaves behind is the same as a store whose last event is in the
@@ -305,7 +330,7 @@ async fn prd_5_1_after_a_crash_nothing_saved_is_lost_and_time_stands_still() {
     let open = Conversation::open(
         crashed.store.clone(),
         crashed.clock.clone(),
-        providers(&crashed.mocks),
+        Arc::new(providers(&crashed.mocks)),
         crashed.id,
     );
     assert!(matches!(open.await.err(), Some(Refused::AlreadyOpen)));
@@ -419,6 +444,9 @@ async fn d6_a_failed_save_halts_the_conversation() {
     ));
     assert_eq!(table.open_requests(), 0);
     let clock: Arc<TestClock> = table.clock.clone();
-    recover(table.store.clone(), clock).await.unwrap();
+    let (live, mut watcher) = tokio::sync::broadcast::channel(16);
+    let recovered = recover_one(table.store.clone(), clock, live, table.id);
+    recovered.await.unwrap();
     assert_eq!(table.status().await, SessionStatus::Paused);
+    assert_eq!(drain(&mut watcher).len(), 2); // the pause, and the turn that was cancelled
 }

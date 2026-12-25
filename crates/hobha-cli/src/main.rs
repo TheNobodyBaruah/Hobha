@@ -82,7 +82,7 @@ async fn run(file: &str) -> Result<(), String> {
     }
     create(&*store, &new).await.map_err(text)?;
     let clock = Arc::new(SystemClock);
-    let talk = Conversation::open(store.clone(), clock, providers, new.id)
+    let talk = Conversation::open(store.clone(), clock, Arc::new(providers), new.id)
         .await
         .map_err(text)?;
     println!("Topic: {}\n{HELP}\n", new.topic);
@@ -110,7 +110,7 @@ async fn resume(id: &str, file: &str) -> Result<(), String> {
             println!("{line}");
         }
     }
-    let talk = Conversation::open(store.clone(), clock, providers, id)
+    let talk = Conversation::open(store.clone(), clock, Arc::new(providers), id)
         .await
         .map_err(text)?;
     talk_in_terminal(&store, talk, id, file, true).await
