@@ -1,0 +1,254 @@
+<!-- The chat column: every message in full, and the box to write in (UI-02, UI-04). -->
+<script lang="ts">
+  import type { AgentId } from '../generated/AgentId'
+  import type { Author } from '../generated/Author'
+  import type { Talk } from '../talk.svelte'
+  import Creature from './Creature.svelte'
+  import UserFace from './UserFace.svelte'
+
+  interface Props {
+    talk: Talk
+    /** The agent that was clicked, here or on the stage (UI-05). */
+    focus: AgentId | null
+    onfocus: (agent: AgentId) => void
+  }
+  let { talk, focus, onfocus }: Props = $props()
+
+  let list = $state<HTMLElement>()
+  let atEnd = $state(true)
+
+  const session = $derived(talk.session)
+  const open = $derived(session?.status === 'running' || session?.status === 'paused')
+  const picks = $derived(open && (session?.settings.floor_policy === 'user_picks' || talk.waiting))
+  const avatar = (agent: AgentId) => session?.agents.find((other) => other.id === agent)?.avatar
+
+  // Follows the newest words, unless the user has scrolled up to read.
+  $effect(() => {
+    void [talk.lines.length, talk.turn?.text, talk.later.length]
+    if (list && atEnd) list.scrollTop = list.scrollHeight
+  })
+  const scrolled = () => {
+    if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
+  }
+  const toEnd = () => {
+    atEnd = true
+    if (list) list.scrollTop = list.scrollHeight
+  }
+
+  /** Shows the newest message of an agent (UI-05). */
+  export function jumpTo(agent: AgentId) {
+    const newest = [...(list?.querySelectorAll<HTMLElement>('[data-agent]') ?? [])].filter(
+      (one) => one.dataset.agent === agent,
+    )
+    newest.at(-1)?.scrollIntoView?.({ block: 'center' })
+  }
+
+  const agentOf = (author: Author | null) => (typeof author === 'object' ? author?.agent : undefined)
+
+  function send(event: Event) {
+    event.preventDefault()
+    toEnd()
+    void talk.say()
+  }
+  function key(event: KeyboardEvent) {
+    // While a letter is being put together, Enter only finishes that letter.
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) send(event)
+  }
+</script>
+
+{#snippet message(author: Author, text: string, more: { to?: AgentId | null; cutOff?: boolean; state?: string })}
+  {const agent = $derived(agentOf(author))}
+  <!-- Its avatar is a button that does the same, for the keyboard. -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <li
+    class={['message', { mine: author === 'user', chosen: agent !== undefined && agent === focus, unsaved: more.state }]}
+    data-agent={agent}
+    onclick={() => agent && onfocus(agent)}
+  >
+    {#if author === 'user'}<UserFace size={36} />{/if}
+    <div class="words">
+      <strong>{talk.name(author)}</strong>
+      {#if more.to}<span class="soft">to {talk.name({ agent: more.to })}</span>{/if}
+      {#if text}<p>{text}</p>{/if}
+      {#if more.cutOff}<span class="soft">cut off</span>{/if}
+      {#if more.state}<span class="soft">{more.state}</span>{/if}
+    </div>
+    {#if agent && avatar(agent)}
+      <button
+        class="face"
+        aria-label="Show {talk.name(author)} on the stage"
+        onclick={(event) => {
+          event.stopPropagation()
+          onfocus(agent)
+        }}><Creature avatar={avatar(agent)!} size={36} /></button
+      >
+    {/if}
+  </li>
+{/snippet}
+
+<section class="chat" aria-label="Chat">
+  <div class="list" role="log" aria-label="Messages" bind:this={list} onscroll={scrolled}>
+    <ol>
+      {#each talk.lines as line (line.seq)}
+        {#if line.author}
+          {@render message(line.author, line.text, line)}
+        {:else}
+          <li class="small soft">{line.text}</li>
+        {/if}
+      {:else}
+        {#if !talk.turn}<li class="small soft">Nobody has spoken yet.</li>{/if}
+      {/each}
+      {#if talk.turn}
+        {const { agent, text, missed, trouble } = $derived(talk.turn)}
+        {@render message({ agent }, missed ? `… ${text}` : text, {
+          state: trouble || (text || missed ? '' : 'thinking…'),
+        })}
+      {/if}
+      {#each talk.later as { text, to }, n (n)}
+        {@render message('user', text, { to, state: talk.turn ? 'joins after this turn' : 'sending…' })}
+      {/each}
+    </ol>
+  </div>
+  {#if !atEnd}<button class="newest" onclick={toEnd}>Newest messages ↓</button>{/if}
+
+  <div class="below">
+    {#if picks}
+      <div class="row" role="group" aria-label="Who speaks next?">
+        <span class="soft">Next:</span>
+        {#each talk.speakers as agent (agent.id)}
+          <button disabled={talk.laterPicks.includes(agent.id)} onclick={() => talk.pick(agent.id)}>{agent.name}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if talk.laterPicks.length > 0 && talk.turn}
+      <p class="soft" role="status">
+        After this turn: {talk.laterPicks.map((agent) => talk.name({ agent })).join(', ')}.
+      </p>
+    {/if}
+    {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
+    {#if session && !open}
+      <p class="soft">
+        {session.status === 'ended' ? 'This conversation is over, and can only be read.' : 'The conversation is ending.'}
+      </p>
+    {:else if session && !session.settings.user_takes_part}
+      <div class="row">
+        <span class="soft">You are only listening.</span>
+        <button class="push" onclick={() => talk.change({ name: 'user_takes_part', value: true })}>Take part</button>
+      </div>
+    {:else if session}
+      <form onsubmit={send}>
+        <textarea
+          aria-label="Your message"
+          placeholder={talk.waiting ? 'It is your turn. Write a message…' : 'Write a message…'}
+          bind:value={talk.typed}
+          onkeydown={key}></textarea>
+        <div class="row">
+          <label class="row">
+            <span class="soft">To</span>
+            <select bind:value={talk.to}>
+              <option value={null}>everyone</option>
+              {#each talk.speakers as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
+            </select>
+          </label>
+          <button class="main push" disabled={!talk.typed.trim()}>Send</button>
+        </div>
+      </form>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .chat {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 0.9rem;
+    background: var(--card);
+  }
+
+  .list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  ol {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.9rem;
+    list-style: none;
+  }
+
+  .message {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .words {
+    flex: 1;
+    min-width: 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.8rem;
+    background: var(--page);
+  }
+
+  .mine .words {
+    background: var(--note);
+  }
+
+  .chosen .words {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .unsaved .words {
+    border-style: dashed;
+  }
+
+  .words p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .face {
+    padding: 0.15rem;
+    border-color: transparent;
+    background: none;
+  }
+
+  .small {
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .newest {
+    position: absolute;
+    right: 1rem;
+    bottom: 9.5rem;
+  }
+
+  .below,
+  form {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .below {
+    padding: 0.75rem;
+    border-top: 1px solid var(--line);
+  }
+
+  textarea {
+    min-height: 3.6rem;
+  }
+
+  select {
+    width: auto;
+    max-width: 10rem;
+  }
+</style>

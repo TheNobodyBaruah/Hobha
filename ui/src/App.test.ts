@@ -15,9 +15,14 @@ let app: Record<string, unknown>
 let answers: Record<string, (body: any) => unknown>
 let asked: { what: string; body: any; headers: Record<string, string> }[]
 
+const settings = {
+  user_takes_part: true, time_limit: null, turn_limit: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
+}
+const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active' })
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
-  settings: {}, agents: [{ id: 'a1', name: 'Sam' }], created_at: '', last_seq: 1, ...more,
+  settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '',
+  running_ms: 65_000, clock_runs: true, turns: 2, last_seq: 1, ...more,
 })
 const refuse = (reason: string, message: string) => Response.json({ reason, message, agent: null }, { status: 409 })
 
@@ -25,13 +30,31 @@ function events(...updates: unknown[]): Response {
   const text = updates.map((update) => `id: 1\ndata: ${JSON.stringify(update)}\n\n`).join('')
   return new Response(text)
 }
-const event = (seq: number, kind: string, payload: unknown) =>
-  ({ type: 'event', event: { session: 's1', seq, at: '', kind, payload } }) as unknown as Update
+const event = (seq: number, kind: string, payload: unknown, at = '') =>
+  ({ type: 'event', event: { session: 's1', seq, at, kind, payload } }) as unknown as Update
+
+/** A running conversation whose stream stays open. What it returns sends the next update. */
+function talking(first = session()) {
+  let send!: (update: unknown) => void
+  let view = first
+  const body = new ReadableStream({
+    start: (stream) => {
+      send = (update) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(update)}\n\n`))
+    },
+  })
+  answers[`GET /api/sessions?state=${first.status}`] = () => [first]
+  answers['GET /api/sessions/s1'] = () => view
+  answers['GET /api/sessions/s1/events?after=0'] = () => new Response(body)
+  open()
+  return { send, now: (more: object) => (view = session(more)) }
+}
+const said = (seq: number, author: unknown, text: string, more = {}) =>
+  event(seq, 'MessageCommitted', { author, text, to: null, replying_to: null, cut_off: false, ...more })
 
 beforeEach(() => {
   asked = []
   answers = {
-    'GET /api/settings': () => ({ user_name: null }),
+    'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
     'GET /api/sessions?state=running': () => [],
@@ -196,13 +219,14 @@ test('u1 a conversation is set up, started, watched and stopped', async () => {
       event(3, 'TurnCancelled', { agent: 'a1', turn: 3, reason: { failed: 'the key was refused' } }),
     )
   press('Start')
-  await see('Sam: <img src=x> Tea!')
+  await see('<img src=x> Tea!')
   await see('Sam could not answer: the key was refused')
   expect(document.querySelector('img')).toBeNull() // SEC-06
   expect(times('POST /api/sessions')).toBe(1)
 
   answers['GET /api/sessions/s1'] = () => session({ status: 'ended' })
   press('Stop')
+  press('Yes, stop')
   await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(1))
   // After the connection was lost, it goes on after the last event it has seen.
   await vi.waitFor(() => expect(times('GET /api/sessions/s1/events?after=3')).toBe(1), 3000)
@@ -216,11 +240,12 @@ test('u5 a page that loads again finds the running conversation and its Stop but
   open()
   await see('Tea?')
   press('Stop')
+  press('Yes, stop')
   await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(1))
 })
 
 test('prd-5.1 a conversation that was paused by closing Hobha can be continued', async () => {
-  const paused = session({ id: 's2', status: 'paused' })
+  const paused = session({ id: 's2', status: 'paused', clock_runs: false })
   answers['GET /api/sessions?state=paused'] = () => [session({ status: 'paused' }), paused] // oldest first
   answers['GET /api/sessions/s2'] = () => paused
   answers['GET /api/sessions/s2/events?after=0'] = () => events()
@@ -230,6 +255,211 @@ test('prd-5.1 a conversation that was paused by closing Hobha can be continued',
   await see('Paused')
   press('Continue')
   await vi.waitFor(() => expect(times('POST /api/sessions/s2/resume')).toBe(1))
+})
+
+test('ui-02 words appear as they are written, and the whole message replaces them', async () => {
+  const { send, now } = talking()
+  await see('Nobody has spoken yet.')
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await see('Sam is thinking…')
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea is ' })
+  send({ type: 'text', agent: 'a1', turn: 2, text: '<b>good</b>' })
+  await see('Tea is <b>good</b>')
+  await see('Sam is speaking…')
+  expect(document.querySelector('.bubble')!.textContent).toBe('Tea is <b>good</b>')
+
+  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, why: 'the provider is too busy' })
+  await see('Sam is trying again: the provider is too busy. Trying again in 2 seconds.')
+  expect(shown()).not.toContain('Tea is')
+
+  send({ type: 'gap' }) // some words were missed
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'and warm' })
+  await see('… and warm')
+
+  now({ last_seq: 4, turns: 3, settings: { ...settings, turn_limit: 5 } })
+  send(event(3, 'UsageRecorded', { agent: 'a1', model: 'm', input_tokens: 1000, output_tokens: 34, cost_micros: null }))
+  send(said(4, { agent: 'a1' }, 'Tea is good and warm.', { cut_off: true }))
+  await see('Tea is good and warm.')
+  await see('turn 3 of 5')
+  expect(shown()).toContain('cut off')
+  expect(shown()).toContain(`${(1034).toLocaleString()} tokens price not known`) // never $0.00
+  expect(document.querySelectorAll('.message')).toHaveLength(1)
+  expect(document.querySelector('.bubble')).toBeNull()
+})
+
+test('run-04 what the user writes joins after the turn, and is kept if it fails', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await see('Sam is thinking…')
+  answers['POST /api/sessions/s1/messages'] = () => refuse('agent_cannot_answer', 'That agent cannot answer.')
+  const box = () => document.querySelector<HTMLTextAreaElement>('textarea')!
+  const write = (text: string) => {
+    box().value = text
+    box().dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+  }
+  write('@Riya why?')
+  press('Send')
+  await see('That agent cannot answer.')
+  expect(box().value).toBe('@Riya why?')
+  expect(shown()).not.toContain('joins after this turn')
+
+  delete answers['POST /api/sessions/s1/messages']
+  box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))
+  box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+  expect(times('POST /api/sessions/s1/messages')).toBe(1)
+  box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await see('joins after this turn')
+  expect(asked.at(-1)!.body).toEqual({ text: 'why?', to: 'a2' })
+  expect(box().value).toBe('')
+  send(said(3, { agent: 'a1' }, 'Tea.'))
+  send(said(4, 'user', 'why?', { to: 'a2' }))
+  await vi.waitFor(() => expect(shown()).not.toContain('joins after this turn'))
+  expect(shown()).toContain('You to Riya why?')
+
+  write('@Nobody hello')
+  press('Send')
+  await see('Nobody here has that name.')
+})
+
+test('ui-02 half a message and the stream survive a look at another screen, and Stop stays', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  const box = document.querySelector<HTMLTextAreaElement>('textarea')!
+  box.value = 'I think'
+  box.dispatchEvent(new Event('input', { bubbles: true }))
+  press('Agents')
+  await see('New agent')
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  send(said(3, { agent: 'a1' }, 'Tea, of course.'))
+  expect(document.querySelector('header')!.textContent).toContain('Stop')
+  press('Conversation')
+  await see('Tea, of course.')
+  expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('I think')
+  expect(times('GET /api/sessions/s1/events?after=0')).toBe(1)
+})
+
+test('run-06 the question before Stop can be turned off', async () => {
+  talking()
+  await see('Tea?')
+  press('Stop')
+  press('No')
+  press('Stop')
+  expect(times('POST /api/sessions/s1/stop')).toBe(0)
+  document.querySelector<HTMLInputElement>('[role=group] input[type=checkbox]')!.click()
+  flushSync()
+  press('Yes, stop')
+  await vi.waitFor(() => expect(times('PUT /api/settings')).toBe(1))
+  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual({ user_name: null, confirm_stop: false })
+  await vi.waitFor(() => press('Stop'))
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(2))
+})
+
+test('run-06 saving the name does not turn the question on again', async () => {
+  answers['GET /api/settings'] = () => ({ user_name: null, confirm_stop: false })
+  open()
+  await see('Who speaks next')
+  press('Settings')
+  await see('Key saved')
+  type('What the agents call you', 'Asha')
+  press('Save name')
+  await see('Saved.')
+  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual({ user_name: 'Asha', confirm_stop: false })
+})
+
+test('run-05 a pause waits for the end of the turn, and can be taken back', async () => {
+  const { send, now } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await see('Sam is thinking…')
+  press('Pause')
+  await see('Pausing after this turn')
+  press('Continue')
+  await see('Sam is thinking…')
+  press('Pause')
+  now({ status: 'paused', last_seq: 4, clock_runs: false })
+  send(said(3, { agent: 'a1' }, 'Tea.'))
+  send(event(4, 'SessionPaused', { interrupted: false, after_failures: false }))
+  await vi.waitFor(() => expect(document.querySelector('[role=status]')!.textContent).toBe('Paused'))
+  expect(times('POST /api/sessions/s1/resume')).toBe(1)
+})
+
+test('run-02 the user picks who speaks next', async () => {
+  const { send } = talking(session({ settings: { ...settings, floor_policy: 'user_picks' } }))
+  await see('Next:')
+  send({ type: 'waiting_for_user' })
+  await see('Waiting for you')
+  press('Riya')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/floor')).toBe(1))
+  expect(asked.at(-1)!.body).toEqual({ agent: 'a2' })
+  send(event(2, 'SpeakerPicked', { agent: 'a2' }))
+  await see('You picked Riya.')
+  expect(shown()).not.toContain('Waiting for you')
+})
+
+test('conv-05 the user can join in later', async () => {
+  const { send, now } = talking(session({ settings: { ...settings, user_takes_part: false } }))
+  await see('You are only listening.')
+  expect(document.querySelector('textarea')).toBeNull()
+  press('Take part')
+  await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(1))
+  expect(asked.at(-1)!.body).toEqual({ name: 'user_takes_part', value: true })
+  now({ last_seq: 2 })
+  send(event(2, 'SettingChanged', { name: 'user_takes_part', value: true }))
+  await vi.waitFor(() => expect(document.querySelector('textarea')).not.toBeNull())
+})
+
+test('run-07 the time left is shown and can be made longer', async () => {
+  talking(session({ clock_runs: false, settings: { ...settings, time_limit: { running_seconds: 120 } } }))
+  await see('0:55 left')
+  press('+5 minutes')
+  await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(1))
+  expect(asked.at(-1)!.body).toEqual({ name: 'time_limit', value: { running_seconds: 420 } })
+
+  press('Change…')
+  expect(shown()).toContain('It has been running for 1:05.')
+  type('Most turns', '9')
+  press('Save changes')
+  // Only what was changed is sent.
+  await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(2))
+  expect(asked.at(-1)!.body).toEqual({ name: 'turn_limit', value: 9 })
+  await vi.waitFor(() => expect(shown()).not.toContain('Save changes'))
+})
+
+test('run-07 a paused conversation counts down to the end that was announced', async () => {
+  const until = new Date(Date.now() - 3_600_000).toISOString() // it passed while Hobha was closed
+  const { send } = talking(session({ status: 'paused', clock_runs: false, settings: { ...settings, time_limit: { until } } }))
+  await see('Who speaks next')
+  press('Conversation')
+  send(event(2, 'TimeWarning', { seconds_left: 120 }, new Date().toISOString()))
+  await see('About 2 minutes are left.')
+  await vi.waitFor(() => expect(document.querySelector('[role=timer]')!.textContent).toMatch(/(2:00|1:59) left/))
+})
+
+test('ui-05 a click shows who said it, and an avatar on the stage its newest message', async () => {
+  const { send } = talking()
+  send(said(2, { agent: 'a1' }, 'One.'))
+  send(said(3, { agent: 'a1' }, 'Two.'))
+  await see('Two.')
+  const seat = () => document.querySelector('.seat.chosen')?.textContent?.trim()
+  document.querySelector<HTMLElement>('.message')!.click()
+  flushSync()
+  expect(seat()).toBe('Sam')
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = function () {
+    jumped(this.textContent)
+  }
+  press('Show the newest message of Sam')
+  expect(jumped).toHaveBeenCalledWith(expect.stringContaining('Two.'))
+  expect(seat()).toBe('Sam')
+})
+
+test('ui-01 the chat can be made wider with the keyboard', async () => {
+  talking()
+  await see('Tea?')
+  const divider = document.querySelector('[role=separator]')!
+  divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  flushSync()
+  expect(divider.getAttribute('aria-valuenow')).toBe('32')
 })
 
 test('agt-01 agents are saved for later and added again', async () => {

@@ -1,45 +1,55 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { Api } from './api'
   import type { OpenProblem } from './generated/OpenProblem'
   import { newDraft } from './draft'
+  import type { AppChoices } from './generated/AppChoices'
+  import StopButton from './parts/StopButton.svelte'
   import Agents from './screens/Agents.svelte'
+  import Conversation from './screens/Conversation.svelte'
   import NewConversation from './screens/NewConversation.svelte'
-  import Running from './screens/Running.svelte'
   import Settings from './screens/Settings.svelte'
+  import { Talk } from './talk.svelte'
   import { connect } from './tauri'
 
   type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api } | { is: 'failed'; problem: OpenProblem }
-  type Screen = 'new' | 'agents' | 'settings' | 'running'
+  type Screen = 'new' | 'agents' | 'settings' | 'talk'
 
   let status = $state<Status>({ is: 'starting', slow: false })
   let screen = $state<Screen>('new')
   /** Lives here, so that it is still there after a look at another screen. */
   let draft = $state(newDraft())
   /** The conversation that was started or found last. */
-  let running = $state<string | null>(null)
+  let talk = $state.raw<Talk | null>(null)
+  let choices = $state<AppChoices>({ user_name: null, confirm_stop: true })
+  /** How much of the width the chat has, in percent (UI-01). */
+  let share = $state(30)
 
   const tabs = $derived<[Screen, string][]>([
-    ...(running ? [['running', 'Conversation'] as [Screen, string]] : []),
+    ...(talk ? [['talk', 'Conversation'] as [Screen, string]] : []),
     ['new', 'New conversation'],
     ['agents', 'Agents'],
     ['settings', 'Settings'],
   ])
 
-  function watch(id: string) {
-    running = id
-    screen = 'running'
+  function watch(api: Api, id: string) {
+    talk?.leave()
+    talk = new Talk(api, id)
   }
+  onDestroy(() => talk?.leave())
 
   async function start() {
     status = { is: 'starting', slow: false }
     const slow = setTimeout(() => (status = { is: 'starting', slow: true }), 3000)
     try {
       const api = new Api(await connect())
+      choices = await api.settings()
       // If the page was loaded again, a conversation may still be running, and needs its Stop button.
       const [found] = [...(await api.sessions('running')), ...(await api.sessions('ending'))]
-      if (found) watch(found.id)
       // Closing Hobha paused what was running. The last one can be continued; the library brings the rest.
-      else running = (await api.sessions('paused')).at(-1)?.id ?? null
+      const shown = found ?? (await api.sessions('paused')).at(-1)
+      if (shown) watch(api, shown.id)
+      if (found) screen = 'talk'
       status = { is: 'ready', api }
     } catch (error) {
       status = { is: 'failed', problem: toProblem(error) }
@@ -60,6 +70,7 @@
 </script>
 
 {#if status.is === 'ready'}
+  {const ready = $derived(status.api)}
   <header>
     <strong>Hobha</strong>
     <nav aria-label="Screens">
@@ -67,22 +78,31 @@
         <button aria-current={screen === name ? 'page' : undefined} onclick={() => (screen = name)}>{title}</button>
       {/each}
     </nav>
+    {#if talk?.session && !talk.over && screen !== 'talk'}
+      <span class="row push">
+        <span class="soft">{talk.session.topic}</span>
+        <StopButton api={status.api} {talk} bind:choices />
+      </span>
+    {/if}
   </header>
   <main>
     {#if screen === 'settings'}
       <!-- A draft that was saved before has the old name in it. -->
-      <Settings api={status.api} onname={() => (draft.saved = null)} />
+      <Settings api={status.api} bind:choices onname={() => (draft.saved = null)} />
     {:else if screen === 'agents'}
       <Agents api={status.api} />
-    {:else if screen === 'running' && running}
-      {#key running}
-        <Running api={status.api} id={running} onleave={() => (screen = 'new')} />
+    {:else if screen === 'talk' && talk}
+      {#key talk}
+        <Conversation api={status.api} {talk} bind:choices bind:share onleave={() => (screen = 'new')} />
       {/key}
     {:else}
       <NewConversation
         api={status.api}
         bind:draft
-        onstarted={watch}
+        onstarted={(id) => {
+          watch(ready, id)
+          screen = 'talk'
+        }}
         onsettings={() => (screen = 'settings')}
       />
     {/if}
@@ -108,8 +128,15 @@
 {/if}
 
 <style>
+  main {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 1.5rem;
     padding: 0.6rem 1.5rem;
@@ -142,7 +169,6 @@
     align-items: center;
     justify-content: center;
     gap: 1rem;
-    min-height: 100vh;
     padding: 2rem;
     box-sizing: border-box;
     text-align: center;

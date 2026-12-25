@@ -11,8 +11,10 @@ import type { ProviderView } from './generated/ProviderView'
 import type { Reason } from './generated/Reason'
 import type { SavedAgent } from './generated/SavedAgent'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
+import type { SayRequest } from './generated/SayRequest'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
+import type { Setting } from './generated/Setting'
 import type { Update } from './generated/Update'
 
 /** A request that Hobha refused. The message is for the user. */
@@ -56,8 +58,13 @@ export class Api {
   session = (id: string): Promise<SessionView> => this.#ask('GET', `/api/sessions/${id}`)
   sessions = (state: SessionStatus): Promise<SessionView[]> =>
     this.#ask('GET', `/api/sessions?state=${state}`)
-  control = (id: string, what: 'start' | 'resume' | 'stop'): Promise<void> =>
+  control = (id: string, what: 'start' | 'pause' | 'resume' | 'stop'): Promise<void> =>
     this.#ask('POST', `/api/sessions/${id}/${what}`)
+  say = (id: string, message: SayRequest): Promise<void> =>
+    this.#ask('POST', `/api/sessions/${id}/messages`, message)
+  pick = (id: string, agent: AgentId): Promise<void> => this.#ask('POST', `/api/sessions/${id}/floor`, { agent })
+  change = (id: string, setting: Setting): Promise<void> =>
+    this.#ask('PATCH', `/api/sessions/${id}/settings`, setting)
 
   /** Everything after event number `after`, and then what happens from now on, until it has ended. */
   async *updates(id: string, after: number, signal: AbortSignal): AsyncGenerator<Update> {
