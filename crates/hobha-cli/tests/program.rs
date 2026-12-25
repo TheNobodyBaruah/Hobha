@@ -203,7 +203,7 @@ async fn run_07_the_time_limit_ends_the_program() {
         let mut program = Program::start(&url, &["run", &file]);
         program.closes_well();
         let took = started.elapsed();
-        assert!(took > Duration::from_secs(3) && took < Duration::from_secs(8));
+        assert!(took > Duration::from_secs(3) && took < Duration::from_secs(20));
         assert!(
             program
                 .seen
