@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
-pub use conversation::{Conversation, Providers, create, recover};
+pub use conversation::{
+    Connect, Conversation, LIVE_UPDATES, Providers, create, recover, recover_one,
+};
 
 /// Tells the time. Tests use one they control.
 pub trait Clock: Send + Sync {
@@ -55,6 +57,10 @@ pub enum Live {
         seconds: u64,
         why: String,
     },
+    /// Nobody speaks until the user picks an agent or writes to one. If only one agent is left, any
+    /// message will do. It is sent again every few seconds
+    /// while that lasts, so a screen that is opened meanwhile learns it too.
+    WaitingForUser,
     /// Something could not be saved, so the conversation stopped working. What was saved is safe, and
     /// it can be continued after [`recover`].
     Halted { why: String },

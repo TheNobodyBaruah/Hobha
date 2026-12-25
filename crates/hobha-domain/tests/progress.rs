@@ -128,6 +128,67 @@ fn run_04_two_agents_asked_answer_in_that_order() {
 }
 
 #[test]
+fn run_02_with_user_picks_nobody_speaks_until_someone_is_chosen() {
+    let mut run = Run::new(Log::running(4), true);
+    let policy = |policy| EventPayload::SettingChanged(Setting::FloorPolicy(policy));
+    let pick = |number| EventPayload::SpeakerPicked {
+        agent: agent(number),
+    };
+    run.add(policy(FloorPolicy::UserPicks));
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.user_says(None); // to everyone, so it chooses nobody
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(pick(3));
+    run.user_says(Some(2));
+    assert_eq!(run.next(2), [3, 2]);
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(pick(1));
+    run.add(shot(1, 2)); // it may no longer speak
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(policy(FloorPolicy::RoundRobin));
+    assert_eq!(run.next(2), [4, 3]);
+}
+
+#[test]
+fn run_02_a_pick_lets_the_only_agent_go_on() {
+    let mut run = Run::new(Log::running(1), true);
+    run.next(1);
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(EventPayload::SpeakerPicked { agent: agent(1) });
+    assert_eq!(run.next(1), [1]);
+}
+
+#[test]
+fn run_07_waiting_for_the_user_counts_only_if_they_want_it() {
+    for (counts, expected) in [(true, 104), (false, 4)] {
+        let mut run = Run::new(Log::running(1), true);
+        run.add(EventPayload::SettingChanged(Setting::WaitingCounts(counts)));
+        run.turn(1); // now three seconds have passed, and it is the user's go
+        run.add_later(100, message_from_user());
+        run.add_later(1, EventPayload::TurnStarted { agent: agent(1) });
+        run.add_later(0, message(1, "Yes."));
+        assert_eq!(run.seconds_used(), expected);
+        // A crash while waiting: the time until the restart never counts.
+        let before = run.seconds_used();
+        run.add_later(500, pause(true));
+        assert_eq!(run.seconds_used(), before);
+        run.add_later(9, EventPayload::SessionResumed {});
+        run.add_later(50, EventPayload::SpeakerPicked { agent: agent(1) });
+        assert_eq!(run.seconds_used(), before + if counts { 50 } else { 0 });
+    }
+}
+
+fn message_from_user() -> EventPayload {
+    EventPayload::MessageCommitted {
+        author: Author::User,
+        text: "Why?".into(),
+        to: None,
+        replying_to: None,
+        cut_off: false,
+    }
+}
+
+#[test]
 fn elm_04_agents_that_were_shot_or_fired_get_no_turn() {
     let mut run = Run::new(Log::running(4), true);
     run.next(1);

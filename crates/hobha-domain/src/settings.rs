@@ -4,13 +4,14 @@ use std::fmt;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::Role;
 
 /// CONV-04.
 pub const MAX_AGENTS: usize = 10;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct Settings {
     pub user_takes_part: bool,
@@ -18,6 +19,19 @@ pub struct Settings {
     pub turn_limit: Option<u32>,
     /// How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
     pub last_speaker_seconds: u32,
+    pub floor_policy: FloorPolicy,
+    /// Does the time spent waiting for the user count towards a duration?
+    pub waiting_counts: bool,
+}
+
+/// How the next speaker is chosen (RUN-02).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FloorPolicy {
+    #[default]
+    RoundRobin,
+    /// Nobody speaks until the user picks someone, or writes to them.
+    UserPicks,
 }
 
 impl Default for Settings {
@@ -27,12 +41,14 @@ impl Default for Settings {
             time_limit: None,
             turn_limit: None,
             last_speaker_seconds: 60,
+            floor_policy: FloorPolicy::RoundRobin,
+            waiting_counts: true,
         }
     }
 }
 
 /// RUN-07.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeLimit {
     /// Time spent paused does not count.
@@ -42,13 +58,15 @@ pub enum TimeLimit {
 }
 
 /// One change, as it is saved in `SettingChanged`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "name", content = "value", rename_all = "snake_case")]
 pub enum Setting {
     UserTakesPart(bool),
     TimeLimit(Option<TimeLimit>),
     TurnLimit(Option<u32>),
     LastSpeakerSeconds(u32),
+    FloorPolicy(FloorPolicy),
+    WaitingCounts(bool),
 }
 
 impl Settings {
@@ -58,11 +76,13 @@ impl Settings {
             Setting::TimeLimit(limit) => self.time_limit = limit,
             Setting::TurnLimit(limit) => self.turn_limit = limit,
             Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
+            Setting::FloorPolicy(policy) => self.floor_policy = policy,
+            Setting::WaitingCounts(counts) => self.waiting_counts = counts,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupRefused {
     TooManyAgents,
@@ -70,6 +90,16 @@ pub enum SetupRefused {
     NotEnoughSpeakers,
     TwoModerators,
     LimitIsZero,
+    NoTopic,
+    /// Every agent needs a name.
+    NoName,
+    /// Names tell the speakers apart, so agents and the user all need their own.
+    SameName,
+    /// In a prompt "the user" marks the user's own words, and an agent could pass its words off as
+    /// theirs (SEC-03).
+    UsersLabel,
+    /// AGT-03.
+    SameAvatar,
 }
 
 impl fmt::Display for SetupRefused {
@@ -81,6 +111,11 @@ impl fmt::Display for SetupRefused {
             }
             SetupRefused::TwoModerators => "A conversation can have only one moderator.",
             SetupRefused::LimitIsZero => "A limit must be more than zero.",
+            SetupRefused::NoTopic => "A conversation needs a topic.",
+            SetupRefused::NoName => "Every agent needs a name.",
+            SetupRefused::SameName => "Two of you have the same name.",
+            SetupRefused::UsersLabel => "An agent cannot be called \"the user\".",
+            SetupRefused::SameAvatar => "An avatar can only be used once.",
         })
     }
 }
@@ -102,4 +137,13 @@ pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefus
         return Err(SetupRefused::LimitIsZero);
     }
     Ok(())
+}
+
+/// A name as it is saved and shown: on one line, so it cannot pass for a line that Hobha wrote. The
+/// invisible null character goes too, because Postgres cannot store it.
+#[must_use]
+pub fn one_line(name: &str) -> String {
+    let name = name.replace('\0', "");
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ")
 }

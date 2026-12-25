@@ -1,0 +1,276 @@
+//! A conversation controlled through the API (PRD section 10).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use futures::future::join_all;
+use hobha_domain::*;
+use hobha_server::*;
+use hobha_store::{EventStore, PgStore};
+use hobha_testkit::with_database;
+use reqwest::{Method, StatusCode};
+use serde_json::json;
+
+#[tokio::test]
+async fn u4_the_user_joins_a_conversation_and_stops_it() {
+    let (api, _) = Api::new(says("Tea is best.")).await;
+    let new = api.create(new_session(&["Sam", "Riya", "Tom"])).await;
+    assert_eq!(new.status, SessionStatus::Draft);
+    let names: Vec<&str> = new.agents.iter().map(|agent| &*agent.name).collect();
+    assert_eq!(names, ["Sam", "Riya", "Tom"]);
+    let tom = new.agents[2].id;
+
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    let why = json!({ "text": "Tom, why?", "to": tom });
+    api.done(&path(new.id, "/messages"), why).await;
+    let mut text = String::new();
+    loop {
+        match stream.next().await.unwrap() {
+            Update::Text {
+                agent, text: more, ..
+            } if agent == tom => text += &more,
+            Update::Event { event } => match event.payload {
+                EventPayload::MessageCommitted {
+                    author: Author::Agent(agent),
+                    text: whole,
+                    ..
+                } if agent == tom => {
+                    assert_eq!(text, whole); // word by word, and then the whole message
+                    break;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    api.done(&path(new.id, "/pause"), json!(null)).await;
+    api.done(&path(new.id, "/pause"), json!(null)).await; // twice is not an error
+    let is_paused = |update: &Update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::SessionPaused { .. }));
+    stream.wait_for(is_paused).await;
+    api.done(&path(new.id, "/resume"), json!(null)).await;
+
+    let pressed = Instant::now();
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    assert!(pressed.elapsed() < Duration::from_secs(2)); // RUN-06
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    while stream.next().await.is_some() {}
+    let view = api.view(new.id).await;
+    assert_eq!(view.status, SessionStatus::Ended);
+    assert_eq!(view.end_reason, Some(EndReason::UserStopped));
+}
+
+#[tokio::test]
+async fn run_02_the_user_picks_the_speaker_and_changes_settings() {
+    let (api, _) = Api::new(says("Tea")).await;
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["settings"]["floor_policy"] = json!("user_picks");
+    let new = api.create(new).await;
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| *update == Update::WaitingForUser)
+        .await;
+    let riya = new.agents[1].id;
+    api.done(&path(new.id, "/floor"), json!({ "agent": riya }))
+        .await;
+    let starts = |update: &Update| matches!(update, Update::Event { event } if event.payload == EventPayload::TurnStarted { agent: riya });
+    stream.wait_for(starts).await;
+
+    let setting = json!({ "name": "turn_limit", "value": 7 });
+    let request = api.request(Method::PATCH, &path(new.id, "/settings"));
+    let response = request.json(&setting).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(api.view(new.id).await.settings.turn_limit, Some(7));
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+}
+
+/// A rule that is broken gives 409 and a reason that a program can read.
+#[tokio::test]
+async fn prd_10_refusals_say_why() {
+    let (api, _) = Api::new(says("Tea")).await;
+    let conflict = StatusCode::CONFLICT;
+    let same = api
+        .post("/api/sessions", new_session(&["Sam", "sam"]))
+        .await;
+    let text = same.text().await.unwrap();
+    assert!(text.contains(r#""reason":"same_name""#), "{text}");
+    let eleven: Vec<String> = (0..11).map(|n| format!("Agent {n}")).collect();
+    let eleven: Vec<&str> = eleven.iter().map(String::as_str).collect();
+    let many = problem(
+        api.post("/api/sessions", new_session(&eleven)).await,
+        conflict,
+    )
+    .await;
+    assert_eq!(many.reason, Reason::Setup(SetupRefused::TooManyAgents));
+
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    let early = api.post(&path(new.id, "/stop"), json!(null)).await;
+    assert_eq!(problem(early, conflict).await.reason, Reason::NotStarted);
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    let empty = json!({ "text": " ", "to": null });
+    let empty = api.post(&path(new.id, "/messages"), empty).await;
+    assert_eq!(problem(empty, conflict).await.reason, Reason::EmptyMessage);
+    let second = api.create(new_session(&["Tom", "Mei"])).await;
+    let start = api.post(&path(second.id, "/start"), json!(null)).await;
+    assert_eq!(
+        problem(start, conflict).await.reason,
+        Reason::AnotherIsRunning
+    );
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    let late = api.post(&path(new.id, "/resume"), json!(null)).await;
+    assert_eq!(problem(late, conflict).await.reason, Reason::Over);
+
+    let mut keyless = new_session(&["Tom", "Mei"]);
+    keyless["agents"][1]["model"] = json!("");
+    let keyless = api.create(keyless).await;
+    let start = api.post(&path(keyless.id, "/start"), json!(null)).await;
+    let refused = problem(start, conflict).await;
+    assert_eq!(refused.reason, Reason::NoProvider);
+    assert_eq!(refused.agent, Some(keyless.agents[1].id));
+}
+
+#[tokio::test]
+async fn prd_10_mistakes_in_a_request_are_not_repeated() {
+    let (api, _) = Api::new(says("Tea")).await;
+    let bad = StatusCode::BAD_REQUEST;
+    for body in [json!({ "topic": "nvapi-SECRET" }), json!("nvapi-SECRET")] {
+        let refused = problem(api.post("/api/sessions", body).await, bad).await;
+        assert_eq!(refused.reason, Reason::InvalidRequest);
+        assert!(!refused.message.contains("SECRET"));
+    }
+    let unknown = path(SessionId(uuid::Uuid::from_u128(1)), "");
+    for path in [unknown.clone(), format!("{unknown}/events")] {
+        let refused = problem(api.get(&path).await, StatusCode::NOT_FOUND).await;
+        assert_eq!(refused.reason, Reason::NotFound);
+    }
+    let refused = api.post(&format!("{unknown}/stop"), json!(null)).await;
+    problem(refused, StatusCode::NOT_FOUND).await;
+    problem(api.get("/api/sessions/1").await, bad).await;
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    problem(api.get(&path(new.id, "/events?after=x")).await, bad).await;
+    problem(api.get("/api/nothing").await, StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn agt_05_the_users_name_goes_into_new_conversations() {
+    let (api, _) = Api::new(says("Tea")).await;
+    let request = api.request(Method::PUT, "/api/settings");
+    let request = request.json(&json!({ "user_name": " Asha\n" }));
+    assert_eq!(
+        request.send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
+    assert_eq!(choices.user_name.as_deref(), Some("Asha"));
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    assert_eq!(new.user_name.as_deref(), Some("Asha"));
+    let mut named = new_session(&["Sam", "Riya"]);
+    named["user_name"] = json!("Mina");
+    assert_eq!(api.create(named).await.user_name.as_deref(), Some("Mina"));
+}
+
+/// D6: however many requests come at once, one actor owns the conversation.
+#[tokio::test(flavor = "multi_thread")]
+async fn d6_requests_at_the_same_moment_open_a_conversation_once() {
+    let store = std::sync::Arc::new(SlowStore::default());
+    let api = Api::on(store.clone(), says("Tea is best.")).await;
+    for _ in 0..3 {
+        let new = api.create(new_session(&["Sam", "Riya"])).await;
+        let start = path(new.id, "/start");
+        for response in join_all((0..8).map(|_| api.post(&start, json!(null)))).await {
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        api.done(&path(new.id, "/stop"), json!(null)).await;
+        let events = store.events(new.id).await.unwrap();
+        let started = events.iter();
+        let started = started.filter(|event| event.payload == EventPayload::SessionStarted {});
+        assert_eq!(started.count(), 1);
+        assert_eq!(
+            events.last().unwrap().payload,
+            EventPayload::SessionEnded {}
+        );
+    }
+}
+
+/// Something else writes into the conversation, so the next save fails and the actor stops. The app
+/// does not have to be restarted.
+#[tokio::test]
+async fn d6_a_halted_conversation_can_be_resumed() {
+    let (api, store) = Api::new(hangs("Tea")).await;
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Text { .. }))
+        .await;
+    let last = store.session(new.id).await.unwrap().last_seq;
+    let stranger = Event {
+        session: new.id,
+        seq: last.next(),
+        at: chrono::Utc::now(),
+        payload: EventPayload::TimeWarning { seconds_left: 1 },
+    };
+    store.append(&stranger).await.unwrap();
+    let stop = api.post(&path(new.id, "/stop"), json!(null)).await;
+    assert_eq!(
+        problem(stop, StatusCode::CONFLICT).await.reason,
+        Reason::Halted
+    );
+
+    // The viewer hears of it, and gets the event that was never announced too.
+    stream.wait_for(|update| *update == Update::Halted).await;
+    let payloads = [
+        stream.event().await,
+        stream.event().await,
+        stream.event().await,
+    ];
+    let payloads = payloads.map(|event| event.unwrap().payload);
+    assert_eq!(payloads[0], stranger.payload);
+    assert!(matches!(
+        payloads[1],
+        EventPayload::SessionPaused {
+            interrupted: true,
+            ..
+        }
+    ));
+    assert!(matches!(payloads[2], EventPayload::TurnCancelled { .. }));
+    api.done(&path(new.id, "/resume"), json!(null)).await;
+    assert_eq!(api.view(new.id).await.status, SessionStatus::Running);
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn prd_5_1_closing_the_app_and_opening_it_again_with_postgres() {
+    with_database(async |url| {
+        let store = std::sync::Arc::new(PgStore::open(&url).await.unwrap());
+        let api = Api::on(store.clone(), says("Tea is best.")).await;
+        let new = api.create(new_session(&["Sam", "Riya"])).await;
+        let mut stream = api.watch(new.id, 0).await;
+        api.done(&path(new.id, "/start"), json!(null)).await;
+        stream
+            .wait_for(|update| matches!(update, Update::Text { .. }))
+            .await;
+        let closing = Instant::now();
+        api.server.shutdown().await; // with the stream still open
+        assert!(closing.elapsed() < Duration::from_secs(3));
+        while stream.next().await.is_some() {}
+        store.close().await;
+
+        let store = std::sync::Arc::new(PgStore::open(&url).await.unwrap());
+        let api = Api::on(store.clone(), says("Tea is best.")).await;
+        assert_eq!(api.view(new.id).await.status, SessionStatus::Paused);
+        api.done(&path(new.id, "/resume"), json!(null)).await;
+        let pressed = Instant::now();
+        api.done(&path(new.id, "/stop"), json!(null)).await;
+        assert!(pressed.elapsed() < Duration::from_secs(2));
+        assert_eq!(api.view(new.id).await.status, SessionStatus::Ended);
+        api.server.shutdown().await;
+        store.close().await;
+    })
+    .await;
+}

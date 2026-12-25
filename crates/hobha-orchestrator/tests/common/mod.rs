@@ -76,6 +76,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         parent: None,
         topic: "Tea or coffee?".into(),
         terms: String::new(),
+        user_name: None,
         settings,
         agents: agents.collect(),
         at: TestClock::START,
@@ -97,7 +98,7 @@ impl Table {
         create(&*store, &new).await.unwrap();
         let mocks: Vec<MockProvider> = scripts.into_iter().map(MockProvider::new).collect();
         let clock = Arc::new(TestClock::new());
-        let providers = providers(&mocks);
+        let providers = Arc::new(providers(&mocks));
         let talk = Conversation::open(store.clone(), clock.clone(), providers, new.id)
             .await
             .unwrap();

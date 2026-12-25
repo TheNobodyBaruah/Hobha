@@ -5,15 +5,16 @@
 //! saved inside it. Otherwise a save could be dropped halfway, and nobody would know whether it
 //! happened.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::StreamExt;
 use hobha_context::build_prompt;
 use hobha_domain::{
-    AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seat,
-    Seq, SessionStatus, Setting, Settings, SetupRefused, Thought, TimeLimit, control,
-    enough_speakers, interruption,
+    AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seq,
+    SessionStatus, Setting, Settings, SetupRefused, Thought, TimeLimit, control, enough_speakers,
+    interruption,
 };
 use hobha_llm::{ChatRequest, StopReason, Usage};
 use hobha_store::StoreError;
@@ -22,7 +23,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::attempts::{TurnItem, attempts};
 use crate::log::Log;
-use crate::{Live, Providers, Refused};
+use crate::{Connect, Live, Providers, Refused};
 
 /// RUN-08: when agents are told to wrap up.
 const WARNING: TimeDelta = TimeDelta::seconds(60);
@@ -41,12 +42,20 @@ pub struct Command {
 
 pub enum Request {
     Control(Control),
-    Say { text: String, to: Option<AgentId> },
+    Say {
+        text: String,
+        to: Option<AgentId>,
+    },
+    Pick(AgentId),
     Change(Setting),
+    /// The app is closing.
+    Leave,
 }
 
 pub struct Actor {
     log: Log,
+    connect: Arc<dyn Connect>,
+    /// How to reach every agent's model. Filled at each start and resume.
     providers: Providers,
     inbox: mpsc::Receiver<Command>,
     /// When the last warning said the conversation would end. `None` if there was none since it was
@@ -56,13 +65,14 @@ pub struct Actor {
     pause_after_turn: bool,
     /// Stop was pressed during a turn.
     stop_now: bool,
-    /// What the user wrote during a turn.
-    said_meanwhile: Vec<EventPayload>,
+    /// What the user wrote during a turn, and whom they picked. Saved after it, because the end of a
+    /// turn crosses its agent off the list of those who go next.
+    meanwhile: Vec<EventPayload>,
 }
 
 /// Why the actor stops working before the conversation has ended.
 enum Halt {
-    /// Every `Conversation` is gone.
+    /// Every `Conversation` is gone, or the app is closing.
     NobodyLeft,
     Store(StoreError),
 }
@@ -97,15 +107,16 @@ enum TurnEnd {
 }
 
 impl Actor {
-    pub fn new(log: Log, providers: Providers, inbox: mpsc::Receiver<Command>) -> Actor {
+    pub fn new(log: Log, connect: Arc<dyn Connect>, inbox: mpsc::Receiver<Command>) -> Actor {
         Actor {
             announced_end: None,
             log,
-            providers,
+            connect,
+            providers: Providers::new(),
             inbox,
             pause_after_turn: false,
             stop_now: false,
-            said_meanwhile: Vec::new(),
+            meanwhile: Vec::new(),
         }
     }
 
@@ -118,6 +129,7 @@ impl Actor {
         // After a failed save the actor must not guess what was saved. It stops, and `recover` works
         // out the rest from the store.
         if let Err(error) = result {
+            self.inbox.close(); // so that whoever hears about it can already open it again
             let why = error.to_string();
             self.log.send(Live::Halted { why });
         }
@@ -125,8 +137,8 @@ impl Actor {
 
     /// Leaves the conversation so that it can be continued later.
     async fn leave(&mut self) -> Result<(), StoreError> {
-        for message in std::mem::take(&mut self.said_meanwhile) {
-            self.log.record(message).await?;
+        for payload in std::mem::take(&mut self.meanwhile) {
+            self.log.record(payload).await?;
         }
         for payload in interruption(&self.log.session, &self.log.progress) {
             self.log.record(payload).await?;
@@ -173,7 +185,10 @@ impl Actor {
         }
         match progress.next_speaker(&self.log.session) {
             FloorDecision::Speak(agent) => self.take_turn(agent).await,
-            FloorDecision::WaitForUser => self.wait().await,
+            FloorDecision::WaitForUser => {
+                self.log.send(Live::WaitingForUser);
+                self.wait().await
+            }
             FloorDecision::NobodyCanSpeak => self.end(EndReason::NotEnoughSpeakers).await,
         }
     }
@@ -195,7 +210,7 @@ impl Actor {
     async fn take_turn(&mut self, agent: AgentId) -> Result<(), Halt> {
         let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
         let request = self.request(agent);
-        // `open` made sure that every agent has a provider.
+        // Starting and resuming made sure that every agent has a provider.
         let mut items = attempts(self.providers[&agent].clone(), request);
         let mut reply = Reply::default();
         let mut grace_ends: Option<Instant> = None;
@@ -237,8 +252,8 @@ impl Actor {
             self.end(EndReason::UserStopped).await?;
         }
         self.save_reply(agent, turn, reply, end).await?;
-        for message in std::mem::take(&mut self.said_meanwhile) {
-            self.log.record(message).await?;
+        for payload in std::mem::take(&mut self.meanwhile) {
+            self.log.record(payload).await?;
         }
         Ok(())
     }
@@ -318,7 +333,9 @@ impl Actor {
         let result = match command.request {
             Request::Control(request) => self.control(request, in_turn).await,
             Request::Say { text, to } => self.say(&text, to, in_turn).await,
+            Request::Pick(agent) => self.pick(agent, in_turn).await,
             Request::Change(setting) => self.change(setting).await,
+            Request::Leave => return Err(Halt::NobodyLeft), // it waits until the inbox closes
         };
         // Sending fails when the asker has stopped waiting, which is fine.
         match result {
@@ -354,6 +371,11 @@ impl Actor {
                 {
                     return Err(Refused::LimitReached);
                 }
+                self.providers = self.connect.connect(&self.log.setup).await;
+                let mut seats = self.log.session.seats.iter();
+                if let Some(seat) = seats.find(|seat| !self.providers.contains_key(&seat.id)) {
+                    return Err(Refused::NoProvider(seat.id));
+                }
                 if request == Control::Start {
                     EventPayload::SessionStarted {}
                 } else {
@@ -381,15 +403,36 @@ impl Actor {
         if text.trim().is_empty() {
             return Err(Refused::EmptyMessage);
         }
-        let can_answer = |agent| self.log.session.seat(agent).is_some_and(Seat::can_speak);
-        if to.is_some_and(|agent| !can_answer(agent)) {
-            return Err(Refused::AgentCannotAnswer);
+        if let Some(agent) = to {
+            self.check_can_speak(agent)?;
         }
         let message = message(Author::User, text, to, false);
+        self.record_after_turn(message, in_turn).await
+    }
+
+    async fn pick(&mut self, agent: AgentId, in_turn: bool) -> Result<(), Refused> {
+        self.check_open(false)?;
+        self.check_can_speak(agent)?;
+        let picked = EventPayload::SpeakerPicked { agent };
+        self.record_after_turn(picked, in_turn).await
+    }
+
+    fn check_can_speak(&self, agent: AgentId) -> Result<(), Refused> {
+        match self.log.session.seat(agent) {
+            Some(seat) if seat.can_speak() => Ok(()),
+            _ => Err(Refused::AgentCannotAnswer),
+        }
+    }
+
+    async fn record_after_turn(
+        &mut self,
+        payload: EventPayload,
+        in_turn: bool,
+    ) -> Result<(), Refused> {
         if in_turn {
-            self.said_meanwhile.push(message);
+            self.meanwhile.push(payload);
         } else {
-            self.log.record(message).await?;
+            self.log.record(payload).await?;
         }
         Ok(())
     }
@@ -414,7 +457,9 @@ impl Actor {
             }
             Setting::TimeLimit(None)
             | Setting::TurnLimit(None)
-            | Setting::LastSpeakerSeconds(_) => {}
+            | Setting::LastSpeakerSeconds(_)
+            | Setting::FloorPolicy(_)
+            | Setting::WaitingCounts(_) => {}
         }
         self.log
             .record(EventPayload::SettingChanged(setting))
@@ -464,6 +509,15 @@ impl Actor {
         let Some(left) = self.time_before_end() else {
             return LONGEST_SLEEP;
         };
+        // While waiting for the user the time left may not change, however long that takes.
+        let progress = &self.log.progress;
+        let is_duration = matches!(
+            progress.settings.time_limit,
+            Some(TimeLimit::RunningSeconds(_))
+        );
+        if is_duration && progress.clock_stands_still() {
+            return LONGEST_SLEEP;
+        }
         let next = if self.has_warned() {
             left
         } else {

@@ -6,10 +6,11 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::{AgentId, Role, Seq, SessionId, SessionKind, Setting};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Event {
     pub session: SessionId,
     pub seq: Seq,
@@ -29,7 +30,7 @@ pub enum Visibility {
     Internal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EndReason {
     UserStopped,
@@ -41,7 +42,7 @@ pub enum EndReason {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Author {
     User,
@@ -49,14 +50,14 @@ pub enum Author {
 }
 
 /// An agent as the conversation begins. Its prompt and settings are saved elsewhere, not in events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Participant {
     pub id: AgentId,
     pub role: Role,
 }
 
 /// What a provider gave us of an agent's thinking (THK-01, THK-04).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Thought {
     Raw(String),
@@ -67,7 +68,7 @@ pub enum Thought {
 }
 
 /// Why a turn ended without a message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CancelReason {
     /// The conversation was stopped, or its time ran out.
@@ -83,7 +84,7 @@ pub enum CancelReason {
 ///
 /// Events with nothing to say are written `SessionStarted {}`, so that they still store an empty
 /// payload: the database column does not allow a missing one.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", content = "payload")]
 pub enum EventPayload {
     SessionCreated {
@@ -168,6 +169,10 @@ pub enum EventPayload {
         seconds_left: u32,
     },
     SettingChanged(Setting),
+    /// The user chose who speaks next (RUN-02).
+    SpeakerPicked {
+        agent: AgentId,
+    },
 }
 
 impl EventPayload {
@@ -200,6 +205,7 @@ impl EventPayload {
             | E::ToolApprovalDecided { .. }
             | E::ToolCallFinished { .. }
             | E::UsageRecorded { .. }
+            | E::SpeakerPicked { .. }
             | E::SettingChanged(_) => Visibility::UserOnly,
         }
     }
@@ -215,6 +221,7 @@ impl EventPayload {
             | E::ToolCallRequested { agent, .. }
             | E::ToolApprovalDecided { agent, .. }
             | E::ToolCallFinished { agent, .. }
+            | E::SpeakerPicked { agent }
             | E::MessageCommitted {
                 author: Author::Agent(agent),
                 ..

@@ -236,3 +236,42 @@ async fn prd_5_1_ctrl_c_leaves_the_conversation_paused() {
     })
     .await;
 }
+
+/// The saved name goes into new conversations, unless the file says another one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn agt_05_the_users_name_is_kept_for_new_conversations() {
+    with_database(async |url| {
+        for (saved, in_file, expected) in [
+            (" Asha\n", "", Some("Asha")),
+            ("Asha", "user_name = \"Mina\"", Some("Mina")),
+            ("", "", None),
+        ] {
+            Program::start(&url, &["name", saved]).closes_well();
+            let file = file("name.toml", &format!("turns = 1\n{in_file}"));
+            let mut program = Program::start(&url, &["run", &file]);
+            program.closes_well();
+            let store = PgStore::open(&url).await.unwrap();
+            let setup = store.setup(program.id()).await.unwrap();
+            assert_eq!(setup.user_name.as_deref(), expected);
+            store.close().await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn run_02_the_user_picks_who_speaks() {
+    with_database(async |url| {
+        let file = file("picks.toml", "turns = 2\nuser_picks = true");
+        let mut program = Program::start(&url, &["run", &file]);
+        for name in ["Tom", "Riya"] {
+            program.wait_for("Waiting for you");
+            program.types(&format!("/next {name}"));
+            program.wait_for(&format!("{name}: "));
+        }
+        program.closes_well();
+    })
+    .await;
+}

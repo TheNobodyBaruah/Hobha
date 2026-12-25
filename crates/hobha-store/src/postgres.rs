@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use crate::{EventStore, NewAgent, NewSession, StoreError};
+use crate::{AppSettings, EventStore, NewAgent, NewSession, StoreError};
 
 #[derive(Debug, Clone)]
 pub struct PgStore {
@@ -40,8 +40,8 @@ impl EventStore for PgStore {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO sessions
-               (id, kind, parent_id, topic, terms, created_at, user_takes_part, settings)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+               (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
@@ -50,10 +50,13 @@ impl EventStore for PgStore {
         .bind(&new.terms)
         .bind(new.at)
         .bind(new.settings.user_takes_part)
+        .bind(to_text(&new.settings.floor_policy)?)
         .bind(json!({
             "time_limit": new.settings.time_limit,
             "turn_limit": new.settings.turn_limit,
             "last_speaker_seconds": new.settings.last_speaker_seconds,
+            "waiting_counts": new.settings.waiting_counts,
+            "user_name": new.user_name,
         }))
         .execute(&mut *tx)
         .await
@@ -148,7 +151,7 @@ impl EventStore for PgStore {
     async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError> {
         // None of this changes after the conversation is created, so two separate reads agree.
         let row = sqlx::query(
-            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, settings
+            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings
              FROM sessions WHERE id = $1",
         )
         .bind(id.0)
@@ -156,9 +159,15 @@ impl EventStore for PgStore {
         .await?
         .ok_or(StoreError::NotFound)?;
         let parent: Option<Uuid> = row.try_get("parent_id")?;
+        let saved: Value = row.try_get("settings")?;
+        let user_name = match saved.get("user_name") {
+            Some(name) => serde_json::from_value(name.clone())?,
+            None => None, // conversations from before M2.1
+        };
         let settings = Settings {
             user_takes_part: row.try_get("user_takes_part")?,
-            ..serde_json::from_value(row.try_get("settings")?)?
+            floor_policy: from_text(row.try_get("floor_policy")?)?,
+            ..serde_json::from_value(saved)?
         };
 
         let mut agents = Vec::new();
@@ -186,6 +195,7 @@ impl EventStore for PgStore {
             parent: parent.map(SessionId),
             topic: row.try_get("topic")?,
             terms: row.try_get("terms")?,
+            user_name,
             settings,
             agents,
             at: row.try_get("created_at")?,
@@ -199,6 +209,27 @@ impl EventStore for PgStore {
         .fetch_all(&self.pool)
         .await?;
         Ok(ids.into_iter().map(SessionId).collect())
+    }
+
+    async fn app_settings(&self) -> Result<AppSettings, StoreError> {
+        let saved: Option<Value> = sqlx::query_scalar("SELECT settings FROM app_settings")
+            .fetch_optional(&self.pool)
+            .await?;
+        match saved {
+            Some(saved) => Ok(serde_json::from_value(saved)?),
+            None => Ok(AppSettings::default()),
+        }
+    }
+
+    async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO app_settings (settings) VALUES ($1)
+             ON CONFLICT (only_row) DO UPDATE SET settings = excluded.settings",
+        )
+        .bind(serde_json::to_value(settings)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }
 

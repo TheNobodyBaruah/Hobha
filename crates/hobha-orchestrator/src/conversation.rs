@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use hobha_domain::{
-    AgentId, Control, Role, SessionId, SessionStatus, Setting, check_setup, interruption,
+    AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, check_setup,
+    interruption, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
@@ -15,15 +17,75 @@ use crate::{Clock, Live, Refused};
 /// How to reach each agent's model.
 pub type Providers = HashMap<AgentId, Arc<dyn ChatProvider>>;
 
+/// Finds out how to reach the models. It is asked again at every start and resume, so a key that was
+/// added or changed meanwhile is used.
+#[async_trait]
+pub trait Connect: Send + Sync {
+    /// An agent whose model cannot be reached is left out.
+    async fn connect(&self, setup: &NewSession) -> Providers;
+}
+
+/// The same models every time.
+#[async_trait]
+impl Connect for Providers {
+    async fn connect(&self, _: &NewSession) -> Providers {
+        self.clone()
+    }
+}
+
 /// How many live updates a slow screen may fall behind before it misses some.
-const LIVE_UPDATES: usize = 1024;
+pub const LIVE_UPDATES: usize = 1024;
 const COMMANDS: usize = 16;
 
 /// Checks and saves a new draft. The first event of a conversation is always made here.
 pub async fn create(store: &dyn EventStore, new: &NewSession) -> Result<(), Refused> {
+    let new = cleaned(new);
     let roles: Vec<Role> = new.agents.iter().map(|agent| agent.role).collect();
     check_setup(&roles, &new.settings).map_err(Refused::Setup)?;
-    store.create(new).await?;
+    check_names(&new).map_err(Refused::Setup)?;
+    store.create(&new).await?;
+    Ok(())
+}
+
+/// Names on one line, and no null characters, which Postgres cannot store. The rest of the text stays
+/// as the user wrote it (AGT-05).
+fn cleaned(new: &NewSession) -> NewSession {
+    let mut new = new.clone();
+    let user_name = new.user_name.as_deref().map(one_line);
+    new.user_name = user_name.filter(|name| !name.is_empty());
+    new.topic = one_line(&new.topic);
+    new.terms = new.terms.replace('\0', "");
+    for agent in &mut new.agents {
+        agent.name = one_line(&agent.name);
+        agent.avatar_id = one_line(&agent.avatar_id);
+        agent.model = one_line(&agent.model);
+        agent.system_prompt = agent.system_prompt.replace('\0', "");
+    }
+    new
+}
+
+fn check_names(new: &NewSession) -> Result<(), SetupRefused> {
+    if new.topic.is_empty() {
+        return Err(SetupRefused::NoTopic);
+    }
+    let mut names: HashSet<String> = new.user_name.iter().map(|n| n.to_lowercase()).collect();
+    let mut avatars = HashSet::new();
+    for agent in &new.agents {
+        if agent.name.is_empty() {
+            return Err(SetupRefused::NoName);
+        }
+        let name = agent.name.to_lowercase();
+        if name == "the user" || name.contains("(the user)") {
+            return Err(SetupRefused::UsersLabel);
+        }
+        // `insert` says `false` when the set already has it.
+        if !names.insert(name) {
+            return Err(SetupRefused::SameName);
+        }
+        if !avatars.insert(&agent.avatar_id) {
+            return Err(SetupRefused::SameAvatar);
+        }
+    }
     Ok(())
 }
 
@@ -36,12 +98,24 @@ pub async fn recover(
     let found = store.unfinished().await?;
     for id in &found {
         let (nobody, _) = broadcast::channel(1);
-        let mut log = Log::read(store.clone(), clock.clone(), nobody, *id).await?;
-        for payload in interruption(&log.session, &log.progress) {
-            log.record(payload).await?;
-        }
+        recover_one(store.clone(), clock.clone(), nobody, *id).await?;
     }
     Ok(found)
+}
+
+/// The same for one conversation that halted. Anybody watching `live` sees what is saved. Never call
+/// this while the conversation is open.
+pub async fn recover_one(
+    store: Arc<dyn EventStore>,
+    clock: Arc<dyn Clock>,
+    live: broadcast::Sender<Live>,
+    id: SessionId,
+) -> Result<(), StoreError> {
+    let mut log = Log::read(store, clock, live, id).await?;
+    for payload in interruption(&log.session, &log.progress) {
+        log.record(payload).await?;
+    }
+    Ok(())
 }
 
 /// Controls one conversation. Copies control the same one.
@@ -61,23 +135,30 @@ impl Conversation {
     pub async fn open(
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
-        providers: Providers,
+        connect: Arc<dyn Connect>,
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let (live, _) = broadcast::channel(LIVE_UPDATES);
+        Conversation::open_on(live, store, clock, connect, id).await
+    }
+
+    /// Sends what happens to `live`, so that somebody can watch before the conversation is opened, and
+    /// go on watching when it is opened again.
+    pub async fn open_on(
+        live: broadcast::Sender<Live>,
+        store: Arc<dyn EventStore>,
+        clock: Arc<dyn Clock>,
+        connect: Arc<dyn Connect>,
+        id: SessionId,
+    ) -> Result<Conversation, Refused> {
         let log = Log::read(store.clone(), clock, live.clone(), id).await?;
         match log.session.status {
             SessionStatus::Draft | SessionStatus::Paused => {}
             SessionStatus::Running | SessionStatus::Ending => return Err(Refused::AlreadyOpen),
             SessionStatus::Ended => return Err(Refused::Over),
         }
-        for seat in &log.session.seats {
-            if !providers.contains_key(&seat.id) {
-                return Err(Refused::NoProvider(seat.id));
-            }
-        }
         let (commands, inbox) = mpsc::channel(COMMANDS);
-        tokio::spawn(Actor::new(log, providers, inbox).run());
+        tokio::spawn(Actor::new(log, connect, inbox).run());
         Ok(Conversation {
             id,
             store,
@@ -120,6 +201,11 @@ impl Conversation {
         self.ask(Request::Say { text, to }).await
     }
 
+    /// This agent speaks next, whatever the floor policy (RUN-02). Several picks wait in line.
+    pub async fn pick(&self, agent: AgentId) -> Result<(), Refused> {
+        self.ask(Request::Pick(agent)).await
+    }
+
     pub async fn change(&self, setting: Setting) -> Result<(), Refused> {
         self.ask(Request::Change(setting)).await
     }
@@ -128,6 +214,20 @@ impl Conversation {
     #[must_use]
     pub fn watch(&self) -> broadcast::Receiver<Live> {
         self.live.subscribe()
+    }
+
+    /// Leaves the conversation so that it can be continued later, and waits until that is saved. Other
+    /// copies of this `Conversation` stop working too.
+    pub async fn close(&self) {
+        // An error means that it has closed already.
+        let _ = self.ask(Request::Leave).await;
+        self.closed().await;
+    }
+
+    /// False once it has ended, halted or been closed.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        !self.commands.is_closed()
     }
 
     /// Waits until the conversation has ended, or has halted because it could not be saved.

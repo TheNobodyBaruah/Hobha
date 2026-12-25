@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::{
-    AgentId, Author, CancelReason, Event, EventPayload, Seat, Seq, Session, SessionStatus, Setting,
-    Settings, TimeLimit, after_restart,
+    AgentId, Author, CancelReason, Event, EventPayload, FloorPolicy, Seat, Seq, Session,
+    SessionStatus, Setting, Settings, TimeLimit, after_restart,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,14 +23,15 @@ pub struct Progress {
     pub open_turn: Option<(AgentId, Seq)>,
     /// The smallest number of seconds the last warning gave. A new time limit clears it.
     pub warned_at: Option<u32>,
-    /// Agents the user spoke to, who go first (RUN-04).
+    /// Agents the user spoke to or picked, who go first (RUN-02, RUN-04).
     asked: VecDeque<AgentId>,
     last_turn: HashMap<AgentId, Seq>,
     had_a_turn: HashSet<AgentId>,
     /// An agent has had a turn since the user last wrote.
     answered: bool,
-    /// Running time up to the last pause.
+    /// Time counted up to when the clock last stopped.
     ran_for: TimeDelta,
+    /// `None` while the clock stands still.
     running_since: Option<DateTime<Utc>>,
     last_event: Option<DateTime<Utc>>,
 }
@@ -39,7 +40,8 @@ pub struct Progress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloorDecision {
     Speak(AgentId),
-    /// Only one agent is left with the user, and it is the user's go (the owner's decision).
+    /// It is the user's go: only one agent is left with them (the owner's decision), or they pick who
+    /// speaks (RUN-02).
     WaitForUser,
     NobodyCanSpeak,
 }
@@ -67,18 +69,13 @@ impl Progress {
     /// Takes in one event. `session` must already have taken it in.
     pub fn apply(&mut self, session: &Session, event: &Event) {
         match &event.payload {
-            EventPayload::SessionStarted {} => self.running_since = Some(event.at),
-            EventPayload::SessionResumed {} => {
-                self.running_since = Some(event.at);
-                self.failed_in_a_row = 0;
-            }
+            EventPayload::SessionResumed {} => self.failed_in_a_row = 0,
             EventPayload::SessionPaused { interrupted, .. } => {
                 // After a crash this event is written much later, when the app starts again. The
                 // conversation was last seen running at the event before it.
                 let until = if *interrupted { self.last_event } else { None };
                 self.stop_counting(until.unwrap_or(event.at));
             }
-            EventPayload::SessionEnding { .. } => self.stop_counting(event.at),
             EventPayload::TurnStarted { agent } => {
                 self.turns += 1;
                 self.open_turn = Some((*agent, event.seq));
@@ -104,12 +101,11 @@ impl Progress {
                 ..
             } => {
                 self.answered = false;
-                if let Some(agent) = to
-                    && !self.asked.contains(agent)
-                {
-                    self.asked.push_back(*agent);
+                if let Some(agent) = to {
+                    self.ask(*agent);
                 }
             }
+            EventPayload::SpeakerPicked { agent } => self.ask(*agent),
             EventPayload::TimeWarning { seconds_left } => self.warned_at = Some(*seconds_left),
             EventPayload::SettingChanged(setting) => {
                 self.settings.change(*setting);
@@ -118,6 +114,8 @@ impl Progress {
                 }
             }
             EventPayload::SessionCreated { .. }
+            | EventPayload::SessionStarted {}
+            | EventPayload::SessionEnding { .. }
             | EventPayload::SessionEnded {}
             | EventPayload::ThoughtRecorded { .. }
             | EventPayload::ToolCallRequested { .. }
@@ -129,10 +127,22 @@ impl Progress {
         }
         self.last_event = Some(event.at);
         self.count_round(session);
+        if self.time_counts(session) {
+            self.running_since.get_or_insert(event.at);
+        } else {
+            self.stop_counting(event.at);
+        }
     }
 
-    /// Round robin: whoever the user asked goes first, and then whoever has waited longest. At the
-    /// start nobody has spoken, so the first round follows the seats.
+    /// Does time count from here until the next event?
+    fn time_counts(&self, session: &Session) -> bool {
+        let is_waiting =
+            || self.open_turn.is_none() && self.next_speaker(session) == FloorDecision::WaitForUser;
+        session.status == SessionStatus::Running && (self.settings.waiting_counts || !is_waiting())
+    }
+
+    /// Whoever the user asked or picked goes first. Then round robin takes whoever has waited longest.
+    /// At the start nobody has spoken, so the first round follows the seats.
     #[must_use]
     pub fn next_speaker(&self, session: &Session) -> FloorDecision {
         let can_speak: Vec<AgentId> = session
@@ -141,24 +151,33 @@ impl Progress {
             .filter(|seat| seat.can_speak())
             .map(|seat| seat.id)
             .collect();
-        if can_speak.len() == 1 && self.settings.user_takes_part && self.answered {
-            return FloorDecision::WaitForUser;
+        if let Some(agent) = self.asked.iter().find(|agent| can_speak.contains(agent)) {
+            return FloorDecision::Speak(*agent);
         }
-        let asked = self.asked.iter().find(|agent| can_speak.contains(agent));
         let waited_longest = can_speak
             .iter()
             .min_by_key(|agent| self.last_turn.get(agent));
-        match asked.or(waited_longest) {
-            Some(agent) => FloorDecision::Speak(*agent),
-            None => FloorDecision::NobodyCanSpeak,
+        let Some(agent) = waited_longest else {
+            return FloorDecision::NobodyCanSpeak;
+        };
+        let users_go = can_speak.len() == 1 && self.settings.user_takes_part && self.answered;
+        if users_go || self.settings.floor_policy == FloorPolicy::UserPicks {
+            return FloorDecision::WaitForUser;
         }
+        FloorDecision::Speak(*agent)
     }
 
-    /// How long the conversation has been running, without its pauses.
+    /// How long the conversation has been running, without its pauses. If the user wants, also without
+    /// the time spent waiting for them.
     #[must_use]
     pub fn running_time(&self, now: DateTime<Utc>) -> TimeDelta {
         let since = |start: DateTime<Utc>| (now - start).max(TimeDelta::zero());
         self.ran_for + self.running_since.map_or(TimeDelta::zero(), since)
+    }
+
+    #[must_use]
+    pub fn clock_stands_still(&self) -> bool {
+        self.running_since.is_none()
     }
 
     /// The time until `limit`, which is below zero once it has passed.
@@ -177,6 +196,12 @@ impl Progress {
         self.settings
             .turn_limit
             .is_some_and(|limit| self.turns >= limit)
+    }
+
+    fn ask(&mut self, agent: AgentId) {
+        if !self.asked.contains(&agent) {
+            self.asked.push_back(agent);
+        }
     }
 
     fn finish_turn(&mut self, agent: AgentId, seq: Seq) {

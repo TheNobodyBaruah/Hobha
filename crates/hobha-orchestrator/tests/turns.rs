@@ -5,7 +5,8 @@ mod common;
 use common::*;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, Live, Refused, create};
+use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, create};
+use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockReply};
 use std::sync::Arc;
 
@@ -75,6 +76,46 @@ async fn llm_03_each_model_is_shown_what_the_others_said() {
     let riya = &table.mocks[1].requests()[0];
     assert!(riya.messages[1].text.contains("Sam:\n> Tea."));
     assert_eq!(riya.reasoning_effort, None); // THK-07
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_02_the_user_picks_who_speaks() {
+    let settings = Settings {
+        floor_policy: FloorPolicy::UserPicks,
+        ..settings(false) // also for a user who only listens
+    };
+    let slow = always(&slowly("One two three"));
+    let table = Table::draft(settings, vec![slow; 3]).await;
+    let talk = &table.talk;
+    let refused = talk.pick(agent(2)).await;
+    assert!(matches!(refused, Err(Refused::NotStarted)));
+    let mut live = talk.watch();
+    talk.start().await.unwrap();
+    pass(seconds(60)).await;
+    assert_eq!(table.thread().await, Vec::<String>::new());
+    assert!(drain(&mut live).contains(&Live::WaitingForUser));
+
+    talk.pick(agent(2)).await.unwrap();
+    pass(seconds(1)).await;
+    talk.pick(agent(2)).await.unwrap(); // the one who is speaking may be picked again
+    talk.pick(agent(1)).await.unwrap();
+    pass(seconds(60)).await;
+    let said = [
+        "Tom: One two three",
+        "Tom: One two three",
+        "Riya: One two three",
+    ];
+    assert_eq!(table.thread().await, said);
+    let refused = talk.pick(agent(3)).await;
+    assert!(matches!(refused, Err(Refused::AgentCannotAnswer)));
+
+    let round_robin = Setting::FloorPolicy(FloorPolicy::RoundRobin);
+    talk.change(round_robin).await.unwrap();
+    pass(seconds(4)).await;
+    assert_eq!(table.thread().await[3], "Sam: One two three");
+    talk.stop().await.unwrap();
+    table.ended().await;
+    assert!(matches!(talk.pick(agent(2)).await, Err(Refused::Over)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -159,6 +200,81 @@ async fn conv_04_the_backend_refuses_impossible_setups() {
         no_turns,
         Err(Refused::Setup(SetupRefused::LimitIsZero))
     ));
+}
+
+/// Checked here and not only on a screen, because a hand-made request goes around the screen.
+#[tokio::test(start_paused = true)]
+async fn agt_03_names_and_avatars_are_used_once() {
+    let store = MemoryStore::default();
+    let refusal = async |change: fn(&mut NewSession)| {
+        let mut new = setup(1, 2, settings(true));
+        new.user_name = Some("Asha".into());
+        change(&mut new);
+        match create(&store, &new).await {
+            Err(Refused::Setup(why)) => Some(why),
+            other => {
+                other.unwrap();
+                None
+            }
+        }
+    };
+    use SetupRefused::*;
+    assert_eq!(refusal(|new| new.topic = " \0".into()).await, Some(NoTopic));
+    assert_eq!(
+        refusal(|new| new.agents[0].name = "\0 ".into()).await,
+        Some(NoName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].name = " sAM\0".into()).await,
+        Some(SameName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].name = "asha".into()).await,
+        Some(SameName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].avatar_id = "Sam".into()).await,
+        Some(SameAvatar)
+    );
+    assert_eq!(refusal(|_| {}).await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sec_03_an_agent_cannot_be_called_the_user() {
+    let store = MemoryStore::default();
+    for name in [
+        "The user",
+        " the \n USER",
+        "Asha (the user)",
+        "Asha (The User) 2",
+    ] {
+        let mut new = setup(1, 2, settings(true));
+        new.agents[1].name = name.into();
+        let refused = create(&store, &new).await;
+        assert!(
+            matches!(refused, Err(Refused::Setup(SetupRefused::UsersLabel))),
+            "{name}"
+        );
+    }
+}
+
+/// Postgres refuses the invisible "null" character, which would look like a broken database.
+#[tokio::test(start_paused = true)]
+async fn hist_01_setup_text_is_cleaned() {
+    let store = MemoryStore::default();
+    let mut new = setup(1, 2, settings(true));
+    new.topic = "Tea\0?".into();
+    new.terms = "Be\0 kind.\nPlease.".into();
+    new.user_name = Some(" \0 ".into());
+    new.agents[0].name = " Sam\n\0Lee ".into();
+    new.agents[0].system_prompt = "  You\0 like tea.\n".into();
+    create(&store, &new).await.unwrap();
+    let saved = store.setup(new.id).await.unwrap();
+    assert_eq!(saved.topic, "Tea?");
+    assert_eq!(saved.terms, "Be kind.\nPlease.");
+    assert_eq!(saved.user_name, None);
+    assert_eq!(saved.agents[0].name, "Sam Lee");
+    assert_eq!(saved.agents[0].system_prompt, "  You like tea.\n"); // AGT-05
 }
 
 #[tokio::test(start_paused = true)]
@@ -273,7 +389,12 @@ async fn hist_05_a_second_conversation_waits_for_the_first() {
     for agent in &second.agents {
         models.insert(agent.id, Arc::new(table.mocks[0].clone()));
     }
-    let open = Conversation::open(table.store.clone(), table.clock.clone(), models, second.id);
+    let open = Conversation::open(
+        table.store.clone(),
+        table.clock.clone(),
+        Arc::new(models),
+        second.id,
+    );
     let second = open.await.unwrap();
     assert!(matches!(
         second.start().await,
@@ -289,7 +410,34 @@ async fn agt_02_every_agent_needs_a_provider() {
     let new = setup(1, 2, settings(false));
     create(&*store, &new).await.unwrap();
     let clock = Arc::new(hobha_testkit::TestClock::new());
-    let none = hobha_orchestrator::Providers::new();
-    let refused = Conversation::open(store, clock, none, new.id).await;
-    assert!(matches!(refused.err(), Some(Refused::NoProvider(_))));
+    let keys = Arc::new(Keys::default());
+    let talk = Conversation::open(store.clone(), clock, keys.clone(), new.id);
+    let talk = talk.await.unwrap();
+    let refused = talk.start().await;
+    assert!(matches!(refused, Err(Refused::NoProvider(_))));
+    // The user adds the key and tries again.
+    let mocks = vec![hobha_testkit::MockProvider::new(always(&slowly("Tea"))); 2];
+    *keys.0.lock().unwrap() = providers(&mocks);
+    talk.start().await.unwrap();
+    talk.pause().await.unwrap();
+    pass(seconds(5)).await;
+    // Without a key it can still be stopped.
+    keys.0.lock().unwrap().clear();
+    assert!(matches!(talk.resume().await, Err(Refused::NoProvider(_))));
+    talk.stop().await.unwrap();
+    let events = store.events(new.id).await.unwrap();
+    assert_eq!(
+        events.last().unwrap().payload,
+        EventPayload::SessionEnded {}
+    );
+}
+
+#[derive(Default)]
+struct Keys(std::sync::Mutex<Providers>);
+
+#[async_trait::async_trait]
+impl Connect for Keys {
+    async fn connect(&self, _: &NewSession) -> Providers {
+        self.0.lock().unwrap().clone()
+    }
 }

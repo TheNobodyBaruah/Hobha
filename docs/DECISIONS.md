@@ -2,6 +2,64 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: The local API (M2.1)
+
+**The owner's decisions**
+
+- **Messages are short: two or three sentences, about 60 words.** Each prompt says so twice, because in
+  the first real run they grew longer with every turn. It is a request to the model, not a limit that cuts
+  text off.
+- **A speech bubble does not have to show everything.** It marks what is left out with `...`, and the chat
+  always has the whole message (STG-04).
+- **The user can set what agents call them.** It is saved once for the app, and each conversation keeps its
+  own copy, as with agents (AGT-04). The prompt always adds "(the user)" to it, and no
+  agent may be called that, so an agent cannot pass its words off as the user's (SEC-03). The name is sent to the model's provider like the rest of the prompt.
+
+- **The user can pick a speaker even while only listening,** and never has to: round robin goes on without
+  them.
+- **Time spent waiting for the user counts towards a duration, unless they turn that off**
+  (`waiting_counts`). This is about picks, and also about one agent waiting for an answer. Clock times are
+  not affected.
+
+**How it works**
+
+- **A setup is checked where it is saved,** and not only on a screen: a topic, a name for everyone, and no
+  name or avatar twice. The user's name counts too.
+- **With "user picks", nobody speaks until the user picks an agent or writes to one.** A message to everyone
+  picks nobody. Several picks wait in line. The user can also pick while only listening, and with round
+  robin, where that agent simply goes next.
+- **A pick is saved as an event,** `SpeakerPicked`, so the order is the same after a restart (D5). Agents
+  are not told about it.
+- **The API checks every request in this order:** the address it was meant for (`Host`), the page it came from
+  (`Origin`), and then the token. Only origins that the app names are let in. The token is 256 random bits,
+  new at each launch, and never accepted in an address (SEC-02). M2.2 must give the app window's origin,
+  which differs between Windows and the other systems.
+- **The event stream sends every saved event exactly once and in order.** It starts to listen before it reads
+  what was saved, and reads the store again whenever a number is missing. Words of the current turn may be
+  missed by a viewer who joins late or is slow. It is then told so with `gap`.
+- **Some event numbers are missing in the stream,** because events marked `internal` never leave the backend.
+- **A conversation that halted is recovered as soon as the store works again,** without restarting the app.
+  This closes the point left open in M1.4.
+- **A conversation can be opened without its keys.** They are looked up at each start and resume, so it can
+  still be stopped or changed, and a new key works at once.
+- **Answers never contain database errors or what was sent.** Database errors go to the terminal.
+- **The TypeScript types are written by a test** into `ui/src/generated`. GitHub fails if the committed ones
+  are out of date.
+
+**New libraries:** `axum` (the web server), `ts-rs` (writes the TypeScript types), `getrandom` (random numbers
+for the token) and `subtle` (compares it without its timing giving anything away).
+
+**Known limits**
+
+- **A paused conversation with a clock-time limit is ended only once it has been opened,** which happens
+  when the user presses something, not when they look at it. After a restart nobody has. Handle it in M2.3,
+  when clock times can be set.
+- **The app keeps a little memory for every conversation somebody has looked at,** until it closes. Look at
+  it again with the library (M2.5).
+
+**Left for later:** saved agents, providers and keys (M2.3), list, search and delete (M2.5), and the other
+addresses in PRD section 10, each with its milestone.
+
 ## 2026-12-25: Conversations in the terminal, in `hobha-cli` (M1.5)
 
 - **A conversation is described in a TOML file.** `crates/hobha-cli/examples/` has one with pretend agents
@@ -63,13 +121,13 @@ Newest first. Each entry says what was decided and why.
   loses it. Closing the app does not.
 
 - **Time the computer spends asleep counts** towards a duration, if the conversation was running.
-- **After a failed save the conversation still counts as running,** and blocks others until `recover` is
-  called. For now that is only when the app starts. M2 has to handle it.
+- **After a failed save the conversation still counts as running,** and blocks others until it is recovered.
+  In the terminal program that is when it starts again. The app does it by itself (M2.1).
 
 **New in stored events:** why a turn was cancelled, whether failures caused a pause, and settings with
 fixed names. Events saved before this can still be read.
 
-**Left for later:** the other floor policies, cost limits and prices (M3.4), the thinking switch (M3.2),
+**Left for later:** cost limits and prices (M3.4), the thinking switch (M3.2),
 keeping prompts within a budget (M5.2), shots (M6.1) and talking over each other (M9.1).
 
 ## 2026-12-24: Rules for running a conversation (agreed with the owner, for M1.4)
