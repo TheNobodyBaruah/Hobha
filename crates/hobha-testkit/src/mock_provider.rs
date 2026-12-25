@@ -18,6 +18,8 @@ pub struct MockProvider {
     script: Arc<Mutex<VecDeque<MockReply>>>,
     requests: Arc<Mutex<Vec<ChatRequest>>>,
     open: Arc<AtomicUsize>,
+    /// How long each word takes once the script has run out.
+    word_time: Duration,
 }
 
 /// Counts one request for as long as it exists, however it ends.
@@ -75,6 +77,15 @@ impl MockProvider {
         }
     }
 
+    /// Without a script, and taking this long for each word.
+    #[must_use]
+    pub fn with_word_time(word_time: Duration) -> MockProvider {
+        MockProvider {
+            word_time,
+            ..MockProvider::default()
+        }
+    }
+
     /// Everything it has been asked so far, to check what an agent was shown.
     #[must_use]
     pub fn requests(&self) -> Vec<ChatRequest> {
@@ -91,7 +102,10 @@ impl MockProvider {
         let mut requests = self.requests.lock().unwrap();
         requests.push(request);
         let next = self.script.lock().unwrap().pop_front();
-        next.unwrap_or_else(|| MockReply::says(&format!("Mock reply {}", requests.len())))
+        next.unwrap_or_else(|| MockReply {
+            word_time: self.word_time,
+            ..MockReply::says(&format!("Mock reply {}", requests.len()))
+        })
     }
 }
 

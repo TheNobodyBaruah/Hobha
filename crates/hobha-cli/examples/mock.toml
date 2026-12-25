@@ -1,0 +1,22 @@
+# Three pretend agents. No key, no internet, and every run is the same.
+#
+#     cargo run -p hobha-cli -- run crates/hobha-cli/examples/mock.toml
+
+topic = "Is tea better than coffee?"
+user_takes_part = true
+turns = 9
+
+[[agents]]
+name = "Sam"
+prompt = "You love tea."
+provider = "mock"
+
+[[agents]]
+name = "Riya"
+prompt = "You love coffee."
+provider = "mock"
+
+[[agents]]
+name = "Tom"
+prompt = "You only drink water."
+provider = "mock"

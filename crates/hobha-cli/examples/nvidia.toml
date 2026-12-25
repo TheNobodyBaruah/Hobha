@@ -1,0 +1,34 @@
+# Three agents on a real model. NVIDIA's free trial logs what is sent, so keep private things out.
+#
+#     cargo run -p hobha-cli -- run crates/hobha-cli/examples/nvidia.toml
+
+topic = "Is tea better than coffee?"
+terms = "A friendly debate. Answer what the others said, and be specific."
+user_takes_part = true
+
+# The conversation ends at whichever comes first. Leave a line out for no such limit.
+minutes = 15
+turns = 6
+
+[providers.nvidia]
+address = "https://integrate.api.nvidia.com/v1"
+# The NAME of the line in your `.env` file that holds the key. Never write the key itself here.
+key_name = "NVIDIA_API_KEY"
+
+[[agents]]
+name = "Sam"
+prompt = "You are Sam, a calm tea farmer from Assam who loves small rituals."
+provider = "nvidia"
+model = "thinkingmachines/inkling-2-small"
+
+[[agents]]
+name = "Riya"
+prompt = "You are Riya, a quick and funny barista who thinks coffee wins every argument."
+provider = "nvidia"
+model = "thinkingmachines/inkling-2-small"
+
+[[agents]]
+name = "Tom"
+prompt = "You are Tom, a doctor who only drinks water and asks for evidence."
+provider = "nvidia"
+model = "thinkingmachines/inkling-2-small"
