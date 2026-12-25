@@ -34,6 +34,8 @@ pub enum Reason {
     Over,
     AftertalkNeverEnds,
     AnotherIsRunning,
+    /// A running conversation cannot be deleted.
+    StillRunning,
     UserIsObserving,
     EmptyMessage,
     AgentCannotAnswer,
@@ -104,6 +106,12 @@ impl From<StoreError> for Problem {
                 return Problem::new(
                     Reason::UnknownProvider,
                     "The provider of one of the agents was deleted. Choose another one.",
+                );
+            }
+            StoreError::StillRunning => {
+                return Problem::new(
+                    Reason::StillRunning,
+                    "This conversation is still running. Stop it before you delete it.",
                 );
             }
             _ => {}

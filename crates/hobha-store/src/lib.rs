@@ -42,9 +42,48 @@ pub trait EventStore: Send + Sync {
     /// Conversations and after-talks in one of these states, oldest first.
     async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError>;
 
+    /// Conversations and after-talks, newest first (HIST-02).
+    async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError>;
+
+    /// Deletes a conversation with everything that belongs to it, also its after-talks (HIST-08). One
+    /// that is running is refused.
+    async fn delete(&self, id: SessionId) -> Result<(), StoreError>;
+
     async fn app_settings(&self) -> Result<AppSettings, StoreError>;
 
     async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError>;
+}
+
+/// Which conversations to look for.
+#[derive(Debug, Clone)]
+pub struct Search {
+    /// Parts of words, in capital or small letters. All of them are in the topic, or all of them in one
+    /// message.
+    pub words: Vec<String>,
+    pub status: Option<SessionStatus>,
+    /// To go on after the last one that was found before.
+    pub older_than: Option<SessionId>,
+    pub most: u32,
+}
+
+impl Search {
+    /// The newest ones, whatever they are about.
+    #[must_use]
+    pub fn first(most: u32) -> Search {
+        Search {
+            words: Vec::new(),
+            status: None,
+            older_than: None,
+            most,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    pub id: SessionId,
+    /// The first message with all the words.
+    pub message: Option<Seq>,
 }
 
 /// The user's choices for the whole app. They are kept on this computer only.
@@ -129,6 +168,8 @@ pub enum StoreError {
     /// HIST-05.
     #[error("another conversation is already running")]
     AnotherIsRunning,
+    #[error("the conversation is still running")]
+    StillRunning,
     #[error("saved data cannot be read: {0}")]
     Damaged(#[from] serde_json::Error),
     #[error("the database failed: {0}")]

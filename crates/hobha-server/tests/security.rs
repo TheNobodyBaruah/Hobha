@@ -10,10 +10,11 @@ use serde_json::json;
 use hobha_server::Reason;
 
 /// Addresses that exist and some that do not, so that a stranger cannot find out which is which.
-const PATHS: [&str; 5] = [
+const PATHS: [&str; 6] = [
     "/",
     "/api/settings",
     "/api/sessions",
+    "/api/sessions/00000000-0000-0000-0000-000000000001",
     "/api/sessions/00000000-0000-0000-0000-000000000001/events",
     "/nothing/here",
 ];
@@ -35,7 +36,7 @@ async fn sec_02_every_request_needs_the_token() {
             Some(&longer),
         ];
         for header in without.into_iter().chain([Some(&*token), Some(&*basic)]) {
-            for method in [Method::GET, Method::POST, Method::OPTIONS] {
+            for method in [Method::GET, Method::POST, Method::DELETE, Method::OPTIONS] {
                 let mut request = Client::new().request(method, &address);
                 if let Some(header) = header {
                     request = request.header("Authorization", header);

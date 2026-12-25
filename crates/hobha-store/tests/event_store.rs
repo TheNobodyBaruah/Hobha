@@ -49,6 +49,9 @@ on_both_stores! {
     prd_5_1_conversations_left_by_a_crash_are_found
     the_users_choices_are_kept
     hist_05_a_paused_conversation_can_end_while_another_runs
+    hist_02_conversations_are_listed_newest_first
+    hist_02_words_are_found_in_topics_and_messages
+    hist_08_delete_takes_everything_and_never_a_running_one
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
@@ -387,6 +390,130 @@ async fn hist_05_a_paused_conversation_can_end_while_another_runs(store: Store) 
     assert_eq!(session.status, SessionStatus::Ended);
     assert_eq!(session.end_reason, Some(EndReason::TimeLimit));
     assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), [running.id]);
+}
+
+/// Two of them are from the same moment, and still none is left out or shown twice.
+async fn hist_02_conversations_are_listed_newest_first(store: Store) {
+    let mut all = Vec::new();
+    for seconds in [5, 9, 9, 1, 7] {
+        let new = NewSession {
+            at: time(seconds),
+            ..draft(2)
+        };
+        store.create(&new).await.unwrap();
+        all.push((new.at, new.id.0));
+    }
+    all.sort();
+    all.reverse();
+    let all: Vec<SessionId> = all.into_iter().map(|(_, id)| SessionId(id)).collect();
+    let (mut found, mut older_than) = (Vec::new(), None);
+    loop {
+        let two = Search {
+            older_than,
+            ..Search::first(2)
+        };
+        let two = store.find(&two).await.unwrap();
+        found.extend(two.iter().map(|one| one.id));
+        older_than = two.last().map(|one| one.id);
+        if two.len() < 2 {
+            break;
+        }
+    }
+    assert_eq!(found, all);
+
+    add(&*store, all[3], EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+    let running = Search {
+        status: Some(SessionStatus::Running),
+        ..Search::first(9)
+    };
+    let running = store.find(&running).await.unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!((running[0].id, running[0].message), (all[3], None));
+}
+
+async fn hist_02_words_are_found_in_topics_and_messages(store: Store) {
+    let new = NewSession {
+        topic: "Should a teenager own a Smartphone?".into(),
+        ..draft(2)
+    };
+    store.create(&new).await.unwrap();
+    let agent = Author::Agent(new.agents[0].id);
+    for payload in [
+        EventPayload::SessionStarted {},
+        message(agent, "Tea first."),
+        message(agent, "100% sure, it's \"fine\" & (safe): C:\\tea_time"),
+        message(Author::User, "ÄRGER, Я and 茶道很好, चाय"),
+    ] {
+        add(&*store, new.id, payload).await.unwrap();
+    }
+    let find = async |words: &str| {
+        let search = Search {
+            words: words.split_whitespace().map(Into::into).collect(),
+            ..Search::first(9)
+        };
+        let found = store.find(&search).await.unwrap();
+        found.first().map(|one| one.message.map(|seq| seq.0))
+    };
+    assert_eq!(find("phone TEENAGER").await, Some(None)); // in the topic, in any order
+    assert_eq!(find("tea").await, Some(Some(3))); // the first message that has it
+    assert_eq!(find("tea sure").await, Some(Some(4))); // both in the same message
+    for words in ["100%", "it's", "\"fine\" & (safe):", "c:\\TEA_", "&"] {
+        assert_eq!(find(words).await, Some(Some(4)), "{words}");
+    }
+    for words in ["ärger", "я", "道很", "चाय"] {
+        assert_eq!(find(words).await, Some(Some(5)), "{words}");
+    }
+    // Signs that mean something to the database mean nothing here.
+    for words in ["t%a", "te_ first", "\\", "first sure", "SessionStarted"] {
+        let expected = (words == "\\").then_some(Some(4));
+        assert_eq!(find(words).await, expected, "{words}");
+    }
+}
+
+async fn hist_08_delete_takes_everything_and_never_a_running_one(store: Store) {
+    let (new, other) = (draft(2), draft(2));
+    store.create(&new).await.unwrap();
+    store.create(&other).await.unwrap();
+    let agent = new.agents[0].id;
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::TurnStarted { agent },
+        message(Author::Agent(agent), "Tea."),
+    ] {
+        add(&*store, new.id, payload).await.unwrap();
+    }
+    let refused = store.delete(new.id).await;
+    assert!(matches!(refused, Err(StoreError::StillRunning)));
+    assert_eq!(store.events(new.id).await.unwrap().len(), 4);
+
+    let reason = EndReason::UserStopped;
+    add(&*store, new.id, EventPayload::SessionEnding { reason })
+        .await
+        .unwrap();
+    let refused = store.delete(new.id).await;
+    assert!(matches!(refused, Err(StoreError::StillRunning)));
+    add(&*store, new.id, EventPayload::SessionEnded {})
+        .await
+        .unwrap();
+    // What belongs to it goes with it.
+    let aftertalk = NewSession {
+        kind: SessionKind::Aftertalk,
+        parent: Some(new.id),
+        ..draft(1)
+    };
+    store.create(&aftertalk).await.unwrap();
+
+    store.delete(new.id).await.unwrap();
+    for id in [new.id, aftertalk.id] {
+        assert!(matches!(store.events(id).await, Err(StoreError::NotFound)));
+        assert!(matches!(store.setup(id).await, Err(StoreError::NotFound)));
+        assert!(matches!(store.delete(id).await, Err(StoreError::NotFound)));
+    }
+    let left = store.find(&Search::first(9)).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, other.id);
 }
 
 fn provider(label: &str) -> SavedProvider {

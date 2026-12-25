@@ -8,7 +8,7 @@ use std::time::Duration;
 use hobha_domain::*;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
-use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
+use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
@@ -108,6 +108,13 @@ impl Api {
 
     pub async fn view(&self, id: SessionId) -> SessionView {
         self.get(&path(id, "")).await.json().await.unwrap()
+    }
+
+    /// `asked` is what stands after the address, such as `?state=ended`.
+    pub async fn library(&self, asked: &str) -> LibraryPage {
+        let response = self.get(&format!("/api/sessions{asked}")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json().await.unwrap()
     }
 
     pub async fn watch(&self, id: SessionId, after: u64) -> Stream {
@@ -240,6 +247,14 @@ impl EventStore for SlowStore {
 
     async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError> {
         self.0.with_status(any_of).await
+    }
+
+    async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
+        self.0.find(search).await
+    }
+
+    async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
+        self.0.delete(id).await
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {
