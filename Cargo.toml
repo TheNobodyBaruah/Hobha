@@ -11,6 +11,7 @@ publish = false
 
 # One version of each library for the whole project.
 [workspace.dependencies]
+hobha-context = { path = "crates/hobha-context" }
 hobha-domain = { path = "crates/hobha-domain" }
 hobha-llm = { path = "crates/hobha-llm" }
 hobha-store = { path = "crates/hobha-store" }

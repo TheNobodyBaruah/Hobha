@@ -621,6 +621,13 @@ version = "0.1.0"
 [[package]]
 name = "hobha-context"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hobha-domain",
+ "hobha-llm",
+ "hobha-store",
+ "uuid",
+]
 
 [[package]]
 name = "hobha-domain"
