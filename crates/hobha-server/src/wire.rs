@@ -1,0 +1,153 @@
+//! What is sent to and from the screen. `ts-rs` writes the same types for the screen's code.
+
+use chrono::{DateTime, Utc};
+use hobha_domain::{
+    AgentId, AgentState, EndReason, Event, EventPayload, Role, Seq, Session, SessionId,
+    SessionKind, SessionStatus, Settings,
+};
+use hobha_store::NewSession;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct NewSessionRequest {
+    pub topic: String,
+    pub terms: String,
+    /// What the agents call the user in this conversation, instead of the name in the app's settings.
+    pub user_name: Option<String>,
+    pub settings: Settings,
+    /// In the order they sit.
+    pub agents: Vec<NewAgentRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct NewAgentRequest {
+    pub role: Role,
+    pub name: String,
+    pub avatar_id: String,
+    pub system_prompt: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SayRequest {
+    pub text: String,
+    /// This agent speaks next (RUN-04).
+    pub to: Option<AgentId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PickRequest {
+    pub agent: AgentId,
+}
+
+/// The user's choices for the whole app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AppChoices {
+    /// What agents call the user in new conversations.
+    pub user_name: Option<String>,
+}
+
+/// A conversation as it is now. Its messages come from the event stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SessionView {
+    pub id: SessionId,
+    pub kind: SessionKind,
+    pub topic: String,
+    pub terms: String,
+    pub user_name: Option<String>,
+    pub status: SessionStatus,
+    pub end_reason: Option<EndReason>,
+    /// With every change made so far.
+    pub settings: Settings,
+    pub agents: Vec<AgentView>,
+    pub created_at: DateTime<Utc>,
+    /// The newest event this includes.
+    pub last_seq: Seq,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AgentView {
+    pub id: AgentId,
+    pub role: Role,
+    pub name: String,
+    pub avatar_id: String,
+    pub system_prompt: String,
+    pub model: String,
+    pub state: AgentState,
+}
+
+impl SessionView {
+    pub fn new(setup: NewSession, session: &Session, events: &[Event]) -> SessionView {
+        let mut settings = setup.settings;
+        for event in events {
+            if let EventPayload::SettingChanged(setting) = event.payload {
+                settings.change(setting);
+            }
+        }
+        let agents = setup.agents.into_iter().map(|agent| AgentView {
+            state: session
+                .seat(agent.id)
+                .map_or(AgentState::Active, |seat| seat.state),
+            id: agent.id,
+            role: agent.role,
+            name: agent.name,
+            avatar_id: agent.avatar_id,
+            system_prompt: agent.system_prompt,
+            model: agent.model,
+        });
+        SessionView {
+            id: setup.id,
+            kind: setup.kind,
+            topic: setup.topic,
+            terms: setup.terms,
+            user_name: setup.user_name,
+            status: session.status,
+            end_reason: session.end_reason,
+            settings,
+            agents: agents.collect(),
+            created_at: setup.at,
+            last_seq: session.last_seq,
+        }
+    }
+}
+
+/// One message of the event stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Update {
+    /// Something that has been saved. To continue after losing the connection, ask for what came
+    /// after its `seq`. Some numbers are missing, because a few events never leave the backend.
+    Event { event: Event },
+    /// The next words of the message being written. The whole text follows in an event.
+    Text {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+    },
+    /// The same for the agent's thinking. Never shown as something it said (THK-03).
+    Thought {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+    },
+    /// The model failed, and will be asked again. Forget the words and thoughts of this turn.
+    Retrying {
+        agent: AgentId,
+        turn: Seq,
+        seconds: u64,
+        why: String,
+    },
+    /// Nobody speaks until the user writes, or picks a speaker. True until the next event.
+    WaitingForUser,
+    /// Some words of the turn going on now were missed. The whole text still follows in an event.
+    Gap,
+    /// Something could not be saved, so the conversation stopped working. It can be resumed once the
+    /// pause that follows has been saved.
+    Halted,
+}

@@ -1,10 +1,11 @@
 //! The states of a conversation and the only ways to move between them (PRD section 5.1).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::EventPayload;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionKind {
     Conversation,
@@ -13,7 +14,7 @@ pub enum SessionKind {
     Aftertalk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
     Draft,

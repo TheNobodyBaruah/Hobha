@@ -23,6 +23,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: The committed TypeScript types are the ones the tests just wrote
+        if: matrix.os == 'ubuntu-latest'
+        run: git status --porcelain ui/src/generated && test -z "$(git status --porcelain ui/src/generated)"
 
   # Only GitHub's Linux machines can run containers. The other systems get these tests when Hobha
   # starts its own database (M2.2).
@@ -45,4 +48,4 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo test -p hobha-store -p hobha-orchestrator -p hobha-cli --locked -- --include-ignored
+      - run: cargo test -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli --locked -- --include-ignored

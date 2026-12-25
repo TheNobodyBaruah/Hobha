@@ -1,1 +1,120 @@
-//! The local REST API and event stream.
+//! The local REST API and event stream (PRD section 10).
+//!
+//! The screen talks to Hobha only through this. It listens on this computer alone, and every request
+//! needs the token made at launch, so that a web page in the user's browser cannot control Hobha
+//! (SEC-02).
+
+mod api;
+mod guard;
+mod problem;
+mod rooms;
+mod stream;
+mod wire;
+
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hobha_orchestrator::{Clock, Connect, recover};
+use hobha_store::{EventStore, StoreError};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+pub use guard::Token;
+pub use problem::{Problem, Reason};
+pub use wire::{
+    AgentView, AppChoices, NewAgentRequest, NewSessionRequest, PickRequest, SayRequest,
+    SessionView, Update,
+};
+
+use guard::Guard;
+use rooms::Rooms;
+
+/// How long requests that are still being answered may take when the app closes.
+const LAST_REQUESTS: Duration = Duration::from_secs(3);
+
+pub struct Options {
+    pub store: Arc<dyn EventStore>,
+    pub clock: Arc<dyn Clock>,
+    pub connect: Arc<dyn Connect>,
+    /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
+    pub allowed_origins: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("cannot listen on this computer: {0}")]
+    Listen(#[from] std::io::Error),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("the computer gave no random numbers: {0}")]
+    Random(#[from] getrandom::Error),
+}
+
+pub struct Server {
+    address: String,
+    token: Token,
+    rooms: Arc<Rooms>,
+    closing: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl Server {
+    /// Pauses whatever a crash left running, and then listens on a free port.
+    pub async fn start(options: Options) -> Result<Server, StartError> {
+        let token = Token::random()?;
+        recover(options.store.clone(), options.clock.clone()).await?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let host = listener.local_addr()?.to_string();
+        let (closing, is_closing) = watch::channel(false);
+        let rooms = Arc::new(Rooms::new(
+            options.store,
+            options.clock,
+            options.connect,
+            is_closing.clone(),
+        ));
+        let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins);
+        let app = api::router(rooms.clone(), Arc::new(guard));
+        let task = tokio::spawn(async move {
+            let serving = axum::serve(listener, app).with_graceful_shutdown(closed(is_closing));
+            if let Err(error) = serving.await {
+                eprintln!("The local API stopped: {error}");
+            }
+        });
+        Ok(Server {
+            address: format!("http://{host}"),
+            token,
+            rooms,
+            closing,
+            task,
+        })
+    }
+
+    #[must_use]
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    #[must_use]
+    pub fn token(&self) -> &Token {
+        &self.token
+    }
+
+    /// Ends every event stream, and returns once each open conversation has been saved as paused.
+    /// Close the store only after this.
+    pub async fn shutdown(mut self) {
+        let _ = self.closing.send(true);
+        if timeout(LAST_REQUESTS, &mut self.task).await.is_err() {
+            self.task.abort();
+        }
+        self.rooms.close().await;
+    }
+}
+
+/// Waits until the app is closing.
+async fn closed(mut closing: watch::Receiver<bool>) {
+    // An error means that the server itself is gone, which is the same thing.
+    let _ = closing.wait_for(|closing| *closing).await;
+}

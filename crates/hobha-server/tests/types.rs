@@ -1,0 +1,24 @@
+//! The screen's TypeScript types are written from the Rust types.
+
+use std::path::Path;
+
+use hobha_domain::Setting;
+use hobha_server::*;
+use ts_rs::{Config, TS};
+
+/// Writes `ui/src/generated`. On GitHub, a later step checks that the committed files are the same.
+#[test]
+fn prd_10_the_typescript_types_are_written() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/generated");
+    // JSON has only one kind of number, and reading it never gives TypeScript's `bigint`.
+    let config = Config::new().with_large_int("number").with_out_dir(folder);
+    // Each one brings along the types it uses.
+    NewSessionRequest::export_all(&config).unwrap();
+    SayRequest::export_all(&config).unwrap();
+    PickRequest::export_all(&config).unwrap();
+    Setting::export_all(&config).unwrap();
+    AppChoices::export_all(&config).unwrap();
+    SessionView::export_all(&config).unwrap();
+    Update::export_all(&config).unwrap();
+    Problem::export_all(&config).unwrap();
+}

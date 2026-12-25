@@ -24,6 +24,27 @@ Newest first. Each entry says what was decided and why.
   robin, where that agent simply goes next. Time spent waiting for a pick counts towards a duration.
 - **A pick is saved as an event,** `SpeakerPicked`, so the order is the same after a restart (D5). Agents
   are not told about it.
+- **The API checks every request in this order:** the address it was meant for (`Host`), the page it came from
+  (`Origin`), and then the token. Only origins that the app names are let in. The token is 256 random bits,
+  new at each launch, and never accepted in an address (SEC-02). M2.2 must give the app window's origin,
+  which differs between Windows and the other systems.
+- **The event stream sends every saved event exactly once and in order.** It starts to listen before it reads
+  what was saved, and reads the store again whenever a number is missing. Words of the current turn may be
+  missed by a viewer who joins late or is slow. It is then told so with `gap`.
+- **Some event numbers are missing in the stream,** because events marked `internal` never leave the backend.
+- **A conversation that halted is recovered as soon as the store works again,** without restarting the app.
+  This closes the point left open in M1.4.
+- **A conversation can be opened without its keys.** They are looked up at each start and resume, so it can
+  still be stopped or changed, and a new key works at once.
+- **Answers never contain database errors or what was sent.** Database errors go to the terminal.
+- **The TypeScript types are written by a test** into `ui/src/generated`. GitHub fails if the committed ones
+  are out of date.
+
+**New libraries:** `axum` (the web server), `ts-rs` (writes the TypeScript types), `getrandom` (random numbers
+for the token) and `subtle` (compares it without its timing giving anything away).
+
+**Left for later:** saved agents, providers and keys (M2.3), list, search and delete (M2.5), and the other
+addresses in PRD section 10, each with its milestone.
 
 ## 2026-12-25: Conversations in the terminal, in `hobha-cli` (M1.5)
 
@@ -86,8 +107,8 @@ Newest first. Each entry says what was decided and why.
   loses it. Closing the app does not.
 
 - **Time the computer spends asleep counts** towards a duration, if the conversation was running.
-- **After a failed save the conversation still counts as running,** and blocks others until `recover` is
-  called. For now that is only when the app starts. M2 has to handle it.
+- **After a failed save the conversation still counts as running,** and blocks others until it is recovered.
+  In the terminal program that is when it starts again. The app does it by itself (M2.1).
 
 **New in stored events:** why a turn was cancelled, whether failures caused a pause, and settings with
 fixed names. Events saved before this can still be read.

@@ -1,0 +1,127 @@
+//! What a refused request is answered with.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use hobha_domain::{AgentId, SetupRefused};
+use hobha_orchestrator::Refused;
+use hobha_store::StoreError;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Problem {
+    pub reason: Reason,
+    /// For people to read. Programs use `reason`.
+    pub message: String,
+    /// The agent it is about, if there is one.
+    pub agent: Option<AgentId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    WrongToken,
+    WrongOrigin,
+    NotFound,
+    InvalidRequest,
+    /// Something went wrong inside Hobha, most likely with the database.
+    Failed,
+    /// The app is closing.
+    Closing,
+    NotStarted,
+    AlreadyStarted,
+    Over,
+    AftertalkNeverEnds,
+    AnotherIsRunning,
+    UserIsObserving,
+    EmptyMessage,
+    AgentCannotAnswer,
+    LimitReached,
+    NoProvider,
+    AlreadyOpen,
+    Halted,
+    /// The setup is not possible. The reason is written directly, such as `"same_name"`.
+    #[serde(untagged)]
+    Setup(SetupRefused),
+}
+
+impl Problem {
+    pub fn new(reason: Reason, message: &str) -> Problem {
+        Problem {
+            reason,
+            message: message.to_owned(),
+            agent: None,
+        }
+    }
+
+    /// What was sent is not repeated, because it may hold something private.
+    pub fn invalid() -> Problem {
+        Problem::new(
+            Reason::InvalidRequest,
+            "The request is not written correctly.",
+        )
+    }
+
+    fn status(&self) -> StatusCode {
+        match self.reason {
+            Reason::WrongToken => StatusCode::UNAUTHORIZED,
+            Reason::WrongOrigin => StatusCode::FORBIDDEN,
+            Reason::NotFound => StatusCode::NOT_FOUND,
+            Reason::InvalidRequest => StatusCode::BAD_REQUEST,
+            Reason::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+            Reason::Closing => StatusCode::SERVICE_UNAVAILABLE,
+            // Every rule of a conversation (PRD section 10).
+            _ => StatusCode::CONFLICT,
+        }
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        (self.status(), Json(self)).into_response()
+    }
+}
+
+impl From<StoreError> for Problem {
+    fn from(error: StoreError) -> Problem {
+        if matches!(error, StoreError::NotFound) {
+            return Problem::new(Reason::NotFound, "There is no such conversation.");
+        }
+        // The details are for developers, and stay out of the answer.
+        eprintln!("The local API could not use the database: {error}");
+        Problem::new(
+            Reason::Failed,
+            "Something went wrong with the database. What was saved before is safe.",
+        )
+    }
+}
+
+impl From<Refused> for Problem {
+    fn from(refused: Refused) -> Problem {
+        let reason = match refused {
+            Refused::Store(error) => return error.into(),
+            Refused::NotStarted => Reason::NotStarted,
+            Refused::AlreadyStarted => Reason::AlreadyStarted,
+            Refused::Over => Reason::Over,
+            Refused::AftertalkNeverEnds => Reason::AftertalkNeverEnds,
+            Refused::AnotherIsRunning => Reason::AnotherIsRunning,
+            Refused::UserIsObserving => Reason::UserIsObserving,
+            Refused::EmptyMessage => Reason::EmptyMessage,
+            Refused::AgentCannotAnswer => Reason::AgentCannotAnswer,
+            Refused::LimitReached => Reason::LimitReached,
+            Refused::Setup(why) => Reason::Setup(why),
+            Refused::NoProvider(_) => Reason::NoProvider,
+            Refused::AlreadyOpen => Reason::AlreadyOpen,
+            Refused::Halted => Reason::Halted,
+        };
+        let agent = match refused {
+            Refused::NoProvider(agent) => Some(agent),
+            _ => None,
+        };
+        Problem {
+            agent,
+            ..Problem::new(reason, &refused.to_string())
+        }
+    }
+}

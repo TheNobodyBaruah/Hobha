@@ -1,10 +1,11 @@
 //! The agents at the table and what each may do (PRD section 5.2).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{AgentId, Event, EventPayload, Seq, Visibility};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     Active,
@@ -14,7 +15,7 @@ pub enum AgentState {
     Eliminated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Speaker,
