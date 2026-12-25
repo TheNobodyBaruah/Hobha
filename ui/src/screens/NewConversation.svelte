@@ -208,6 +208,12 @@
       <label><input type="radio" bind:group={draft.floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={draft.floor} value="user_picks" /> I pick each speaker</label>
     </fieldset>
+    {#if draft.floor === 'user_picks' || draft.agents.length === 1}
+      <p class="note">
+        This conversation waits for you, and the window cannot write or pick a speaker yet. That comes with the next
+        version.
+      </p>
+    {/if}
   </section>
 
   <section class="card">

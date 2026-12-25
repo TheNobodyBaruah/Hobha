@@ -119,7 +119,11 @@
         </div>
         <span class="row push">
           <button onclick={() => edit(provider)} aria-label="Change {provider.label}">Change</button>
-          <DeleteButton what={provider.label} onconfirm={() => remove(provider.id)} />
+          <DeleteButton
+            what={provider.label}
+            warning="Paused conversations that use it can never be continued. To replace a key, use Change instead."
+            onconfirm={() => remove(provider.id)}
+          />
         </span>
       </div>
     {/each}

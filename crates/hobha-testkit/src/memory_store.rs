@@ -135,6 +135,13 @@ impl SavedItems for MemoryStore {
                 agent.provider = None;
             }
         }
+        for conversation in self.saved.lock().unwrap().values_mut() {
+            for agent in &mut conversation.setup.agents {
+                if agent.provider == Some(id) {
+                    agent.provider = None;
+                }
+            }
+        }
         Ok(())
     }
 

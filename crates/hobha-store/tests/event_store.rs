@@ -408,6 +408,10 @@ async fn prd_8_saved_providers_can_be_changed_and_deleted(store: Store) {
     store.add_provider(&second).await.unwrap();
     let agent = saved_agent("Sam", Some(first.id));
     store.add_agent(&agent).await.unwrap();
+    let mut conversation = draft(2);
+    conversation.agents[0].provider = Some(first.id);
+    conversation.agents[1].provider = Some(second.id);
+    store.create(&conversation).await.unwrap();
 
     first.kind = ProviderKind::Nvidia;
     first.label = "NVIDIA".into();
@@ -420,8 +424,15 @@ async fn prd_8_saved_providers_can_be_changed_and_deleted(store: Store) {
     );
 
     store.delete_provider(first.id).await.unwrap();
-    assert_eq!(store.providers().await.unwrap(), [second]);
+    assert_eq!(
+        store.providers().await.unwrap(),
+        std::slice::from_ref(&second)
+    );
     assert_eq!(store.agents().await.unwrap()[0].provider, None);
+    // The conversation stays, but nothing knows any more how to reach this agent's model.
+    conversation.agents[0].provider = None;
+    let setup = store.setup(conversation.id).await.unwrap();
+    assert_eq!(setup, conversation);
     let gone = [
         store.change_provider(&first).await,
         store.delete_provider(first.id).await,

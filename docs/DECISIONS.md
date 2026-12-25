@@ -39,13 +39,17 @@ Newest first. Each entry says what was decided and why.
 **Ending conversations**
 
 - **After a start, paused conversations with a clock-time limit are opened,** so that they end by the clock.
-  If the time passed while Hobha was closed, the user still gets the warning and 2 minutes to choose a
-  later time.
+  If the time passed while Hobha was closed, the warning still comes 2 minutes before the end. A later time
+  can be chosen through the API during those 2 minutes; the window gets a control for it in M2.4.
 - **A paused conversation goes from `paused` to `ended` in one step.** In between it would count as running,
   and the database refuses that while another one runs (HIST-05). Before this, Stop failed in that case.
 
+**Known limit:** when a provider is deleted, its paused conversations can never be continued, because
+nothing can give their agents another one. The page says so before deleting. To replace a key, change the
+provider.
+
 **Left for later:** the plain view after Start is only there so that nothing runs without a Stop button; the
-chat replaces it (M2.4). A paused conversation cannot be opened again in the app before the library (M2.5).
+chat replaces it (M2.4). Until the library (M2.5), the window offers only the newest paused conversation.
 Thinking (M3.2), voices, tools, documents, the cost estimate (CONV-06) and the moderator come with their
 milestones.
 

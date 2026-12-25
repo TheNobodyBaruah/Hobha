@@ -36,6 +36,7 @@ beforeEach(() => {
     'GET /api/agents': () => [],
     'GET /api/sessions?state=running': () => [],
     'GET /api/sessions?state=ending': () => [],
+    'GET /api/sessions?state=paused': () => [],
   }
   vi.mocked(connect).mockReset().mockResolvedValue(connection)
   vi.stubGlobal('fetch', async (address: string, { method, body, headers }: any) => {
@@ -216,6 +217,19 @@ test('u5 a page that loads again finds the running conversation and its Stop but
   await see('Tea?')
   press('Stop')
   await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(1))
+})
+
+test('prd-5.1 a conversation that was paused by closing Hobha can be continued', async () => {
+  const paused = session({ id: 's2', status: 'paused' })
+  answers['GET /api/sessions?state=paused'] = () => [session({ status: 'paused' }), paused] // oldest first
+  answers['GET /api/sessions/s2'] = () => paused
+  answers['GET /api/sessions/s2/events?after=0'] = () => events()
+  open()
+  await see('Who speaks next') // it does not push itself to the front
+  press('Conversation')
+  await see('Paused')
+  press('Continue')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s2/resume')).toBe(1))
 })
 
 test('agt-01 agents are saved for later and added again', async () => {

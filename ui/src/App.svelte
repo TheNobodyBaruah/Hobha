@@ -38,6 +38,8 @@
       // If the page was loaded again, a conversation may still be running, and needs its Stop button.
       const [found] = [...(await api.sessions('running')), ...(await api.sessions('ending'))]
       if (found) watch(found.id)
+      // Closing Hobha paused what was running. The last one can be continued; the library brings the rest.
+      else running = (await api.sessions('paused')).at(-1)?.id ?? null
       status = { is: 'ready', api }
     } catch (error) {
       status = { is: 'failed', problem: toProblem(error) }
