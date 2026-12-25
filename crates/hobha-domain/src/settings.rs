@@ -10,12 +10,25 @@ use crate::Role;
 /// CONV-04.
 pub const MAX_AGENTS: usize = 10;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub user_takes_part: bool,
     pub time_limit: Option<TimeLimit>,
     pub turn_limit: Option<u32>,
+    /// How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
+    pub last_speaker_seconds: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            user_takes_part: false,
+            time_limit: None,
+            turn_limit: None,
+            last_speaker_seconds: 60,
+        }
+    }
 }
 
 /// RUN-07.
@@ -35,6 +48,7 @@ pub enum Setting {
     UserTakesPart(bool),
     TimeLimit(Option<TimeLimit>),
     TurnLimit(Option<u32>),
+    LastSpeakerSeconds(u32),
 }
 
 impl Settings {
@@ -43,6 +57,7 @@ impl Settings {
             Setting::UserTakesPart(takes_part) => self.user_takes_part = takes_part,
             Setting::TimeLimit(limit) => self.time_limit = limit,
             Setting::TurnLimit(limit) => self.turn_limit = limit,
+            Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
         }
     }
 }

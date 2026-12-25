@@ -1,0 +1,259 @@
+//! Reads a conversation from a TOML file.
+
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hobha_domain::{AgentId, Role, SessionId, SessionKind, Settings, TimeLimit};
+use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible};
+use hobha_orchestrator::{Clock, Providers, SystemClock};
+use hobha_store::{NewAgent, NewSession};
+use hobha_testkit::MockProvider;
+use serde::Deserialize;
+use uuid::Uuid;
+
+/// The ten creatures of PRD section 7.8. The file does not choose: agents get them in seat order.
+const AVATARS: [&str; 10] = [
+    "emberling",
+    "dewdrop",
+    "sproutkin",
+    "voltkit",
+    "pebblepuff",
+    "frostpip",
+    "wispling",
+    "petalmoth",
+    "clankcub",
+    "starlet",
+];
+/// The provider that needs no key and no entry in the file.
+const MOCK: &str = "mock";
+const MOCK_WORD_TIME: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    topic: String,
+    #[serde(default)]
+    terms: String,
+    #[serde(default)]
+    user_takes_part: bool,
+    minutes: Option<f64>,
+    turns: Option<u32>,
+    last_speaker_seconds: Option<u32>,
+    #[serde(default)]
+    providers: HashMap<String, Provider>,
+    agents: Vec<Agent>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Provider {
+    address: String,
+    /// The name of a line in `.env`, or of an environment variable. A model on this computer needs none.
+    key_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Agent {
+    name: String,
+    prompt: String,
+    provider: String,
+    #[serde(default)]
+    model: String,
+}
+
+impl Plan {
+    pub fn read(text: &str) -> Result<Plan, String> {
+        // The whole error would repeat the line, and somebody may have put a key there by mistake.
+        let plan: Plan = toml::from_str(text).map_err(|error| {
+            let start = error.span().map_or(0, |span| span.start);
+            let before = text.get(..start).unwrap_or_default();
+            let line = before.matches('\n').count() + 1;
+            format!("There is a mistake on or near line {line} of the file.")
+        })?;
+        let mut names = HashSet::new();
+        for agent in &plan.agents {
+            let name = agent.name.trim();
+            if name.is_empty() {
+                return Err("Every agent needs a name.".into());
+            }
+            if !names.insert(name.to_lowercase()) {
+                return Err(format!("Two agents are called {name}."));
+            }
+            if agent.provider == MOCK {
+                continue;
+            }
+            if !plan.providers.contains_key(&agent.provider) {
+                return Err(format!(
+                    "{name}'s provider is not in the file. Add a [providers] part for it, or use \"mock\"."
+                ));
+            }
+            if agent.model.trim().is_empty() {
+                return Err(format!("{name} needs a model."));
+            }
+        }
+        if plan.minutes.is_some_and(|m| !(m > 0.0 && m <= 100_000.0)) {
+            return Err("`minutes` must be more than 0.".into());
+        }
+        Ok(plan)
+    }
+
+    pub fn new_session(&self) -> NewSession {
+        let agents = self.agents.iter().enumerate().map(|(seat, agent)| {
+            // Too many agents are refused later, with a better message than one about avatars.
+            let avatar = AVATARS.get(seat).copied().unwrap_or("none");
+            NewAgent {
+                id: AgentId(Uuid::new_v4()),
+                role: Role::Speaker,
+                name: agent.name.trim().to_owned(),
+                avatar_id: avatar.to_owned(),
+                system_prompt: agent.prompt.clone(),
+                provider: None, // saved providers come with M2.3
+                model: agent.model.clone(),
+            }
+        });
+        let usual = Settings::default();
+        let seconds = self.minutes.map(|minutes| (minutes * 60.0).ceil() as u32);
+        NewSession {
+            id: SessionId(Uuid::new_v4()),
+            kind: SessionKind::Conversation,
+            parent: None,
+            topic: self.topic.clone(),
+            terms: self.terms.clone(),
+            settings: Settings {
+                user_takes_part: self.user_takes_part,
+                time_limit: seconds.map(TimeLimit::RunningSeconds),
+                turn_limit: self.turns,
+                last_speaker_seconds: self
+                    .last_speaker_seconds
+                    .unwrap_or(usual.last_speaker_seconds),
+            },
+            agents: agents.collect(),
+            at: SystemClock.now(),
+        }
+    }
+
+    /// How to reach the model of each agent in `setup`, found by name. Everything else about a saved
+    /// conversation comes from the database, even if the file has changed since.
+    pub fn providers(&self, setup: &NewSession) -> Result<Providers, String> {
+        let mut providers = Providers::new();
+        for saved in &setup.agents {
+            let mut agents = self.agents.iter();
+            let agent = agents
+                .find(|agent| agent.name.trim() == saved.name)
+                .ok_or_else(|| format!("{} is not in this file.", saved.name))?;
+            let provider: Arc<dyn ChatProvider> = match self.providers.get(&agent.provider) {
+                None => Arc::new(MockProvider::with_word_time(MOCK_WORD_TIME)),
+                Some(provider) => Arc::new(connect(&agent.provider, provider)?),
+            };
+            providers.insert(saved.id, provider);
+        }
+        Ok(providers)
+    }
+}
+
+fn connect(name: &str, provider: &Provider) -> Result<OpenAiCompatible, String> {
+    let key = match &provider.key_name {
+        Some(key_name) => Some(read_key(name, key_name)?),
+        None => None,
+    };
+    OpenAiCompatible::new(&provider.address, key).map_err(|error| format!("{name}: {error}."))
+}
+
+/// Looks in `.env`, and then in the environment. None of the messages repeat what was found, or what
+/// `key_name` says, because either may be the key itself (SEC-01).
+fn read_key(provider: &str, key_name: &str) -> Result<ApiKey, String> {
+    let is_name = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+    if key_name.is_empty() || !key_name.chars().all(is_name) {
+        return Err(format!(
+            "`key_name` of {provider} must be the name of a line in `.env`, such as NVIDIA_API_KEY. \
+             Never write the key itself in this file."
+        ));
+    }
+    let mut key = env::var(key_name).unwrap_or_default();
+    if let Ok(lines) = dotenvy::dotenv_iter() {
+        for line in lines {
+            let (name, value) = line.map_err(|_| {
+                "Cannot read `.env`. Its lines should look like this: NVIDIA_API_KEY=your-key"
+                    .to_owned()
+            })?;
+            if name == key_name {
+                key = value;
+            }
+        }
+    }
+    if key.trim().is_empty() {
+        return Err(format!(
+            "There is no key for {provider}. Put it in `.env`, on the line that `key_name` names."
+        ));
+    }
+    Ok(ApiKey::new(&key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AGENT: &str = "[[agents]]\nname = \"Sam\"\nprompt = \"Tea.\"\nprovider = \"mock\"\n";
+
+    #[test]
+    fn m1_5_both_example_files_can_be_read() {
+        for text in [
+            include_str!("../examples/mock.toml"),
+            include_str!("../examples/nvidia.toml"),
+        ] {
+            let new = Plan::read(text).unwrap().new_session();
+            let names: Vec<_> = new.agents.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(names, ["Sam", "Riya", "Tom"]);
+            assert!(new.settings.user_takes_part);
+        }
+    }
+
+    #[test]
+    fn run_07_part_of_a_minute_is_allowed() {
+        let plan = Plan::read(&format!("topic = \"Tea\"\nminutes = 0.5\n{AGENT}")).unwrap();
+        let limit = plan.new_session().settings.time_limit;
+        assert_eq!(limit, Some(TimeLimit::RunningSeconds(30)));
+        assert_eq!(plan.new_session().settings.last_speaker_seconds, 60);
+        let plan = Plan::read(&format!(
+            "topic = \"Tea\"\nlast_speaker_seconds = 90\n{AGENT}"
+        ));
+        let settings = plan.unwrap().new_session().settings;
+        assert_eq!(settings.last_speaker_seconds, 90);
+        for wrong in ["0", "-1", "nan", "inf"] {
+            assert!(Plan::read(&format!("topic = \"Tea\"\nminutes = {wrong}\n{AGENT}")).is_err());
+        }
+    }
+
+    #[test]
+    fn m1_5_mistakes_in_the_file_are_explained() {
+        let error = |text: &str| Plan::read(text).unwrap_err();
+        assert!(error(&format!("topic = \"Tea\"\nminuts = 5\n{AGENT}")).contains("line 2"));
+        assert!(error(&format!("topic = \"Tea\"\n{AGENT}{AGENT}")).contains("Two agents"));
+        let unknown = AGENT.replace("mock", "nvidia");
+        assert!(error(&format!("topic = \"Tea\"\n{unknown}")).contains("provider"));
+    }
+
+    /// Somebody pastes the key into the conversation file, in several wrong places.
+    #[test]
+    fn sec_01_a_key_in_the_wrong_place_is_not_repeated() {
+        let agent = AGENT.replace("mock", "nvidia") + "model = \"m\"\n";
+        let provider = "[providers.nvidia]\naddress = \"https://example.com\"\n";
+        for line in [
+            "key_name = \"nvapi-SECRET\"",
+            "key = \"nvapi-SECRET\"",
+            "nvapi-SECRET",
+            "key_name = nvapi-SECRET",
+        ] {
+            let text = format!("topic = \"Tea\"\n{agent}{provider}{line}\n");
+            let result = Plan::read(&text).and_then(|plan| {
+                let setup = plan.new_session();
+                plan.providers(&setup).map(|_| ())
+            });
+            let error = result.unwrap_err();
+            assert!(!error.contains("SECRET"), "{error}");
+        }
+    }
+}

@@ -2,6 +2,32 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: Conversations in the terminal, in `hobha-cli` (M1.5)
+
+- **A conversation is described in a TOML file.** `crates/hobha-cli/examples/` has one with pretend agents
+  and one for NVIDIA. Clock-time limits work in the engine, but the file cannot set one yet (M2.3).
+- **A message is printed when it has been saved,** not word by word. So everything on the screen is safe,
+  and nothing has to be taken back when a model fails halfway.
+- **Ctrl+C pauses and leaves. Only `/stop` ends a conversation,** because that is final.
+- **`run` never touches an interrupted conversation,** because it may be running in another window. It
+  says how to continue it. `resume` pauses whatever was left running, so do not use it while a
+  conversation runs in another window.
+- **The file names the line in `.env` that holds the key, never the key.** Error messages do not repeat
+  the file or `.env`, in case a key was put in the wrong place (SEC-01). This program is for development.
+  The app will use the keychain.
+- **Characters that control the terminal are removed from what models write** (SEC-06).
+- **The program includes the mock from `hobha-testkit`,** so that anyone can try it without a key.
+
+**New library:** `toml`, to read the file.
+
+**The owner's decisions**
+
+- **"User picks",** where nobody speaks until the user chooses someone, is an option for each
+  conversation, and round robin stays the default. No milestone had it, so it is now in M2.1.
+- **The last speaker gets 60 seconds after the time is up, and the user can change that** (Q4), before the
+  start or while the conversation runs. With 0 it is cut off at once. The file has
+  `last_speaker_seconds` for it; the app's screens get it in M2.3 and M2.4.
+
 ## 2026-12-25: Running a conversation, in `hobha-orchestrator` (M1.4)
 
 **The owner's decisions**
@@ -13,7 +39,7 @@ Newest first. Each entry says what was decided and why.
 
 **How it works**
 
-- **With one agent and the user, the agent speaks first.** The owner has not confirmed this yet.
+- **With one agent and the user, the agent speaks first** (the owner agreed on 2026-12-25).
 - **A paused conversation always gets its 2 minutes.** If the time passed while the app was closed or the
   computer slept, or the pause began with less than 2 minutes left, the warning comes at once and the end
   2 minutes later. Until then the user can choose a later time.
@@ -67,8 +93,13 @@ keeping prompts within a budget (M5.2), shots (M6.1) and talking over each other
 **What NVIDIA's API description says about this model** (read on 2026-12-24)
 
 - Thinking is set with `reasoning_effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.
-  The PRD expected chat template settings. NVIDIA calls the setting "a hint", so whether `none` really
-  turns thinking off has to be tested.
+  The PRD expected chat template settings.
+- **`none` does not turn thinking off.** In the owner's first run (2026-12-25, one question each) it
+  thought 276 letters with `none` and 324 with `high`. So THK-06 applies: the app has to say that this
+  model always thinks.
+- **It is slow on the free trial.** In the same run the first word came after 29 and 64 seconds. The last
+  speaker gets 60 seconds after the time limit unless the user changes it (Q4), so it may be cut off
+  before it says anything.
 - Thoughts arrive in `reasoning_content`. The reply limit includes them.
 - It can read about 1 million tokens. The free trial allows up to 40 requests a minute and 10,000 a day.
 - The trial logs its use, and asks people not to send confidential or personal information. The app must
