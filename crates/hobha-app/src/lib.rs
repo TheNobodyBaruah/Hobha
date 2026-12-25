@@ -1,0 +1,241 @@
+//! Everything behind the window: opens the database, the keychain and the local API in the right order,
+//! and closes them in the opposite one. It knows nothing about windows, so it can be tested without one.
+
+mod secrets;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hobha_orchestrator::{Connect, SystemClock};
+use hobha_server::{Options, Server, StartError};
+use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, StoreError};
+use tokio::sync::{Mutex, watch};
+use tokio::time::{Instant, sleep, timeout};
+
+pub use secrets::{Keychain, Secrets};
+
+/// How long to wait for a Hobha that was closed a moment ago and is still saving.
+const CLOSING_LIMIT: Duration = Duration::from_secs(30);
+/// Longer than Postgres may take to stop, and longer than its first start on a slow computer.
+const CLOSE_LIMIT: Duration = Duration::from_secs(60);
+
+pub enum Database {
+    /// Hobha starts its own (PRD section 4.3).
+    Managed {
+        /// Postgres's own `bin`, `lib` and `share`.
+        programs: PathBuf,
+        /// Where the data goes.
+        home: PathBuf,
+        secrets: Arc<dyn Secrets>,
+    },
+    /// Another server, for development. The address contains a password, so never print it.
+    External(String),
+}
+
+pub struct Setup {
+    pub database: Database,
+    pub connect: Arc<dyn Connect>,
+    pub allowed_origins: Vec<String>,
+}
+
+/// How the window reaches the local API. The token opens everything, so never print this.
+#[derive(Clone, serde::Serialize, ts_rs::TS)]
+pub struct Connection {
+    pub address: String,
+    pub token: String,
+}
+
+/// Why Hobha could not open, in words for the user.
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    #[error("Hobha is closing.")]
+    Closing,
+    #[error(
+        "Your conversations are still on this computer, but the password that opens them is missing \
+         from the computer's keychain. Hobha has not changed anything."
+    )]
+    PasswordLost,
+    #[error("Hobha could not use this computer's keychain, where it keeps the database password.")]
+    Keychain(String),
+    #[error("Hobha could not start its database.")]
+    Postgres(#[source] ManagedError),
+    #[error("Hobha could not open its database.")]
+    Store(#[source] StoreError),
+    #[error("Hobha could not start.")]
+    Server(#[source] StartError),
+}
+
+/// A [`Failure`], as the window shows it.
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct OpenProblem {
+    pub message: String,
+    /// The technical reason, for whoever helps the user.
+    pub details: Option<String>,
+}
+
+impl From<Failure> for OpenProblem {
+    fn from(failure: Failure) -> OpenProblem {
+        OpenProblem {
+            message: failure.to_string(),
+            details: failure.details(),
+        }
+    }
+}
+
+impl Failure {
+    fn details(&self) -> Option<String> {
+        match self {
+            Failure::Closing | Failure::PasswordLost => None,
+            Failure::Keychain(problem) => Some(problem.clone()),
+            Failure::Postgres(error) => Some(error.to_string()),
+            Failure::Store(error) => Some(error.to_string()),
+            Failure::Server(error) => Some(error.to_string()),
+        }
+    }
+}
+
+/// Hobha without its window.
+pub struct App {
+    setup: Setup,
+    state: Mutex<State>,
+    closing: watch::Sender<bool>,
+}
+
+enum State {
+    Closed,
+    Open(Box<Open>),
+    /// Nothing opens any more.
+    Closing,
+}
+
+struct Open {
+    server: Server,
+    store: Arc<PgStore>,
+    postgres: Option<ManagedPostgres>,
+}
+
+impl App {
+    #[must_use]
+    pub fn new(setup: Setup) -> App {
+        App {
+            setup,
+            state: Mutex::new(State::Closed),
+            closing: watch::Sender::new(false),
+        }
+    }
+
+    /// Opens everything the first time. After a failure, calling it again tries again.
+    pub async fn connection(&self) -> Result<Connection, Failure> {
+        // Held until everything is open, so that two calls cannot open it twice.
+        let mut state = self.state.lock().await;
+        if matches!(*state, State::Closed) {
+            *state = State::Open(Box::new(self.open().await?));
+        }
+        match &*state {
+            State::Open(open) => Ok(Connection {
+                address: open.server.address().to_owned(),
+                token: open.server.token().expose().to_owned(),
+            }),
+            State::Closed | State::Closing => Err(Failure::Closing),
+        }
+    }
+
+    /// Saves and closes everything. If Postgres is just starting, that finishes first, because stopping
+    /// halfway would leave it running. Calling this twice does no harm.
+    pub async fn close(&self) {
+        self.closing.send_replace(true);
+        let closing = async {
+            let mut state = self.state.lock().await;
+            if let State::Open(open) = std::mem::replace(&mut *state, State::Closing) {
+                open.close().await;
+            }
+        };
+        if timeout(CLOSE_LIMIT, closing).await.is_err() {
+            eprintln!("Hobha did not close in time. The next start repairs what is left.");
+        }
+    }
+
+    async fn open(&self) -> Result<Open, Failure> {
+        let (url, postgres) = match &self.setup.database {
+            Database::External(url) => (url.clone(), None),
+            Database::Managed {
+                programs,
+                home,
+                secrets,
+            } => {
+                // Both can take long, the second because it may ask the user to unlock the keychain.
+                let prepare = async {
+                    let home = lock(home).await.map_err(Failure::Postgres)?;
+                    let password =
+                        secrets::database_password(secrets.clone(), home.has_database()).await?;
+                    Ok((home, password))
+                };
+                let mut closing = self.closing.subscribe();
+                let (home, password) = tokio::select! {
+                    prepared = prepare => prepared?,
+                    _ = closing.wait_for(|closing| *closing) => return Err(Failure::Closing),
+                };
+                let postgres = ManagedPostgres::start(programs, home, &password)
+                    .await
+                    .map_err(Failure::Postgres)?;
+                (postgres.url(), Some(postgres))
+            }
+        };
+        let store = match PgStore::open(&url).await {
+            Ok(store) => Arc::new(store),
+            Err(error) => {
+                stop(postgres).await;
+                return Err(Failure::Store(error));
+            }
+        };
+        let options = Options {
+            store: store.clone(),
+            clock: Arc::new(SystemClock),
+            connect: self.setup.connect.clone(),
+            allowed_origins: self.setup.allowed_origins.clone(),
+        };
+        match Server::start(options).await {
+            Ok(server) => Ok(Open {
+                server,
+                store,
+                postgres,
+            }),
+            Err(error) => {
+                store.close().await;
+                stop(postgres).await;
+                Err(Failure::Server(error))
+            }
+        }
+    }
+}
+
+impl Open {
+    async fn close(self) {
+        self.server.shutdown().await;
+        self.store.close().await;
+        stop(self.postgres).await;
+    }
+}
+
+/// If it does not stop, the next start finds it and tries again.
+async fn stop(postgres: Option<ManagedPostgres>) {
+    if let Some(postgres) = postgres
+        && let Err(error) = postgres.stop().await
+    {
+        eprintln!("{error}");
+    }
+}
+
+/// Someone who closes Hobha and opens it again at once should not see an error.
+async fn lock(home: &Path) -> Result<PostgresHome, ManagedError> {
+    let deadline = Instant::now() + CLOSING_LIMIT;
+    loop {
+        match PostgresHome::lock(home) {
+            Err(ManagedError::AlreadyOpen) if Instant::now() < deadline => {
+                sleep(Duration::from_millis(100)).await;
+            }
+            result => return result,
+        }
+    }
+}

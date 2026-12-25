@@ -330,3 +330,13 @@ async fn the_users_choices_are_kept(store: Store) {
         assert_eq!(store.app_settings().await.unwrap(), settings);
     }
 }
+
+#[tokio::test]
+async fn a_server_that_never_answers_is_given_up_on() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let url = format!("postgres://postgres:hobha@127.0.0.1:{port}/hobha");
+    let started = std::time::Instant::now();
+    assert!(PgStore::open(&url).await.is_err());
+    assert!(started.elapsed().as_secs() < 10);
+}

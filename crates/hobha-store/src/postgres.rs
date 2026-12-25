@@ -1,15 +1,21 @@
 //! Conversations in Postgres.
 
+use std::io::ErrorKind;
+use std::time::Duration;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId, Settings};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{AppSettings, EventStore, NewAgent, NewSession, StoreError};
+
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct PgStore {
@@ -19,6 +25,12 @@ pub struct PgStore {
 impl PgStore {
     /// Connects, and brings the tables up to date.
     pub async fn open(url: &str) -> Result<PgStore, StoreError> {
+        // The pool would try for 30 seconds before it says that no server is there.
+        let first = async { PgConnection::connect(url).await?.close().await };
+        match timeout(CONNECT_LIMIT, first).await {
+            Ok(result) => result?,
+            Err(_) => return Err(sqlx::Error::Io(ErrorKind::TimedOut.into()).into()),
+        }
         let pool = PgPool::connect(url).await?;
         sqlx::migrate!()
             .run(&pool)

@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "All that the page may ask of the app itself (SEC-07). Everything else goes through the local API.",
+  "windows": ["main"],
+  "permissions": ["allow-connect"]
+}
