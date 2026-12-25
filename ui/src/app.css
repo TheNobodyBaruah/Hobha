@@ -33,6 +33,13 @@ body {
   margin: 0;
 }
 
+/* The screens scroll below the header, and the conversation fills the rest of the window. */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
 h1,
 h2,
 h3,

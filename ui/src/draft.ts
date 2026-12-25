@@ -5,6 +5,7 @@ import type { FloorPolicy } from './generated/FloorPolicy'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { ProviderView } from './generated/ProviderView'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
+import type { Settings } from './generated/Settings'
 import type { TimeLimit } from './generated/TimeLimit'
 
 export const MOST_AGENTS = 10
@@ -71,7 +72,17 @@ export const TEMPLATES: Template[] = [
   { name: 'Custom', terms: '', floor: 'round_robin' },
 ]
 
-export interface Draft {
+/** When it ends, as it is filled in. Also used while a conversation runs. */
+export interface Limits {
+  limit: 'none' | 'minutes' | 'clock'
+  minutes: number | null
+  clock: string
+  waitingCounts: boolean
+  turns: number | null
+  lastSpeakerSeconds: number | null
+}
+
+export interface Draft extends Limits {
   topic: string
   template: Template
   terms: string
@@ -79,12 +90,6 @@ export interface Draft {
   agents: (SavedAgentRequest & { form: number })[]
   takesPart: boolean
   floor: FloorPolicy
-  limit: 'none' | 'minutes' | 'clock'
-  minutes: number | null
-  clock: string
-  waitingCounts: boolean
-  turns: number | null
-  lastSpeakerSeconds: number | null
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
   saved: { id: string; request: string } | null
 }
@@ -165,10 +170,53 @@ export function nextTime(clock: string, now: Date): Date | null {
   return time
 }
 
-/** What to send to Hobha, or what the user still has to fill in. Hobha itself checks everything else. */
-export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
+type LimitSettings = Pick<Settings, 'time_limit' | 'turn_limit' | 'last_speaker_seconds' | 'waiting_counts'>
+
+/** What to send to Hobha, or what is wrong. */
+export function toLimits(limits: Limits, now: Date): LimitSettings | string {
   const whole = (value: number | null, least: number) =>
     value !== null && Number.isInteger(value) && value >= least && value <= 1_000_000
+  let time_limit: TimeLimit | null = null
+  if (limits.limit === 'minutes') {
+    const minutes = limits.minutes ?? 0
+    if (!(minutes > 0 && minutes <= 100_000)) return 'The time limit must be more than 0 minutes.'
+    time_limit = { running_seconds: Math.ceil(minutes * 60) }
+  } else if (limits.limit === 'clock') {
+    const end = nextTime(limits.clock, now)
+    if (!end) return 'Write the time when it should end, such as 21:30.'
+    time_limit = { until: end.toISOString() }
+  }
+  if (limits.turns !== null && !whole(limits.turns, 1)) {
+    return 'The number of turns must be a whole number above 0. Leave it empty for no limit.'
+  }
+  if (!whole(limits.lastSpeakerSeconds, 0)) {
+    return 'The seconds for the last speaker must be a whole number, or 0.'
+  }
+  return {
+    time_limit,
+    turn_limit: limits.turns,
+    last_speaker_seconds: limits.lastSpeakerSeconds!,
+    waiting_counts: limits.waitingCounts,
+  }
+}
+
+/** The other way round: the form for a conversation that runs. */
+export function toForm(settings: Settings): Limits {
+  const limit = settings.time_limit
+  const until = limit && 'until' in limit ? new Date(limit.until) : null
+  const two = (number: number) => String(number).padStart(2, '0')
+  return {
+    limit: until ? 'clock' : limit ? 'minutes' : 'none',
+    minutes: limit && 'running_seconds' in limit ? Math.round(limit.running_seconds / 0.6) / 100 : 60,
+    clock: until ? `${two(until.getHours())}:${two(until.getMinutes())}` : '',
+    waitingCounts: settings.waiting_counts,
+    turns: settings.turn_limit,
+    lastSpeakerSeconds: settings.last_speaker_seconds,
+  }
+}
+
+/** What to send to Hobha, or what the user still has to fill in. Hobha itself checks everything else. */
+export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
   if (draft.topic.trim() === '') return 'Write a topic first.'
   for (const [place, agent] of draft.agents.entries()) {
     const who = agent.name.trim() || `Agent ${place + 1}`
@@ -176,33 +224,16 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
     if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
     if (agent.model.trim() === '') return `${who} needs a model.`
   }
-  let time_limit: TimeLimit | null = null
-  if (draft.limit === 'minutes') {
-    const minutes = draft.minutes ?? 0
-    if (!(minutes > 0 && minutes <= 100_000)) return 'The time limit must be more than 0 minutes.'
-    time_limit = { running_seconds: Math.ceil(minutes * 60) }
-  } else if (draft.limit === 'clock') {
-    const end = nextTime(draft.clock, now)
-    if (!end) return 'Write the time when it should end, such as 21:30.'
-    time_limit = { until: end.toISOString() }
-  }
-  if (draft.turns !== null && !whole(draft.turns, 1)) {
-    return 'The number of turns must be a whole number above 0. Leave it empty for no limit.'
-  }
-  if (!whole(draft.lastSpeakerSeconds, 0)) {
-    return 'The seconds for the last speaker must be a whole number, or 0.'
-  }
+  const limits = toLimits(draft, now)
+  if (typeof limits === 'string') return limits
   return {
     topic: draft.topic,
     terms: draft.terms,
     user_name: null, // the one in Settings
     settings: {
       user_takes_part: draft.takesPart,
-      time_limit,
-      turn_limit: draft.turns,
-      last_speaker_seconds: draft.lastSpeakerSeconds!,
       floor_policy: draft.floor,
-      waiting_counts: draft.waitingCounts,
+      ...limits,
     },
     agents: draft.agents.map(({ form: _, ...agent }) => ({ role: 'speaker', ...agent })),
   }

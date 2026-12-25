@@ -1,0 +1,119 @@
+<!-- Topic, time, cost, Pause and Stop (UI-03). -->
+<script lang="ts">
+  import type { Api } from '../api'
+  import type { AppChoices } from '../generated/AppChoices'
+  import type { Talk } from '../talk.svelte'
+  import { clock } from '../words'
+  import StopButton from './StopButton.svelte'
+
+  interface Props {
+    api: Api
+    talk: Talk
+    choices: AppChoices
+    /** Are the limits open below? */
+    changing: boolean
+    onleave: () => void
+  }
+  let { api, talk, choices = $bindable(), changing = $bindable(), onleave }: Props = $props()
+
+  let now = $state(Date.now())
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 250)
+    return () => clearInterval(timer)
+  })
+
+  const session = $derived(talk.session)
+  // A view that has just arrived can be newer than the last tick.
+  const left = $derived(talk.left(Math.max(now, Date.now())))
+  const elapsed = $derived(talk.elapsed(Math.max(now, Date.now())))
+
+  const doing = $derived.by(() => {
+    if (!session) return ''
+    if (session.status === 'draft') return 'Not started'
+    if (session.status === 'ended') return 'Ended'
+    if (session.status === 'paused') return 'Paused'
+    if (session.status === 'ending') return talk.turn ? 'The time is up. The last speaker may finish.' : 'Ending'
+    if (talk.pausing) return 'Pausing after this turn'
+    if (talk.turn) {
+      const { agent, text, trouble } = talk.turn
+      if (trouble) return `${talk.name({ agent })} is trying again: ${trouble}`
+      return `${talk.name({ agent })} is ${text ? 'speaking' : 'thinking'}…`
+    }
+    return talk.waiting ? 'Waiting for you' : 'Running'
+  })
+
+  const turns = $derived.by(() => {
+    if (!session) return ''
+    const limit = session.settings.turn_limit
+    return limit === null ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : `turn ${session.turns} of ${limit}`
+  })
+</script>
+
+{#if session}
+  <div class="bar">
+    <div class="topic">
+      <h1>{session.topic}</h1>
+      <p class="soft" role="status">{doing}</p>
+    </div>
+    <div class="row">
+      <span class="numbers">
+        <strong role="timer" class={{ problem: left !== null && left < 60_000 && !talk.over }}>
+          {#if talk.over}{clock(elapsed)} in all
+          {:else if left !== null}{clock(left, true)} left
+          {:else}{clock(elapsed)} so far{/if}
+        </strong>
+        <span class="soft">{turns}</span>
+      </span>
+      <span class="numbers">
+        <span>{talk.tokens.toLocaleString()} tokens</span>
+        <span class="soft">
+          {talk.cost === null ? 'price not known' : talk.tokens > 0 ? `about $${(talk.cost / 1_000_000).toFixed(2)}` : 'no cost yet'}
+        </span>
+      </span>
+      {#if talk.over}
+        <button class="main" onclick={onleave}>New conversation</button>
+      {:else}
+        {#if session.status !== 'ending'}
+          {#if left !== null}<button onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}
+          <button aria-expanded={changing} onclick={() => (changing = !changing)}>Change…</button>
+          {#if session.status === 'paused' || talk.pausing}
+            <button onclick={() => talk.resume()}>Continue</button>
+          {:else}
+            <button onclick={() => talk.pause()}>Pause</button>
+          {/if}
+        {/if}
+        <StopButton {api} {talk} bind:choices />
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    padding: 0.6rem 1.5rem;
+  }
+
+  .topic {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+
+  h1 {
+    overflow: hidden;
+    font-size: 1.2rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .numbers {
+    display: grid;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+  }
+</style>

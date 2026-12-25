@@ -1,14 +1,21 @@
 <!-- The user's name, providers and keys. -->
 <script lang="ts">
   import { explain, Refusal, type Api } from '../api'
+  import type { AppChoices } from '../generated/AppChoices'
   import type { ProviderKind } from '../generated/ProviderKind'
   import type { ProviderView } from '../generated/ProviderView'
   import type { Reason } from '../generated/Reason'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
-  let { api, onname }: { api: Api; onname: () => void } = $props()
+  interface Props {
+    api: Api
+    choices: AppChoices
+    onname: () => void
+  }
+  let { api, choices = $bindable(), onname }: Props = $props()
 
-  let name = $state('')
+  // svelte-ignore state_referenced_locally
+  let name = $state(choices.user_name ?? '')
   let nameSaved = $state(false)
   let providers = $state<ProviderView[]>([])
   let problem = $state('')
@@ -48,8 +55,19 @@
 
   async function saveName(event: SubmitEvent) {
     event.preventDefault()
-    nameSaved = await attempt(() => api.saveSettings({ user_name: name }))
+    nameSaved = await attempt(() => saveChoices({ ...choices, user_name: name }))
     onname()
+  }
+
+  async function saveChoices(changed: AppChoices) {
+    await api.saveSettings(changed)
+    choices = await api.settings() // the name may have been tidied up
+  }
+  const confirmStop = (event: Event & { currentTarget: HTMLInputElement }) => {
+    const box = event.currentTarget
+    void attempt(() => saveChoices({ ...choices, confirm_stop: box.checked })).then(() => {
+      box.checked = choices.confirm_stop
+    })
   }
 
   const add = (kind: ProviderKind) =>
@@ -79,7 +97,6 @@
 
   async function open() {
     try {
-      name = (await api.settings()).user_name ?? ''
       await load()
     } catch (error) {
       problem = explain(error)
@@ -167,6 +184,14 @@
         <button onclick={() => add('openai_compatible')}>Add another service, or a model on this computer</button>
       </div>
     {/if}
+  </section>
+
+  <section class="card">
+    <h2>Conversations</h2>
+    <label>
+      <input type="checkbox" checked={choices.confirm_stop} disabled={busy} onchange={confirmStop} />
+      Ask before Stop ends a conversation for good
+    </label>
   </section>
 
   <section class="card">

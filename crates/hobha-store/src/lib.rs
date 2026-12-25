@@ -48,11 +48,22 @@ pub trait EventStore: Send + Sync {
 }
 
 /// The user's choices for the whole app. They are kept on this computer only.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// What agents call the user. New conversations take a copy.
     pub user_name: Option<String>,
+    /// Does Stop ask first (RUN-06)?
+    pub confirm_stop: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> AppSettings {
+        AppSettings {
+            user_name: None,
+            confirm_stop: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

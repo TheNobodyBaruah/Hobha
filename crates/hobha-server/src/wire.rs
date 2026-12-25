@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, Avatar, EndReason, Event, Role, Seq, Session, SessionId, SessionKind,
-    SessionStatus, Settings,
+    AgentId, AgentState, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
+    SessionKind, SessionStatus, Settings,
 };
 use hobha_store::{NewSession, ProviderKind};
 use serde::{Deserialize, Serialize};
@@ -88,11 +88,13 @@ pub struct PickRequest {
 }
 
 /// The user's choices for the whole app.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct AppChoices {
     /// What agents call the user in new conversations.
     pub user_name: Option<String>,
+    /// Does Stop ask first (RUN-06)?
+    pub confirm_stop: bool,
 }
 
 /// A conversation as it is now. Its messages come from the event stream.
@@ -109,6 +111,13 @@ pub struct SessionView {
     pub settings: Settings,
     pub agents: Vec<AgentView>,
     pub created_at: DateTime<Utc>,
+    /// How long it has been running, in thousandths of a second. Time that does not count towards a
+    /// limit is left out (RUN-07).
+    pub running_ms: i64,
+    /// Is that time going on now?
+    pub clock_runs: bool,
+    /// Every turn that began, including those that failed.
+    pub turns: u32,
     /// The newest event this includes.
     pub last_seq: Seq,
 }
@@ -126,8 +135,12 @@ pub struct AgentView {
 }
 
 impl SessionView {
-    pub fn new(setup: NewSession, session: &Session, events: &[Event]) -> SessionView {
-        let settings = setup.settings.after(events);
+    pub fn new(
+        setup: NewSession,
+        session: &Session,
+        progress: Progress,
+        now: DateTime<Utc>,
+    ) -> SessionView {
         let agents = setup.agents.into_iter().map(|agent| AgentView {
             state: session
                 .seat(agent.id)
@@ -148,7 +161,10 @@ impl SessionView {
             user_name: setup.user_name,
             status: session.status,
             end_reason: session.end_reason,
-            settings,
+            running_ms: progress.running_time(now).num_milliseconds(),
+            clock_runs: !progress.clock_stands_still(),
+            turns: progress.turns,
+            settings: progress.settings,
             agents: agents.collect(),
             created_at: setup.at,
             last_seq: session.last_seq,

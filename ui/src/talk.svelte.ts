@@ -1,0 +1,336 @@
+// The conversation on the screen. It lives as long as the app, so that nothing is lost while the user
+// looks at another screen, and Stop always works (RUN-06).
+
+import { explain, type Api } from './api'
+import type { AgentId } from './generated/AgentId'
+import type { Author } from './generated/Author'
+import type { Event } from './generated/Event'
+import type { SessionView } from './generated/SessionView'
+import type { Setting } from './generated/Setting'
+import type { Update } from './generated/Update'
+import { ENDINGS, addressed, amount, settingChanged } from './words'
+
+/** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
+export interface Line {
+  seq: number
+  author: Author | null
+  text: string
+  to: AgentId | null
+  cutOff: boolean
+}
+
+/** The turn that is going on now. */
+export interface Turn {
+  agent: AgentId
+  seq: number
+  text: string
+  /** Some words were missed. The whole message still comes at the end. */
+  missed: boolean
+  /** Why the model is asked again (RUN-10). */
+  trouble: string
+}
+
+const FIVE_MINUTES = 5 * 60
+
+export class Talk {
+  readonly id: string
+  readonly #api: Api
+  readonly #leaving = new AbortController()
+
+  session = $state.raw<SessionView | null>(null)
+  lines = $state<Line[]>([])
+  turn = $state<Turn | null>(null)
+  /** Nobody speaks until the user writes or picks someone. */
+  waiting = $state(false)
+  /** Pause was pressed, and the turn is still going on (RUN-05). */
+  pausing = $state(false)
+  stopping = $state(false)
+  /** Messages and picks that Hobha saves after the current turn (RUN-04). */
+  later = $state<{ text: string; to: AgentId | null }[]>([])
+  laterPicks = $state<AgentId[]>([])
+  tokens = $state(0)
+  /** In millionths of a dollar, or `null` if a price is not known. */
+  cost = $state<number | null>(0)
+  problem = $state('')
+  /** What the user is typing, and to whom. */
+  typed = $state('')
+  to = $state<AgentId | null>(null)
+
+  /** The computer's time when `session` arrived, to count on from there. */
+  #arrived = 0
+  /** When a paused conversation ends, as the last warning said. */
+  #announcedEnd = $state<number | null>(null)
+  #asking = false
+  #askAgain = false
+
+  constructor(api: Api, id: string) {
+    this.#api = api
+    this.id = id
+    void this.#follow()
+  }
+
+  /** Stops watching. The conversation itself goes on. */
+  leave() {
+    this.#leaving.abort()
+  }
+
+  name = (author: Author | null): string => {
+    if (author === 'user') return this.session?.user_name ?? 'You'
+    return this.session?.agents.find((agent) => agent.id === author?.agent)?.name ?? 'An agent'
+  }
+
+  /** Those who can be written to or picked. */
+  get speakers() {
+    return (this.session?.agents ?? []).filter((agent) => agent.role === 'speaker' && agent.state === 'active')
+  }
+
+  get over(): boolean {
+    return this.session?.status === 'ended'
+  }
+
+  /** How long it has been running, in milliseconds. */
+  elapsed(now: number): number {
+    if (!this.session) return 0
+    const since = this.session.clock_runs ? Math.max(0, now - this.#arrived) : 0
+    return this.session.running_ms + since
+  }
+
+  /** The time until the limit, in milliseconds. `null` without a limit. */
+  left(now: number): number | null {
+    const limit = this.session?.settings.time_limit
+    if (!limit) return null
+    if ('running_seconds' in limit) return limit.running_seconds * 1000 - this.elapsed(now)
+    // A paused conversation is given two more minutes when its time passed while Hobha was closed.
+    const announced = this.session?.status === 'paused' ? this.#announcedEnd : null
+    return (announced ?? Date.parse(limit.until)) - now
+  }
+
+  // What the user can do. Each says whether it worked, and `problem` says what went wrong.
+
+  async stop(): Promise<boolean> {
+    this.stopping = true
+    const stopped = await this.#attempt(() => this.#api.control(this.id, 'stop'))
+    this.stopping = false
+    return stopped
+  }
+
+  async pause(): Promise<boolean> {
+    this.pausing = true // before asking, because the pause itself may arrive before the answer
+    const paused = await this.#attempt(() => this.#api.control(this.id, 'pause'))
+    if (!paused) this.pausing = false
+    return paused
+  }
+
+  /** Also takes back a pause that waits for the end of the turn. */
+  async resume(): Promise<boolean> {
+    const resumed = await this.#attempt(() => this.#api.control(this.id, 'resume'))
+    if (resumed) this.pausing = false
+    return resumed
+  }
+
+  /** Sends what was typed. If that fails, it stays in the box. */
+  async say(): Promise<boolean> {
+    const typed = this.typed
+    const message = addressed(typed, this.speakers)
+    if (!message) {
+      this.problem = 'Nobody here has that name. Write @ and the name of an agent, or choose one from the list.'
+      return false
+    }
+    if (!message.text) return false
+    message.to ??= this.to
+    this.typed = ''
+    this.later.push(message)
+    const said = await this.#attempt(() => this.#api.say(this.id, message))
+    if (said) this.to = null
+    else {
+      this.#saidAlready(message.text)
+      this.typed ||= typed
+    }
+    return said
+  }
+
+  async pick(agent: AgentId): Promise<boolean> {
+    this.laterPicks.push(agent)
+    const picked = await this.#attempt(() => this.#api.pick(this.id, agent))
+    if (!picked) this.#pickedAlready(agent)
+    return picked
+  }
+
+  change = (setting: Setting): Promise<boolean> => this.#attempt(() => this.#api.change(this.id, setting))
+
+  /** RUN-07: five more minutes than there would be now. */
+  fiveMinutesMore(): Promise<boolean> {
+    const limit = this.session?.settings.time_limit
+    if (!limit) return Promise.resolve(false)
+    const now = Date.now()
+    if ('until' in limit) {
+      const end = Math.max(Date.parse(limit.until), now) + FIVE_MINUTES * 1000
+      return this.change({ name: 'time_limit', value: { until: new Date(end).toISOString() } })
+    }
+    const seconds = Math.max(limit.running_seconds, Math.ceil(this.elapsed(now) / 1000)) + FIVE_MINUTES
+    return this.change({ name: 'time_limit', value: { running_seconds: seconds } })
+  }
+
+  async #attempt(work: () => Promise<void>): Promise<boolean> {
+    try {
+      await work()
+      this.problem = ''
+      return true
+    } catch (error) {
+      this.problem = explain(error)
+      return false
+    }
+  }
+
+  /** Shows everything from the beginning, and goes on after a lost connection. */
+  async #follow() {
+    const { signal } = this.#leaving
+    let seen = 0
+    let lost = false
+    while (!signal.aborted) {
+      try {
+        this.#see(await this.#api.session(this.id))
+        if (lost) this.problem = ''
+        lost = false
+        for await (const update of this.#api.updates(this.id, seen, signal)) {
+          this.#take(update)
+          if (update.type !== 'event') continue
+          seen = update.event.seq
+          // While an old conversation is read, the view is already newer than its events.
+          if (seen > (this.session?.last_seq ?? 0)) void this.#lookAgain()
+        }
+        this.#see(await this.#api.session(this.id))
+        if (this.over) return
+      } catch (error) {
+        if (signal.aborted) return
+        lost = true
+        this.problem = explain(error)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+  }
+
+  /** One question at a time. If more happens meanwhile, it asks once more. */
+  async #lookAgain() {
+    this.#askAgain = true
+    if (this.#asking) return
+    this.#asking = true
+    try {
+      while (this.#askAgain) {
+        this.#askAgain = false
+        this.#see(await this.#api.session(this.id))
+      }
+    } catch {
+      // A lost connection also breaks the stream, which then says so.
+    } finally {
+      this.#asking = false
+    }
+  }
+
+  #see(session: SessionView) {
+    if (session.last_seq < (this.session?.last_seq ?? 0)) return
+    this.session = session
+    this.#arrived = Date.now()
+  }
+
+  #take(update: Update) {
+    const turn = this.turn
+    switch (update.type) {
+      case 'event':
+        this.waiting = false
+        return this.#happened(update.event)
+      case 'text':
+        if (turn?.seq !== update.turn) return
+        turn.text += update.text
+        turn.trouble = ''
+        return
+      case 'retrying':
+        if (turn?.seq !== update.turn) return
+        turn.text = ''
+        turn.missed = false
+        turn.trouble = `${update.why}. Trying again in ${update.seconds} seconds.`
+        return
+      case 'gap':
+        if (turn) [turn.text, turn.missed] = ['', true]
+        return
+      case 'waiting_for_user':
+        this.waiting = true
+        return
+      case 'halted':
+        this.turn = null
+        this.problem = 'Something could not be saved, so the conversation stopped working. It pauses by itself soon.'
+        return
+      case 'thought': // the drawer for these comes with M3.3
+    }
+  }
+
+  #happened(event: Event) {
+    const note = (text: string) =>
+      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false })
+    switch (event.kind) {
+      case 'TurnStarted':
+        this.turn = { agent: event.payload.agent, seq: event.seq, text: '', missed: false, trouble: '' }
+        return
+      case 'MessageCommitted': {
+        const { author, text, to, cut_off } = event.payload
+        if (author === 'user') this.#saidAlready(text)
+        else this.turn = null
+        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off })
+        return
+      }
+      case 'TurnCancelled': {
+        this.turn = null
+        const { agent, reason } = event.payload
+        if (typeof reason === 'object' && reason) note(`${this.name({ agent })} could not answer: ${reason.failed}`)
+        return
+      }
+      case 'SpeakerPicked':
+        this.#pickedAlready(event.payload.agent)
+        note(`You picked ${this.name({ agent: event.payload.agent })}.`)
+        return
+      case 'SessionPaused':
+        this.pausing = false
+        this.#announcedEnd = null
+        if (event.payload.after_failures) note('Paused, because three turns in a row failed.')
+        else note(event.payload.interrupted ? 'Paused, because Hobha was closed.' : 'Paused.')
+        return
+      case 'SessionResumed':
+        this.#announcedEnd = null
+        note('Continued.')
+        return
+      case 'TimeWarning':
+        this.#announcedEnd = Date.parse(event.at) + event.payload.seconds_left * 1000
+        note(`About ${amount(event.payload.seconds_left)} are left.`)
+        return
+      case 'SettingChanged':
+        if (event.payload.name === 'time_limit') this.#announcedEnd = null
+        note(settingChanged(event.payload))
+        return
+      case 'UsageRecorded': {
+        const { input_tokens, output_tokens, cost_micros } = event.payload
+        this.tokens += input_tokens + output_tokens
+        this.cost = this.cost === null || cost_micros === null ? null : this.cost + cost_micros
+        return
+      }
+      case 'SessionEnding':
+        this.pausing = false
+        note(ENDINGS[event.payload.reason])
+        return
+      case 'SessionEnded':
+        this.turn = null
+        this.later = []
+        this.laterPicks = []
+        note('The conversation has ended.')
+    }
+  }
+
+  #saidAlready(text: string) {
+    const place = this.later.findIndex((message) => message.text === text)
+    if (place >= 0) this.later.splice(place, 1)
+  }
+
+  #pickedAlready(agent: AgentId) {
+    const place = this.laterPicks.indexOf(agent)
+    if (place >= 0) this.laterPicks.splice(place, 1)
+  }
+}

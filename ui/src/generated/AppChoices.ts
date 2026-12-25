@@ -7,4 +7,8 @@ export type AppChoices = {
 /**
  * What agents call the user in new conversations.
  */
-user_name: string | null, };
+user_name: string | null, 
+/**
+ * Does Stop ask first (RUN-06)?
+ */
+confirm_stop: boolean, };

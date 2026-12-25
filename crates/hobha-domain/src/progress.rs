@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::{
-    AgentId, Author, CancelReason, Event, EventPayload, FloorPolicy, Seat, Seq, Session,
-    SessionStatus, Setting, Settings, TimeLimit, after_restart,
+    AgentId, Author, CancelReason, Event, EventPayload, FloorPolicy, ReplayError, Seat, Seq,
+    Session, SessionStatus, Setting, Settings, TimeLimit, after_restart,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +64,22 @@ impl Progress {
             running_since: None,
             last_event: None,
         }
+    }
+
+    /// Rebuilds the state from all of a conversation's events, oldest first. `settings` are those it
+    /// began with.
+    pub fn replay(
+        settings: Settings,
+        events: &[Event],
+    ) -> Result<(Session, Progress), ReplayError> {
+        let (first, rest) = events.split_at(events.len().min(1));
+        let mut session = Session::replay(first)?;
+        let mut progress = Progress::new(settings);
+        for event in rest {
+            session.apply(event)?;
+            progress.apply(&session, event);
+        }
+        Ok((session, progress))
     }
 
     /// Takes in one event. `session` must already have taken it in.

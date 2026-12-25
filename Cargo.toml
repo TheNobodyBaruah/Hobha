@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/desktop", "crates/*"]
+members = ["apps/desktop", "crates/hobha-*"]
 resolver = "3"
 
 # Settings every crate shares. A crate opts in with `edition.workspace = true` and so on.

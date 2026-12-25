@@ -2,6 +2,30 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: The conversation screen (M2.4)
+
+- **The stream belongs to the app, not to the screen.** Half-typed text, the words that are being written and
+  the Stop button survive a look at Agents or Settings. On those screens Stop is in the header (RUN-06).
+- **Only one conversation runs at a time in the window.** Another one could otherwise go on, and cost money,
+  without a Stop button. A paused one does not stand in the way, but the window then loses sight of it until
+  there is a library (M2.5), and says so before.
+- **The backend says how long a conversation has been running** (`running_ms`, `clock_runs`), and the page
+  counts on from there. The rules for pauses and for waiting are thus only in `hobha-domain`.
+- **Tokens instead of a price.** Prices come with M3.4. Until then the top bar says "price not known", because
+  `$0.00` would be wrong for a paid model (UI-03).
+- **The question before Stop** can be turned off in the question itself, and on again in Settings. It is an
+  app setting (`confirm_stop`), not one of the conversation (RUN-06).
+- **What the user writes or picks during a turn is shown at once as "joins after this turn"**, because it is
+  saved only when the turn ends (RUN-04). If sending fails, the text goes back into the box.
+- **"+5 minutes" adds to the limit there is.** After a clock time that has passed it counts from now (RUN-07).
+- **The stage is flat until Phase 4,** with the seats of STG-03 and the last 140 characters in the bubble
+  (STG-04). The bubble lies on the table, joined to its speaker by a line, because above a head it was cut off
+  at the top or covered a neighbour. A click on an avatar jumps to the newest message; it does not filter (UI-05 allows either).
+- **Messages are plain text.** Markdown would need a library that cleans it (SEC-06), and no milestone asks for
+  it yet.
+- **The workspace lists `crates/hobha-*`,** not `crates/*`. The sandbox of Claude Code can leave an empty
+  folder in `crates/`, and Cargo then refused to work.
+
 ## 2026-12-25: New conversations, saved agents and keys (M2.3)
 
 **Keys (SEC-01)**

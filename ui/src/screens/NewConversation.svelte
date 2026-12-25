@@ -1,20 +1,24 @@
 <!-- Setting up a conversation (PRD section 7.1). -->
 <script lang="ts">
   import { explain, Refusal, type Api } from '../api'
-  import { MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, nextTime, toRequest } from '../draft'
+  import { MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, toRequest } from '../draft'
   import type { Draft, Template } from '../draft'
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
+  import type { SessionView } from '../generated/SessionView'
   import AgentFields from '../parts/AgentFields.svelte'
+  import LimitFields from '../parts/LimitFields.svelte'
 
   interface Props {
     api: Api
     draft: Draft
+    /** The conversation that is not over yet. While it runs, another one would leave it without a Stop (RUN-06). */
+    other: SessionView | null
     onstarted: (id: string) => void
     onsettings: () => void
   }
-  let { api, draft = $bindable(), onstarted, onsettings }: Props = $props()
+  let { api, draft = $bindable(), other, onstarted, onsettings }: Props = $props()
 
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
@@ -25,15 +29,7 @@
   /** Agents that were saved for later with the button below them. */
   let justSaved = $state<number[]>([])
 
-  let now = $state(new Date())
-  $effect(() => {
-    const timer = setInterval(() => (now = new Date()), 1000)
-    return () => clearInterval(timer)
-  })
-  const end = $derived(nextTime(draft.clock, now))
-  const endText = $derived(
-    end?.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }),
-  )
+  const paused = $derived(other?.status === 'paused')
 
   /** The providers that will receive this conversation (SEC-08). */
   const receivers = $derived(
@@ -200,7 +196,7 @@
   <section class="card">
     <fieldset>
       <legend>You</legend>
-      <label><input type="radio" bind:group={draft.takesPart} value={false} /> Only listen</label>
+      <label><input type="radio" bind:group={draft.takesPart} value={false} /> Only listen. You can join in later.</label>
       <label><input type="radio" bind:group={draft.takesPart} value={true} /> Take part. With a single agent, this is needed.</label>
     </fieldset>
     <fieldset>
@@ -208,51 +204,10 @@
       <label><input type="radio" bind:group={draft.floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={draft.floor} value="user_picks" /> I pick each speaker</label>
     </fieldset>
-    {#if draft.floor === 'user_picks' || draft.agents.length === 1}
-      <p class="note">
-        This conversation waits for you, and the window cannot write or pick a speaker yet. That comes with the next
-        version.
-      </p>
-    {/if}
   </section>
 
   <section class="card">
-    <fieldset>
-      <legend>How long</legend>
-      <label><input type="radio" bind:group={draft.limit} value="none" /> Until I press Stop</label>
-      <div class="row">
-        <label><input type="radio" bind:group={draft.limit} value="minutes" /> For a number of minutes</label>
-        {#if draft.limit === 'minutes'}
-          <input type="number" min="1" step="any" bind:value={draft.minutes} aria-label="Minutes" />
-        {/if}
-      </div>
-      <div class="row">
-        <label><input type="radio" bind:group={draft.limit} value="clock" /> Until a clock time</label>
-        {#if draft.limit === 'clock'}
-          <input type="time" bind:value={draft.clock} placeholder="21:30" aria-label="Clock time" />
-          {#if end}<span class="soft">It ends on {endText}.</span>{/if}
-        {/if}
-      </div>
-    </fieldset>
-    {#if draft.limit === 'minutes'}
-      <label><input type="checkbox" bind:checked={draft.waitingCounts} /> Time spent waiting for me counts too</label>
-    {:else if draft.limit === 'clock'}
-      <p class="soft">A clock time also ends a conversation that is paused, with a warning 2 minutes before.</p>
-    {/if}
-    <div class="pair">
-      <label class="field">
-        Most turns
-        <input type="number" min="1" bind:value={draft.turns} />
-        <span class="soft">Leave it empty for no limit.</span>
-      </label>
-      {#if draft.limit !== 'none'}
-        <label class="field">
-          Seconds the last speaker may go on
-          <input type="number" min="0" bind:value={draft.lastSpeakerSeconds} />
-          <span class="soft">After the time is up. With 0 it is cut off at once.</span>
-        </label>
-      {/if}
-    </div>
+    <LimitFields bind:limits={draft} />
   </section>
 
   {#if receivers.length > 0}
@@ -276,8 +231,18 @@
     </section>
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {#if other}
+    <p class="note">
+      {#if paused}
+        “{other.topic}” is paused. It stays saved, but once you start another conversation you cannot open it again
+        until Hobha has its library, which comes next. Finish it first if you still need it.
+      {:else}
+        “{other.topic}” is still running. Stop it before you start another conversation.
+      {/if}
+    </p>
+  {/if}
   <div class="row">
-    <button class="main" disabled={busy} onclick={start}>Start</button>
+    <button class="main" disabled={busy || (other !== null && !paused)} onclick={start}>Start</button>
     <button disabled={busy} onclick={preview}>Show what each agent is told</button>
   </div>
 </div>

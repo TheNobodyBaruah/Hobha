@@ -326,11 +326,20 @@ async fn prd_5_1_conversations_left_by_a_crash_are_found(store: Store) {
     assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), []);
 }
 
+/// Settings that were saved by an older Hobha do not have it.
+#[test]
+fn run_06_stop_asks_first_unless_the_user_turned_that_off() {
+    let old = serde_json::json!({ "user_name": "Asha" });
+    let old: AppSettings = serde_json::from_value(old).unwrap();
+    assert!(old.confirm_stop && AppSettings::default().confirm_stop);
+}
+
 async fn the_users_choices_are_kept(store: Store) {
     assert_eq!(store.app_settings().await.unwrap(), AppSettings::default());
     for name in ["Asha", "Asha 🍵"] {
         let settings = AppSettings {
             user_name: Some(name.into()),
+            confirm_stop: false,
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);
