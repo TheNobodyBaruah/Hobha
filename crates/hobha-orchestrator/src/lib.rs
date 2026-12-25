@@ -14,7 +14,7 @@ use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
 pub use conversation::{
-    Connect, Conversation, LIVE_UPDATES, Providers, create, recover, recover_one,
+    Connect, Conversation, LIVE_UPDATES, Providers, checked, create, recover, recover_one,
 };
 
 /// Tells the time. Tests use one they control.
@@ -91,7 +91,9 @@ pub enum Refused {
     #[error("{0}")]
     Setup(SetupRefused),
     /// The app does not know how to reach this agent's model.
-    #[error("no provider is set up for one of the agents")]
+    #[error(
+        "the model of one of the agents cannot be reached. Look at its provider and key in Settings"
+    )]
     NoProvider(AgentId),
     /// It is running, but not here. After a crash, call [`recover`] first.
     #[error("the conversation is already open")]

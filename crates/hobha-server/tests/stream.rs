@@ -158,7 +158,7 @@ async fn thk_04_internal_events_never_leave_the_backend() {
             at: chrono::Utc::now(),
             payload,
         };
-        store.append(&event).await.unwrap();
+        store.append(&[event]).await.unwrap();
     };
     add(2, EventPayload::SessionStarted {}).await;
     add(3, EventPayload::TurnStarted { agent: sam }).await;

@@ -181,7 +181,7 @@ impl Actor {
         }
         // Asked after the pause, because the end is final and a paused limit can still be raised.
         if progress.turns_used_up() {
-            return self.end(EndReason::TurnLimit).await;
+            return Ok(self.end(EndReason::TurnLimit).await?);
         }
         match progress.next_speaker(&self.log.session) {
             FloorDecision::Speak(agent) => self.take_turn(agent).await,
@@ -189,7 +189,7 @@ impl Actor {
                 self.log.send(Live::WaitingForUser);
                 self.wait().await
             }
-            FloorDecision::NobodyCanSpeak => self.end(EndReason::NotEnoughSpeakers).await,
+            FloorDecision::NobodyCanSpeak => Ok(self.end(EndReason::NotEnoughSpeakers).await?),
         }
     }
 
@@ -386,9 +386,7 @@ impl Actor {
                 interrupted: false,
                 after_failures: false,
             },
-            Control::End => EventPayload::SessionEnding {
-                reason: EndReason::UserStopped,
-            },
+            Control::End => return Ok(self.end(EndReason::UserStopped).await?),
         };
         self.log.record(payload).await?;
         Ok(())
@@ -478,11 +476,14 @@ impl Actor {
         }
     }
 
-    async fn end(&mut self, reason: EndReason) -> Result<(), Halt> {
-        self.log
-            .record(EventPayload::SessionEnding { reason })
-            .await?;
-        Ok(())
+    async fn end(&mut self, reason: EndReason) -> Result<(), StoreError> {
+        let mut events = vec![EventPayload::SessionEnding { reason }];
+        // Nobody is left to finish speaking. While it was `ending` it would count as running, and
+        // another conversation may be running now (HIST-05).
+        if self.log.session.status == SessionStatus::Paused {
+            events.push(EventPayload::SessionEnded {});
+        }
+        self.log.record_together(events).await
     }
 
     /// Warns when the end is near, and ends the conversation when the time is up. Says whether it did.

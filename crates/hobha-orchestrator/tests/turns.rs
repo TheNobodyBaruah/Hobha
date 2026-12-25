@@ -233,9 +233,14 @@ async fn agt_03_names_and_avatars_are_used_once() {
         Some(SameName)
     );
     assert_eq!(
-        refusal(|new| new.agents[1].avatar_id = "Sam".into()).await,
+        refusal(|new| new.agents[1].avatar = Avatar::Emberling).await,
         Some(SameAvatar)
     );
+    // The setup is made at the start of the test clock.
+    let passed = |new: &mut NewSession| {
+        new.settings.time_limit = Some(TimeLimit::Until(new.at));
+    };
+    assert_eq!(refusal(passed).await, Some(TimeHasPassed));
     assert_eq!(refusal(|_| {}).await, None);
 }
 

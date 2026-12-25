@@ -3,6 +3,7 @@
 //! Nothing here reads the clock, makes random ids or talks to a database. The caller passes those
 //! in, so every rule can be tested directly.
 
+mod avatar;
 mod event;
 mod ids;
 mod progress;
@@ -12,6 +13,7 @@ mod settings;
 mod shot;
 mod status;
 
+pub use avatar::Avatar;
 pub use event::{
     Author, CancelReason, EndReason, Event, EventPayload, Participant, Thought, Visibility,
 };
@@ -20,9 +22,11 @@ pub use progress::{FloorDecision, Progress, interruption};
 pub use seat::{AgentState, Reading, Role, Seat, enough_speakers};
 pub use session::{AftertalkRefused, ReplayError, Session};
 pub use settings::{
-    FloorPolicy, MAX_AGENTS, Setting, Settings, SetupRefused, TimeLimit, check_setup, one_line,
+    FloorPolicy, MAX_AGENTS, Setting, Settings, SetupRefused, TimeLimit, check_agent_name,
+    check_setup, one_line,
 };
 pub use shot::{ShotRefused, ShotRules, check_shot};
 pub use status::{
-    Control, ControlRefused, Outcome, SessionKind, SessionStatus, after_restart, control,
+    Control, ControlRefused, Outcome, SessionKind, SessionStatus, UNFINISHED, after_restart,
+    control,
 };

@@ -83,7 +83,7 @@ async fn prd_8_the_database_refuses_impossible_conversations() {
             (seat("seat = 1"), "session_agents_session_id_seat_key"),
             // AGT-03: an avatar is used once per conversation.
             (
-                seat("avatar_id = 'avatar-1'"),
+                seat("avatar_id = 'dewdrop'"),
                 "session_agents_session_id_avatar_id_key",
             ),
             (seat("state = 'silenced'"), "session_agents_check"), // no event says why

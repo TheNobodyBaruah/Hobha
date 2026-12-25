@@ -34,6 +34,11 @@ impl OpenAiCompatible {
     pub fn new(address: &str, key: Option<ApiKey>) -> Result<OpenAiCompatible, ProviderError> {
         let url = format!("{}/chat/completions", address.trim_end_matches('/'));
         let url = Url::parse(&url).map_err(|_| ProviderError::BadAddress)?;
+        // A password or a key in the address would be saved and shown with it (SEC-01).
+        let has_secret = !url.username().is_empty() || url.password().is_some();
+        if has_secret || url.query().is_some() || url.fragment().is_some() {
+            return Err(ProviderError::BadAddress);
+        }
         let this_computer = is_this_computer(&url);
         match url.scheme() {
             "https" => {}

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::{
-    AgentId, FloorPolicy, Role, SessionId, SessionKind, Settings, TimeLimit, one_line,
+    AgentId, Avatar, FloorPolicy, Role, SessionId, SessionKind, Settings, TimeLimit, one_line,
 };
 use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible};
 use hobha_orchestrator::{Clock, Providers, SystemClock};
@@ -15,19 +15,6 @@ use hobha_testkit::MockProvider;
 use serde::Deserialize;
 use uuid::Uuid;
 
-/// The ten creatures of PRD section 7.8. The file does not choose: agents get them in seat order.
-const AVATARS: [&str; 10] = [
-    "emberling",
-    "dewdrop",
-    "sproutkin",
-    "voltkit",
-    "pebblepuff",
-    "frostpip",
-    "wispling",
-    "petalmoth",
-    "clankcub",
-    "starlet",
-];
 /// The provider that needs no key and no entry in the file.
 const MOCK: &str = "mock";
 const MOCK_WORD_TIME: Duration = Duration::from_millis(100);
@@ -102,15 +89,15 @@ impl Plan {
 
     pub fn new_session(&self) -> NewSession {
         let agents = self.agents.iter().enumerate().map(|(seat, agent)| {
-            // Too many agents are refused later, with a better message than one about avatars.
-            let avatar = AVATARS.get(seat).copied().unwrap_or("none");
+            // An eleventh agent is refused later, with a better message than one about avatars.
+            let avatar = Avatar::ALL[seat % Avatar::ALL.len()];
             NewAgent {
                 id: AgentId(Uuid::new_v4()),
                 role: Role::Speaker,
                 name: one_line(&agent.name),
-                avatar_id: avatar.to_owned(),
+                avatar,
                 system_prompt: agent.prompt.clone(),
-                provider: None, // saved providers come with M2.3
+                provider: None, // the file says how to reach it
                 model: agent.model.clone(),
             }
         });

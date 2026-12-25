@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::Role;
+use crate::{Event, EventPayload, Role};
 
 /// CONV-04.
 pub const MAX_AGENTS: usize = 10;
@@ -70,6 +70,17 @@ pub enum Setting {
 }
 
 impl Settings {
+    /// These settings with every change that was made later.
+    #[must_use]
+    pub fn after(mut self, events: &[Event]) -> Settings {
+        for event in events {
+            if let EventPayload::SettingChanged(setting) = event.payload {
+                self.change(setting);
+            }
+        }
+        self
+    }
+
     pub fn change(&mut self, setting: Setting) {
         match setting {
             Setting::UserTakesPart(takes_part) => self.user_takes_part = takes_part,
@@ -90,9 +101,13 @@ pub enum SetupRefused {
     NotEnoughSpeakers,
     TwoModerators,
     LimitIsZero,
+    /// The clock time chosen for the end.
+    TimeHasPassed,
     NoTopic,
     /// Every agent needs a name.
     NoName,
+    /// An agent has a provider, but nothing says which of its models.
+    NoModel,
     /// Names tell the speakers apart, so agents and the user all need their own.
     SameName,
     /// In a prompt "the user" marks the user's own words, and an agent could pass its words off as
@@ -111,8 +126,10 @@ impl fmt::Display for SetupRefused {
             }
             SetupRefused::TwoModerators => "A conversation can have only one moderator.",
             SetupRefused::LimitIsZero => "A limit must be more than zero.",
+            SetupRefused::TimeHasPassed => "The time you chose for the end has already passed.",
             SetupRefused::NoTopic => "A conversation needs a topic.",
             SetupRefused::NoName => "Every agent needs a name.",
+            SetupRefused::NoModel => "Every agent needs a model.",
             SetupRefused::SameName => "Two of you have the same name.",
             SetupRefused::UsersLabel => "An agent cannot be called \"the user\".",
             SetupRefused::SameAvatar => "An avatar can only be used once.",
@@ -135,6 +152,18 @@ pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefus
     let no_time = settings.time_limit == Some(TimeLimit::RunningSeconds(0));
     if no_time || settings.turn_limit == Some(0) {
         return Err(SetupRefused::LimitIsZero);
+    }
+    Ok(())
+}
+
+/// Can an agent have this name? It must already be on [`one_line`].
+pub fn check_agent_name(name: &str) -> Result<(), SetupRefused> {
+    if name.is_empty() {
+        return Err(SetupRefused::NoName);
+    }
+    let name = name.to_lowercase();
+    if name == "the user" || name.contains("(the user)") {
+        return Err(SetupRefused::UsersLabel);
     }
     Ok(())
 }

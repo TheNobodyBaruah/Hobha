@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::{fs, thread};
 
-use hobha_domain::{SessionId, SessionStatus, one_line};
+use hobha_domain::{SessionId, SessionStatus, UNFINISHED, one_line};
 use hobha_orchestrator::{Conversation, Live, Refused, SystemClock, create, recover};
 use hobha_store::{EventStore, PgStore};
 use tokio::sync::broadcast::error::RecvError;
@@ -72,7 +72,7 @@ async fn run(file: &str) -> Result<(), String> {
     }
 
     // Another window may be running it right now, so it is not touched here.
-    if let Some(other) = store.unfinished().await.map_err(text)?.first() {
+    if let Some(other) = store.with_status(&UNFINISHED).await.map_err(text)?.first() {
         return Err(format!(
             "Another conversation is running. If it is in another window, stop it there first.\n\
              If it was interrupted, continue it with the file it began with:\n  \

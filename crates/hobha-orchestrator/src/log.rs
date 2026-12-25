@@ -46,19 +46,32 @@ impl Log {
 
     /// Saves what happened, and only then changes the state and tells the screen.
     pub async fn record(&mut self, payload: EventPayload) -> Result<Seq, StoreError> {
-        let event = Event {
-            session: self.session.id,
-            seq: self.session.last_seq.next(),
-            at: self.now(),
-            payload,
-        };
-        self.store.append(&event).await?;
-        self.take_in(event.clone())?;
-        let seq = event.seq;
-        if event.payload.visibility() != Visibility::Internal {
-            self.send(Live::Event(event));
+        self.record_together(vec![payload]).await?;
+        Ok(self.session.last_seq)
+    }
+
+    /// The same for several things that must not be saved without each other.
+    pub async fn record_together(&mut self, payloads: Vec<EventPayload>) -> Result<(), StoreError> {
+        let at = self.now();
+        let mut seq = self.session.last_seq;
+        let mut events = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            seq = seq.next();
+            events.push(Event {
+                session: self.session.id,
+                seq,
+                at,
+                payload,
+            });
         }
-        Ok(seq)
+        self.store.append(&events).await?;
+        for event in events {
+            self.take_in(event.clone())?;
+            if event.payload.visibility() != Visibility::Internal {
+                self.send(Live::Event(event));
+            }
+        }
+        Ok(())
     }
 
     /// Never earlier than the last event, even if the computer's clock was set back. Postgres keeps

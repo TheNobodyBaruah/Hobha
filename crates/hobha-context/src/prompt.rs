@@ -53,7 +53,8 @@ pub fn build_prompt(
 }
 
 /// The user's own prompt, unchanged, and then what Hobha adds (AGT-05).
-fn system_prompt(setup: &NewSession, settings: &Settings, agent: AgentId) -> String {
+#[must_use]
+pub fn system_prompt(setup: &NewSession, settings: &Settings, agent: AgentId) -> String {
     let own = setup.agents.iter().find(|other| other.id == agent);
     let own = own.map_or("", |agent| agent.system_prompt.as_str());
     let others: Vec<String> = setup

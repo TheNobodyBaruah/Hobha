@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hobha_app::{App, Connection, Database, Keychain, OpenProblem, Setup};
-use hobha_orchestrator::Providers;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -59,12 +58,11 @@ fn setup(app: &AppHandle) -> tauri::Result<Setup> {
             },
             // The "local" folder, because Windows may copy the other one to other computers.
             home: app.path().app_local_data_dir()?.join("database"),
-            secrets: Arc::new(Keychain),
         },
     };
     Ok(Setup {
         database,
-        connect: Arc::new(Providers::new()), // until M2.3 there is no place to enter a key
+        secrets: Arc::new(Keychain),
         allowed_origins: vec![ORIGIN.to_owned()],
     })
 }

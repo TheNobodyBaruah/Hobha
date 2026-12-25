@@ -6,8 +6,10 @@
 
 mod api;
 mod guard;
+mod models;
 mod problem;
 mod rooms;
+mod saved;
 mod stream;
 mod wire;
 
@@ -16,17 +18,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_orchestrator::{Clock, Connect, recover};
-use hobha_store::{EventStore, StoreError};
+use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 pub use guard::Token;
+pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, NewAgentRequest, NewSessionRequest, PickRequest, SayRequest,
-    SessionView, Update,
+    AgentView, AppChoices, NewAgentRequest, NewSessionRequest, PickRequest, PromptPreview,
+    ProviderRequest, ProviderView, SavedAgentRequest, SayRequest, SessionView, Update,
 };
 
 use guard::Guard;
@@ -37,6 +40,9 @@ const LAST_REQUESTS: Duration = Duration::from_secs(3);
 
 pub struct Options {
     pub store: Arc<dyn EventStore>,
+    pub saved: Arc<dyn SavedItems>,
+    /// Where keys are kept.
+    pub secrets: Arc<dyn Secrets>,
     pub clock: Arc<dyn Clock>,
     pub connect: Arc<dyn Connect>,
     /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
@@ -69,13 +75,9 @@ impl Server {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let host = listener.local_addr()?.to_string();
         let (closing, is_closing) = watch::channel(false);
-        let rooms = Arc::new(Rooms::new(
-            options.store,
-            options.clock,
-            options.connect,
-            is_closing.clone(),
-        ));
-        let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins);
+        let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins.clone());
+        let rooms = Arc::new(Rooms::new(options, is_closing.clone()));
+        tokio::spawn(rooms.clone().open_timed());
         let app = api::router(rooms.clone(), Arc::new(guard));
         let task = tokio::spawn(async move {
             let serving = axum::serve(listener, app).with_graceful_shutdown(closed(is_closing));

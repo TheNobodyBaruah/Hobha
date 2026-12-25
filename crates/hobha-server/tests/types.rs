@@ -4,6 +4,7 @@ use std::path::Path;
 
 use hobha_domain::Setting;
 use hobha_server::*;
+use hobha_store::SavedAgent;
 use ts_rs::{Config, TS};
 
 /// Writes `ui/src/generated`. On GitHub, a later step checks that the committed files are the same.
@@ -14,6 +15,11 @@ fn prd_10_the_typescript_types_are_written() {
     let config = Config::new().with_large_int("number").with_out_dir(folder);
     // Each one brings along the types it uses.
     NewSessionRequest::export_all(&config).unwrap();
+    ProviderRequest::export_all(&config).unwrap();
+    ProviderView::export_all(&config).unwrap();
+    SavedAgentRequest::export_all(&config).unwrap();
+    SavedAgent::export_all(&config).unwrap();
+    PromptPreview::export_all(&config).unwrap();
     SayRequest::export_all(&config).unwrap();
     PickRequest::export_all(&config).unwrap();
     Setting::export_all(&config).unwrap();

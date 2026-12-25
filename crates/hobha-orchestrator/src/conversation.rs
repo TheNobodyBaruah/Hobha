@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use hobha_domain::{
-    AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, check_setup,
-    interruption, one_line,
+    AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, TimeLimit, UNFINISHED,
+    check_agent_name, check_setup, interruption, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
@@ -39,12 +39,17 @@ const COMMANDS: usize = 16;
 
 /// Checks and saves a new draft. The first event of a conversation is always made here.
 pub async fn create(store: &dyn EventStore, new: &NewSession) -> Result<(), Refused> {
+    store.create(&checked(new)?).await?;
+    Ok(())
+}
+
+/// The setup as it would be saved, or why it is not possible.
+pub fn checked(new: &NewSession) -> Result<NewSession, Refused> {
     let new = cleaned(new);
     let roles: Vec<Role> = new.agents.iter().map(|agent| agent.role).collect();
     check_setup(&roles, &new.settings).map_err(Refused::Setup)?;
-    check_names(&new).map_err(Refused::Setup)?;
-    store.create(&new).await?;
-    Ok(())
+    check_details(&new).map_err(Refused::Setup)?;
+    Ok(new)
 }
 
 /// Names on one line, and no null characters, which Postgres cannot store. The rest of the text stays
@@ -57,32 +62,31 @@ fn cleaned(new: &NewSession) -> NewSession {
     new.terms = new.terms.replace('\0', "");
     for agent in &mut new.agents {
         agent.name = one_line(&agent.name);
-        agent.avatar_id = one_line(&agent.avatar_id);
         agent.model = one_line(&agent.model);
         agent.system_prompt = agent.system_prompt.replace('\0', "");
     }
     new
 }
 
-fn check_names(new: &NewSession) -> Result<(), SetupRefused> {
+fn check_details(new: &NewSession) -> Result<(), SetupRefused> {
+    if matches!(new.settings.time_limit, Some(TimeLimit::Until(end)) if end <= new.at) {
+        return Err(SetupRefused::TimeHasPassed);
+    }
     if new.topic.is_empty() {
         return Err(SetupRefused::NoTopic);
     }
     let mut names: HashSet<String> = new.user_name.iter().map(|n| n.to_lowercase()).collect();
     let mut avatars = HashSet::new();
     for agent in &new.agents {
-        if agent.name.is_empty() {
-            return Err(SetupRefused::NoName);
-        }
-        let name = agent.name.to_lowercase();
-        if name == "the user" || name.contains("(the user)") {
-            return Err(SetupRefused::UsersLabel);
+        check_agent_name(&agent.name)?;
+        if agent.provider.is_some() && agent.model.is_empty() {
+            return Err(SetupRefused::NoModel);
         }
         // `insert` says `false` when the set already has it.
-        if !names.insert(name) {
+        if !names.insert(agent.name.to_lowercase()) {
             return Err(SetupRefused::SameName);
         }
-        if !avatars.insert(&agent.avatar_id) {
+        if !avatars.insert(agent.avatar) {
             return Err(SetupRefused::SameAvatar);
         }
     }
@@ -95,7 +99,7 @@ pub async fn recover(
     store: Arc<dyn EventStore>,
     clock: Arc<dyn Clock>,
 ) -> Result<Vec<SessionId>, StoreError> {
-    let found = store.unfinished().await?;
+    let found = store.with_status(&UNFINISHED).await?;
     for id in &found {
         let (nobody, _) = broadcast::channel(1);
         recover_one(store.clone(), clock.clone(), nobody, *id).await?;

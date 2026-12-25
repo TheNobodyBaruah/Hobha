@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use hobha_store::Secrets;
 use keyring::{Entry, Error};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
@@ -9,14 +10,6 @@ use crate::Failure;
 /// The name of Hobha's entries in the keychain. Changing it would lock everyone out of their database.
 const SERVICE: &str = "Hobha";
 const DATABASE_PASSWORD: &str = "database-password";
-
-/// A place for passwords and keys (SEC-01). The app uses [`Keychain`]; tests use one in memory, so that
-/// they never touch the keychain of the person who runs them.
-pub trait Secrets: Send + Sync {
-    /// `None` means that nothing was saved under this name. Every other problem is an error.
-    fn read(&self, name: &str) -> Result<Option<String>, String>;
-    fn save(&self, name: &str, secret: &str) -> Result<(), String>;
-}
 
 /// The operating system's own: Credential Manager on Windows, Keychain on macOS, Secret Service on Linux.
 pub struct Keychain;
@@ -34,6 +27,13 @@ impl Secrets for Keychain {
         entry(name)?
             .set_password(secret)
             .map_err(|error| text(&error))
+    }
+
+    fn delete(&self, name: &str) -> Result<(), String> {
+        match entry(name)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(error) => Err(text(&error)),
+        }
     }
 }
 

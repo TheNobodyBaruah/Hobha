@@ -4,21 +4,25 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hobha_domain::{EventPayload, SessionId};
+use hobha_domain::{EventPayload, SessionId, SessionStatus, TimeLimit};
 use hobha_orchestrator::{Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, recover_one};
-use hobha_store::EventStore;
+use hobha_store::{EventStore, SavedItems, Secrets};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
-use crate::closed;
 use crate::problem::{Problem, Reason};
+use crate::{Options, closed};
 
 /// How long to wait before trying again to save the pause of a conversation that halted.
 const RECOVERY_WAIT: Duration = Duration::from_secs(5);
 
 pub struct Rooms {
     pub store: Arc<dyn EventStore>,
+    pub saved: Arc<dyn SavedItems>,
+    pub secrets: Arc<dyn Secrets>,
+    /// Held while a provider or its key changes, because that takes several steps.
+    pub changing_providers: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
     connect: Arc<dyn Connect>,
     rooms: Mutex<HashMap<SessionId, Arc<Room>>>,
@@ -34,16 +38,14 @@ struct Room {
 }
 
 impl Rooms {
-    pub fn new(
-        store: Arc<dyn EventStore>,
-        clock: Arc<dyn Clock>,
-        connect: Arc<dyn Connect>,
-        closing: watch::Receiver<bool>,
-    ) -> Rooms {
+    pub fn new(options: Options, closing: watch::Receiver<bool>) -> Rooms {
         Rooms {
-            store,
-            clock,
-            connect,
+            store: options.store,
+            saved: options.saved,
+            secrets: options.secrets,
+            changing_providers: tokio::sync::Mutex::default(),
+            clock: options.clock,
+            connect: options.connect,
             rooms: Mutex::default(),
             closing,
         }
@@ -80,6 +82,29 @@ impl Rooms {
         *talk = Some(opened.clone());
         tokio::spawn(self.clone().look_after(id, room.clone(), news));
         Ok(opened)
+    }
+
+    /// A clock time also ends a paused conversation (the owner's decision), and only an open one looks at
+    /// the clock. So after a start, those with such a limit are opened.
+    pub async fn open_timed(self: Arc<Self>) {
+        let paused = self.store.with_status(&[SessionStatus::Paused]).await;
+        for id in paused.unwrap_or_default() {
+            if let Err(problem) = self.open_if_timed(id).await {
+                eprintln!(
+                    "A paused conversation could not be opened: {}",
+                    problem.message
+                );
+            }
+        }
+    }
+
+    async fn open_if_timed(self: &Arc<Self>, id: SessionId) -> Result<(), Problem> {
+        let begun_with = self.store.setup(id).await?.settings;
+        let settings = begun_with.after(&self.store.events(id).await?);
+        if let Some(TimeLimit::Until(_)) = settings.time_limit {
+            self.talk(id).await?;
+        }
+        Ok(())
     }
 
     pub fn watch(&self, id: SessionId) -> broadcast::Receiver<Live> {

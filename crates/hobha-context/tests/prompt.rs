@@ -23,12 +23,16 @@ struct Table {
 
 impl Table {
     fn new() -> Table {
-        let agents = [(SAM, "Sam"), (RIYA, "Riya"), (TOM, "Tom")];
-        let agents = agents.map(|(id, name)| NewAgent {
+        let agents = [
+            (SAM, "Sam", Avatar::Emberling),
+            (RIYA, "Riya", Avatar::Dewdrop),
+            (TOM, "Tom", Avatar::Starlet),
+        ];
+        let agents = agents.map(|(id, name, avatar)| NewAgent {
             id,
             role: Role::Speaker,
             name: name.into(),
-            avatar_id: name.into(),
+            avatar,
             system_prompt: format!("  You are {name}'s biggest fan.\n"),
             provider: None,
             model: "mock".into(),

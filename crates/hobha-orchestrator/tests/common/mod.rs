@@ -65,7 +65,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         id: AgentId(Uuid::from_u128((number - 1) * 100 + n as u128 + 1)),
         role: Role::Speaker,
         name: NAMES[n].into(),
-        avatar_id: NAMES[n].into(),
+        avatar: Avatar::ALL[n],
         system_prompt: format!("You are {}.", NAMES[n]),
         provider: None,
         model: "mock".into(),

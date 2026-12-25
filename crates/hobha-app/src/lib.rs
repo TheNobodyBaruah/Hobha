@@ -7,18 +7,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hobha_orchestrator::{Connect, SystemClock};
-use hobha_server::{Options, Server, StartError};
-use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, StoreError};
+use hobha_orchestrator::SystemClock;
+use hobha_server::{Options, SavedModels, Server, StartError};
+use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
-pub use secrets::{Keychain, Secrets};
+pub use secrets::Keychain;
 
 /// How long to wait for a Hobha that was closed a moment ago and is still saving.
 const CLOSING_LIMIT: Duration = Duration::from_secs(30);
 /// Longer than Postgres may take to stop, and longer than its first start on a slow computer.
 const CLOSE_LIMIT: Duration = Duration::from_secs(60);
+/// Shorter than `CLOSE_LIMIT`, because a conversation that is starting closes only after it.
+const KEYCHAIN_LIMIT: Duration = Duration::from_secs(30);
 
 pub enum Database {
     /// Hobha starts its own (PRD section 4.3).
@@ -27,7 +29,6 @@ pub enum Database {
         programs: PathBuf,
         /// Where the data goes.
         home: PathBuf,
-        secrets: Arc<dyn Secrets>,
     },
     /// Another server, for development. The address contains a password, so never print it.
     External(String),
@@ -35,7 +36,8 @@ pub enum Database {
 
 pub struct Setup {
     pub database: Database,
-    pub connect: Arc<dyn Connect>,
+    /// Where the database's password and the providers' keys are kept (SEC-01).
+    pub secrets: Arc<dyn Secrets>,
     pub allowed_origins: Vec<String>,
 }
 
@@ -159,11 +161,8 @@ impl App {
     async fn open(&self) -> Result<Open, Failure> {
         let (url, postgres) = match &self.setup.database {
             Database::External(url) => (url.clone(), None),
-            Database::Managed {
-                programs,
-                home,
-                secrets,
-            } => {
+            Database::Managed { programs, home } => {
+                let secrets = &self.setup.secrets;
                 // Both can take long, the second because it may ask the user to unlock the keychain.
                 let prepare = async {
                     let home = lock(home).await.map_err(Failure::Postgres)?;
@@ -192,7 +191,13 @@ impl App {
         let options = Options {
             store: store.clone(),
             clock: Arc::new(SystemClock),
-            connect: self.setup.connect.clone(),
+            connect: Arc::new(SavedModels {
+                saved: store.clone(),
+                secrets: self.setup.secrets.clone(),
+                keychain_limit: KEYCHAIN_LIMIT,
+            }),
+            saved: store.clone(),
+            secrets: self.setup.secrets.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };
         match Server::start(options).await {

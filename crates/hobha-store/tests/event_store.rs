@@ -48,9 +48,15 @@ on_both_stores! {
     agt_04_a_setup_comes_back_exactly_as_saved
     prd_5_1_conversations_left_by_a_crash_are_found
     the_users_choices_are_kept
+    hist_05_a_paused_conversation_can_end_while_another_runs
+    prd_8_saved_providers_can_be_changed_and_deleted
+    prd_8_saved_agents_can_be_changed_and_deleted
+    prd_8_an_agent_needs_a_provider_that_exists
 }
 
-type Store = Arc<dyn EventStore>;
+trait Both: EventStore + SavedItems {}
+impl<T: EventStore + SavedItems> Both for T {}
+type Store = Arc<dyn Both>;
 
 async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
     let new = draft(2);
@@ -139,7 +145,7 @@ async fn prd_5_3_two_writers_cannot_save_the_same_number(store: Store) {
                 };
                 tokio::spawn(async move {
                     barrier.wait().await;
-                    store.append(&event).await
+                    store.append(&[event]).await
                 })
             })
             .collect();
@@ -165,7 +171,7 @@ async fn prd_5_3_gaps_and_repeats_are_refused(store: Store) {
             payload: message(Author::User, "Hello"),
             ..first.clone()
         };
-        let result = store.append(&event).await;
+        let result = store.append(&[event]).await;
         assert!(matches!(
             result,
             Err(StoreError::Refused(ReplayError::OutOfOrder { .. }))
@@ -229,7 +235,7 @@ async fn an_unknown_conversation_is_not_found(store: Store) {
         at: time(0),
         payload: EventPayload::SessionStarted {},
     };
-    assert!(store.append(&event).await.is_err_and(not_found));
+    assert!(store.append(&[event]).await.is_err_and(not_found));
 }
 
 async fn hist_03_nothing_is_added_after_the_end(store: Store) {
@@ -304,20 +310,20 @@ async fn prd_5_1_conversations_left_by_a_crash_are_found(store: Store) {
     let (one, two) = (draft(2), draft(2));
     store.create(&one).await.unwrap();
     store.create(&two).await.unwrap();
-    assert_eq!(store.unfinished().await.unwrap(), []);
+    assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), []);
     add(&*store, two.id, EventPayload::SessionStarted {})
         .await
         .unwrap();
-    assert_eq!(store.unfinished().await.unwrap(), [two.id]);
+    assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), [two.id]);
     let ending = EventPayload::SessionEnding {
         reason: EndReason::UserStopped,
     };
     add(&*store, two.id, ending).await.unwrap();
-    assert_eq!(store.unfinished().await.unwrap(), [two.id]);
+    assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), [two.id]);
     add(&*store, two.id, EventPayload::SessionEnded {})
         .await
         .unwrap();
-    assert_eq!(store.unfinished().await.unwrap(), []);
+    assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), []);
 }
 
 async fn the_users_choices_are_kept(store: Store) {
@@ -329,6 +335,145 @@ async fn the_users_choices_are_kept(store: Store) {
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);
     }
+}
+
+/// While a conversation is `ending`, it counts as running. One that nobody speaks in never needs that.
+async fn hist_05_a_paused_conversation_can_end_while_another_runs(store: Store) {
+    let (paused, running) = (draft(2), draft(2));
+    store.create(&paused).await.unwrap();
+    store.create(&running).await.unwrap();
+    add(&*store, paused.id, EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+    let pause = EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+    };
+    let pause = add(&*store, paused.id, pause).await.unwrap();
+    add(&*store, running.id, EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+
+    let ending = Event {
+        seq: pause.seq.next(),
+        payload: EventPayload::SessionEnding {
+            reason: EndReason::TimeLimit,
+        },
+        ..pause
+    };
+    let ended = Event {
+        seq: ending.seq.next(),
+        payload: EventPayload::SessionEnded {},
+        ..ending.clone()
+    };
+    let alone = store.append(std::slice::from_ref(&ending)).await;
+    assert!(matches!(alone, Err(StoreError::AnotherIsRunning)));
+    // If the second is refused, the first is not saved either.
+    let wrong = store.append(&[ending.clone(), ending.clone()]).await;
+    assert!(matches!(wrong, Err(StoreError::Refused(_))));
+    assert_eq!(store.events(paused.id).await.unwrap().len(), 3);
+
+    store.append(&[ending, ended]).await.unwrap();
+    let session = store.session(paused.id).await.unwrap();
+    assert_eq!(session.status, SessionStatus::Ended);
+    assert_eq!(session.end_reason, Some(EndReason::TimeLimit));
+    assert_eq!(store.with_status(&UNFINISHED).await.unwrap(), [running.id]);
+}
+
+fn provider(label: &str) -> SavedProvider {
+    SavedProvider {
+        id: uuid::Uuid::new_v4(),
+        kind: ProviderKind::OpenaiCompatible,
+        label: label.into(),
+        address: Some("http://127.0.0.1:11434/v1".into()),
+        key_name: Some("provider-1".into()),
+    }
+}
+
+fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
+    SavedAgent {
+        id: uuid::Uuid::new_v4(),
+        name: name.into(),
+        avatar: Avatar::Wispling,
+        system_prompt: "You like tea.\n".into(),
+        provider,
+        model: "some/model".into(),
+    }
+}
+
+async fn prd_8_saved_providers_can_be_changed_and_deleted(store: Store) {
+    let mut first = provider("Ollama 🍵");
+    let second = provider("Another");
+    store.add_provider(&first).await.unwrap();
+    store.add_provider(&second).await.unwrap();
+    let agent = saved_agent("Sam", Some(first.id));
+    store.add_agent(&agent).await.unwrap();
+
+    first.kind = ProviderKind::Nvidia;
+    first.label = "NVIDIA".into();
+    first.address = None;
+    first.key_name = None;
+    store.change_provider(&first).await.unwrap();
+    assert_eq!(
+        store.providers().await.unwrap(),
+        [first.clone(), second.clone()]
+    );
+
+    store.delete_provider(first.id).await.unwrap();
+    assert_eq!(store.providers().await.unwrap(), [second]);
+    assert_eq!(store.agents().await.unwrap()[0].provider, None);
+    let gone = [
+        store.change_provider(&first).await,
+        store.delete_provider(first.id).await,
+    ];
+    assert!(gone.iter().all(|r| matches!(r, Err(StoreError::NotFound))));
+}
+
+async fn prd_8_saved_agents_can_be_changed_and_deleted(store: Store) {
+    let (mut sam, riya) = (saved_agent("sam", None), saved_agent("Riya", None));
+    store.add_agent(&sam).await.unwrap();
+    store.add_agent(&riya).await.unwrap();
+    assert_eq!(store.agents().await.unwrap(), [riya.clone(), sam.clone()]);
+
+    let ollama = provider("Ollama");
+    store.add_provider(&ollama).await.unwrap();
+    sam = SavedAgent {
+        id: sam.id,
+        name: "Ali".into(),
+        avatar: Avatar::Starlet,
+        system_prompt: String::new(),
+        provider: Some(ollama.id),
+        model: "other".into(),
+    };
+    store.change_agent(&sam).await.unwrap();
+    assert_eq!(store.agents().await.unwrap(), [sam.clone(), riya.clone()]);
+
+    store.delete_agent(sam.id).await.unwrap();
+    assert_eq!(store.agents().await.unwrap(), [riya]);
+    let gone = [
+        store.change_agent(&sam).await,
+        store.delete_agent(sam.id).await,
+    ];
+    assert!(gone.iter().all(|r| matches!(r, Err(StoreError::NotFound))));
+}
+
+async fn prd_8_an_agent_needs_a_provider_that_exists(store: Store) {
+    let nowhere = Some(uuid::Uuid::new_v4());
+    let mut agent = saved_agent("Sam", None);
+    store.add_agent(&agent).await.unwrap();
+    agent.provider = nowhere;
+    let mut conversation = draft(2);
+    conversation.agents[1].provider = nowhere;
+    let refused = [
+        store.add_agent(&saved_agent("Riya", nowhere)).await,
+        store.change_agent(&agent).await,
+        store.create(&conversation).await.map(|_| ()),
+    ];
+    for result in refused {
+        assert!(matches!(result, Err(StoreError::UnknownProvider)));
+    }
+    let nothing = store.session(conversation.id).await;
+    assert!(matches!(nothing, Err(StoreError::NotFound)));
 }
 
 #[tokio::test]

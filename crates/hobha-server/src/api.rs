@@ -3,6 +3,7 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -10,8 +11,11 @@ use axum::response::sse::{self, KeepAlive, Sse};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
-use hobha_domain::{AgentId, Seq, Session, SessionId, SessionKind, Setting, one_line};
-use hobha_orchestrator::create;
+use hobha_context::system_prompt;
+use hobha_domain::{
+    AgentId, Seq, Session, SessionId, SessionKind, SessionStatus, Setting, one_line,
+};
+use hobha_orchestrator::{checked, create};
 use hobha_store::{NewAgent, NewSession, StoreError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -20,16 +24,30 @@ use uuid::Uuid;
 use crate::guard::{self, Guard};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
+use crate::saved::{
+    add_agent, add_provider, change_agent, change_provider, delete_agent, delete_provider,
+    list_agents, list_providers,
+};
 use crate::stream::follow;
-use crate::wire::{AppChoices, NewSessionRequest, PickRequest, SayRequest, SessionView, Update};
+use crate::wire::{
+    AppChoices, NewSessionRequest, PickRequest, PromptPreview, SayRequest, SessionView, Update,
+};
 
-type App = State<Arc<Rooms>>;
-type Done = Result<StatusCode, Problem>;
+pub type App = State<Arc<Rooms>>;
+pub type Done = Result<StatusCode, Problem>;
 
 pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
     Router::new()
         .route("/api/settings", get(read_choices).put(save_choices))
-        .route("/api/sessions", post(create_session))
+        .route("/api/providers", get(list_providers).post(add_provider))
+        .route(
+            "/api/providers/{id}",
+            patch(change_provider).delete(delete_provider),
+        )
+        .route("/api/agents", get(list_agents).post(add_agent))
+        .route("/api/agents/{id}", patch(change_agent).delete(delete_agent))
+        .route("/api/prompt-preview", post(preview))
+        .route("/api/sessions", get(list_sessions).post(create_session))
         .route("/api/sessions/{id}", get(open_session))
         .route("/api/sessions/{id}/start", post(start))
         .route("/api/sessions/{id}/pause", post(pause))
@@ -67,6 +85,12 @@ async fn create_session(
     State(rooms): App,
     Body(request): Body<NewSessionRequest>,
 ) -> Result<(StatusCode, Json<SessionView>), Problem> {
+    let new = read_setup(&rooms, request).await?;
+    create(&*rooms.store, &new).await?;
+    Ok((StatusCode::CREATED, Json(view(&rooms, new.id).await?)))
+}
+
+async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSession, Problem> {
     let user_name = match request.user_name {
         Some(name) => Some(name),
         None => rooms.store.app_settings().await?.user_name,
@@ -75,12 +99,12 @@ async fn create_session(
         id: AgentId(Uuid::new_v4()),
         role: agent.role,
         name: agent.name,
-        avatar_id: agent.avatar_id,
+        avatar: agent.avatar,
         system_prompt: agent.system_prompt,
-        provider: None, // saved providers come with M2.3
+        provider: agent.provider,
         model: agent.model,
     });
-    let new = NewSession {
+    Ok(NewSession {
         id: SessionId(Uuid::new_v4()),
         kind: SessionKind::Conversation,
         parent: None,
@@ -90,9 +114,40 @@ async fn create_session(
         settings: request.settings,
         agents: agents.collect(),
         at: rooms.clock().now(),
+    })
+}
+
+/// What each agent would be told, in the order they sit (AGT-05). Nothing is saved.
+async fn preview(
+    State(rooms): App,
+    Body(request): Body<NewSessionRequest>,
+) -> Result<Json<Vec<PromptPreview>>, Problem> {
+    let new = checked(&read_setup(&rooms, request).await?)?;
+    let previews = new.agents.iter().map(|agent| PromptPreview {
+        agent: agent.name.clone(),
+        prompt: system_prompt(&new, &new.settings, agent.id),
+    });
+    Ok(Json(previews.collect()))
+}
+
+#[derive(Deserialize)]
+struct Which {
+    state: SessionStatus,
+}
+
+/// Oldest first. Searching and listing everything come with the library (M2.5).
+async fn list_sessions(
+    State(rooms): App,
+    query: Result<Query<Which>, QueryRejection>,
+) -> Result<Json<Vec<SessionView>>, Problem> {
+    let Ok(Query(Which { state })) = query else {
+        return Err(Problem::invalid());
     };
-    create(&*rooms.store, &new).await?;
-    Ok((StatusCode::CREATED, Json(view(&rooms, new.id).await?)))
+    let mut views = Vec::new();
+    for id in rooms.store.with_status(&[state]).await? {
+        views.push(view(&rooms, id).await?);
+    }
+    Ok(Json(views))
 }
 
 async fn open_session(State(rooms): App, Id(id): Id) -> Result<Json<SessionView>, Problem> {
@@ -155,7 +210,7 @@ struct After {
 async fn events(
     State(rooms): App,
     Id(id): Id,
-    query: Result<Query<After>, axum::extract::rejection::QueryRejection>,
+    query: Result<Query<After>, QueryRejection>,
 ) -> Result<Sse<impl Stream<Item = Result<sse::Event, Infallible>>>, Problem> {
     let Ok(Query(After { after })) = query else {
         return Err(Problem::invalid());
@@ -183,8 +238,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Id {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Id, Problem> {
+        let ItemId(id) = ItemId::from_request_parts(parts, state).await?;
+        Ok(Id(SessionId(id)))
+    }
+}
+
+/// The saved provider or agent named in the address.
+pub struct ItemId(pub Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for ItemId {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<ItemId, Problem> {
         match Path::<Uuid>::from_request_parts(parts, state).await {
-            Ok(Path(id)) => Ok(Id(SessionId(id))),
+            Ok(Path(id)) => Ok(ItemId(id)),
             Err(_) => Err(Problem::invalid()),
         }
     }
@@ -192,7 +259,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Id {
 
 /// JSON sent with a request. axum's own `Json` answers a mistake with plain text, and this one with a
 /// `Problem`.
-struct Body<T>(T);
+pub struct Body<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     type Rejection = Problem;

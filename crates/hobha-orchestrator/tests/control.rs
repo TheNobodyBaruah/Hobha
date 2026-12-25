@@ -7,9 +7,9 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use common::*;
 use hobha_domain::*;
-use hobha_orchestrator::{Clock, Conversation, Refused, recover, recover_one};
+use hobha_orchestrator::{Clock, Conversation, Providers, Refused, create, recover, recover_one};
 use hobha_store::EventStore;
-use hobha_testkit::{MockReply, TestClock};
+use hobha_testkit::{MockProvider, MockReply, TestClock};
 use tokio::time::Instant;
 
 fn time_limit(limit: TimeLimit) -> Settings {
@@ -248,6 +248,39 @@ async fn run_07_a_clock_time_ends_a_paused_conversation_after_a_warning() {
     assert_eq!(table.last_event_at().await, 1000);
 }
 
+/// Two ways to end a paused conversation while another one runs (HIST-05).
+#[tokio::test(start_paused = true)]
+async fn run_07_a_paused_conversation_ends_while_another_one_runs() {
+    for by_the_clock in [true, false] {
+        let limit = if by_the_clock {
+            time_limit(until(1000))
+        } else {
+            settings(true)
+        };
+        let table = Table::running(limit, vec![vec![]]).await;
+        pass(seconds(5)).await;
+        table.talk.pause().await.unwrap();
+
+        let other = setup(2, 1, settings(true));
+        create(&*table.store, &other).await.unwrap();
+        let mock = MockProvider::new(vec![hangs("Tea")]);
+        let models = Providers::from([(other.agents[0].id, Arc::new(mock) as _)]);
+        let (store, clock) = (table.store.clone(), table.clock.clone());
+        let running = Conversation::open(store, clock, Arc::new(models), other.id);
+        let running = running.await.unwrap();
+        running.start().await.unwrap();
+
+        if by_the_clock {
+            assert_eq!(table.ended().await, EndReason::TimeLimit);
+        } else {
+            stop(&table).await;
+        }
+        let other = table.store.session(other.id).await.unwrap();
+        assert_eq!(other.status, SessionStatus::Running);
+        running.stop().await.unwrap();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_07_after_the_warning_the_user_can_still_continue() {
     let table = Table::running(time_limit(until(1000)), vec![vec![]]).await;
@@ -346,7 +379,11 @@ async fn prd_5_1_after_a_crash_nothing_saved_is_lost_and_time_stands_still() {
     let crashed = Table::draft(limit, vec![always(&slowly("Yes")); 2]).await;
     let before = running.events().await;
     for event in &before[1..] {
-        crashed.store.append(event).await.unwrap();
+        crashed
+            .store
+            .append(std::slice::from_ref(event))
+            .await
+            .unwrap();
     }
     let open = Conversation::open(
         crashed.store.clone(),
@@ -382,7 +419,11 @@ async fn closed_for_a_day(second: u64) -> Table {
 
     let mut later = Table::draft(limit, vec![vec![]]).await;
     for event in &events[1..] {
-        later.store.append(event).await.unwrap();
+        later
+            .store
+            .append(std::slice::from_ref(event))
+            .await
+            .unwrap();
     }
     later.clock.sleep_computer(seconds(86_400));
     later.talk = reopen(&later).await;
@@ -456,7 +497,7 @@ async fn d6_a_failed_save_halts_the_conversation() {
         at: TestClock::START,
         payload: EventPayload::TimeWarning { seconds_left: 1 },
     };
-    table.store.append(&event).await.unwrap();
+    table.store.append(&[event]).await.unwrap();
     assert!(matches!(table.talk.stop().await, Err(Refused::Halted)));
     let live = drain(&mut watcher);
     assert!(matches!(
