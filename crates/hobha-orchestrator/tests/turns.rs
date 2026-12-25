@@ -345,6 +345,27 @@ async fn run_10_the_provider_may_ask_for_a_longer_wait() {
     assert_eq!(table.last_event_at().await, 25 + 60);
 }
 
+/// Each silence can last two minutes, so four of them would hold up everyone for too long.
+#[tokio::test(start_paused = true)]
+async fn run_10_a_silent_model_is_asked_only_twice() {
+    let silent = || MockReply::fails(ProviderError::Silent(seconds(120)));
+    // Other failures in between do not use up the second try.
+    for (sam, tries) in [
+        (vec![silent(), silent(), MockReply::says("Tea.")], 2),
+        (vec![silent(), busy(), silent(), MockReply::says("Tea.")], 3),
+    ] {
+        let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+        table.ended().await;
+        assert_eq!(table.mocks[0].requests().len(), tries);
+        assert!(table.thread().await.is_empty());
+    }
+    // The second try can still save the turn.
+    let sam = vec![silent(), MockReply::says("Tea.")];
+    let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+    table.ended().await;
+    assert_eq!(table.thread().await, ["Sam: Tea."]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_10_an_agent_that_keeps_failing_is_skipped_with_a_notice() {
     let table = Table::running(turn_limit(3), vec![vec![], vec![no_key()], vec![]]).await;

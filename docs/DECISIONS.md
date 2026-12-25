@@ -18,6 +18,8 @@ Newest first. Each entry says what was decided and why.
 - **A model that stays silent is not called unreachable.** On NVIDIA's free trial some models took the
   request and sent nothing for two minutes, while another one answered. The message now says that the
   model may be overloaded, instead of sending the user to look for a wrong address (RUN-10).
+- **A silent model is asked only twice in one turn**, which the owner decided. Every silence lasts two
+  minutes, so the usual four tries held up a conversation for almost nine. Other failures keep four.
 - **No key is ever in the keychain without something that points to it.** So the name is saved before the
   key, and a provider is deleted after its key. If a step fails, the provider is still there to see.
 - **A conversation does not start when a key is missing,** instead of being sent without one. Keys are read
