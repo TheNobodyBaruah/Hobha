@@ -20,18 +20,29 @@
 
   /** The seats of STG-03, looked at from above. The user sits at the left end. */
   const GAP = 0.8
+  const MIDDLE = 51
   const seats = $derived(
     agents.map((agent, i) => {
       const angle = Math.PI + GAP / 2 + ((2 * Math.PI - GAP) * (i + 0.5)) / agents.length
-      return { agent, x: 50 + 38 * Math.cos(angle), y: 58 + 27 * Math.sin(angle) }
+      return { agent, x: 50 + 38 * Math.cos(angle), y: MIDDLE + 34 * Math.sin(angle) }
     }),
   )
+  const size = $derived(agents.length > 6 ? 44 : 64)
   const speaking = $derived(seats.find((seat) => seat.agent.id === talk.turn?.agent))
+  /** The bubble lies on the table, near its speaker, where it covers nobody. */
+  const place = $derived(
+    speaking && { x: 50 + (speaking.x - 50) * 0.4, y: MIDDLE + (speaking.y - MIDDLE) * 0.35 },
+  )
   const text = $derived(bubble(talk.turn?.text ?? '') || '...')
 </script>
 
 <section class="stage" aria-label="Stage">
   <div class="table"></div>
+  {#if speaking && place}
+    <svg class="string" aria-hidden="true">
+      <line x1="{speaking.x}%" y1="{speaking.y}%" x2="{place.x}%" y2="{place.y}%" />
+    </svg>
+  {/if}
   {#if talk.session?.settings.user_takes_part}
     <div class="seat user"><UserFace size={64} /><span class="name">{talk.name('user')}</span></div>
   {/if}
@@ -43,13 +54,13 @@
       aria-label="Show the newest message of {agent.name}"
       onclick={() => onfocus(agent.id)}
     >
-      <Creature avatar={agent.avatar} size={64} />
+      <Creature avatar={agent.avatar} {size} />
       <span class="name">{agent.name}</span>
     </button>
   {/each}
-  {#if speaking}
+  {#if place}
     <!-- The chat already reads it out. -->
-    <div class="bubble" style:--x="{speaking.x}%" style:--y="{speaking.y}%" aria-hidden="true">{text}</div>
+    <div class="bubble" style:left="{place.x}%" style:top="{place.y}%" aria-hidden="true">{text}</div>
   {/if}
 </section>
 
@@ -66,12 +77,20 @@
   .table {
     position: absolute;
     left: 20%;
-    top: 41%;
+    top: 31%;
     width: 60%;
-    height: 34%;
+    height: 40%;
     border: 2px solid var(--line);
     border-radius: 50%;
     background: var(--note);
+  }
+
+  .string {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    stroke: var(--ink);
+    stroke-width: 2;
   }
 
   .seat {
@@ -87,7 +106,7 @@
 
   .user {
     left: 9%;
-    top: 58%;
+    top: 51%;
   }
 
   .name {
@@ -101,6 +120,7 @@
   }
 
   .speaking {
+    border-color: var(--ink);
     background: var(--note);
     box-shadow: 0 0 1.5rem 0.5rem var(--note);
   }
@@ -119,8 +139,6 @@
 
   .bubble {
     position: absolute;
-    left: clamp(8.5rem, var(--x), 100% - 8.5rem);
-    bottom: calc(100% - var(--y) + 3.6rem);
     box-sizing: border-box;
     width: max-content;
     max-width: 16rem;
@@ -129,7 +147,7 @@
     border-radius: 0.9rem;
     background: var(--page);
     overflow-wrap: anywhere;
-    transform: translateX(-50%);
+    transform: translate(-50%, -50%);
     pointer-events: none;
   }
 </style>

@@ -381,7 +381,8 @@ test('run-06 another conversation cannot start while one runs, and a failed Stop
 
   now({ status: 'paused', last_seq: 2, clock_runs: false })
   send(event(2, 'SessionPaused', { interrupted: false, after_failures: false }))
-  await vi.waitFor(() => expect(start().disabled).toBe(false))
+  await see('“Tea?” is paused. It stays saved')
+  expect(start().disabled).toBe(false)
 })
 
 test('run-05 a pause waits for the end of the turn, and can be taken back', async () => {

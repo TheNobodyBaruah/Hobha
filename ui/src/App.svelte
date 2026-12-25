@@ -100,7 +100,7 @@
       <NewConversation
         api={status.api}
         bind:draft
-        running={talk?.session && ['running', 'ending'].includes(talk.session.status) ? talk.session.topic : null}
+        other={talk && !talk.over ? talk.session : null}
         onstarted={(id) => {
           watch(ready, id)
           screen = 'talk'

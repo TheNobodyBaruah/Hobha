@@ -30,7 +30,7 @@ export function bubble(text: string): string {
  * that fits wins, so that "Sam Lee" is not taken for "Sam".
  */
 export function addressed(typed: string, agents: AgentView[]): { text: string; to: AgentId | null } | null {
-  const text = typed.trim()
+  const text = typed.replaceAll('\0', '').trim() // Hobha leaves that invisible character out as well
   if (!text.startsWith('@')) return { text, to: null }
   const rest = text.slice(1)
   const fits = agents.filter(

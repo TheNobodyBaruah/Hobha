@@ -105,6 +105,7 @@
     background: var(--line);
     cursor: col-resize;
     touch-action: none;
+    user-select: none;
   }
 
   .divider:hover {
