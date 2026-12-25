@@ -87,4 +87,12 @@
     flex: none;
     display: block;
   }
+
+  /* Their outlines are dark, and would not be seen on a dark page. */
+  @media (prefers-color-scheme: dark) {
+    svg {
+      border-radius: 25%;
+      background: #d9cdbf;
+    }
+  }
 </style>

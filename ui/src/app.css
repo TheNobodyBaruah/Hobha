@@ -63,9 +63,12 @@ textarea {
   background: var(--page);
 }
 
-input[type='number'],
-input[type='time'] {
+input[type='number'] {
   width: 7rem;
+}
+
+input[type='time'] {
+  width: 9.5rem;
 }
 
 textarea {
