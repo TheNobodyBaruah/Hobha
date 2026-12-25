@@ -1,0 +1,549 @@
+//! The task that owns one running conversation.
+//!
+//! It waits for several things at once with `select!`: a request from the user, the next words from a
+//! model, and the clock. `select!` drops whatever it was not waiting for in the end, so nothing is
+//! saved inside it. Otherwise a save could be dropped halfway, and nobody would know whether it
+//! happened.
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use futures::StreamExt;
+use hobha_context::build_prompt;
+use hobha_domain::{
+    AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seat,
+    Seq, SessionStatus, Setting, Settings, SetupRefused, Thought, TimeLimit, control,
+    enough_speakers, interruption,
+};
+use hobha_llm::{ChatRequest, StopReason, Usage};
+use hobha_store::StoreError;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::attempts::{TurnItem, attempts};
+use crate::log::Log;
+use crate::{Live, Providers, Refused};
+
+/// RUN-08: when agents are told to wrap up.
+const WARNING: TimeDelta = TimeDelta::seconds(60);
+/// A paused conversation with a clock-time limit warns the user earlier, and never ends without it
+/// (the owner's decision).
+const WARNING_WHILE_PAUSED: TimeDelta = TimeDelta::seconds(120);
+/// Q4: how long the current speaker may go on after the time is up.
+const GRACE: Duration = Duration::from_secs(60);
+/// RUN-10.
+const FAILURES_BEFORE_PAUSE: u32 = 3;
+/// The computer may sleep, or its clock may be changed, so the time is looked at again this often.
+const LONGEST_SLEEP: Duration = Duration::from_secs(10);
+
+pub struct Command {
+    pub request: Request,
+    pub answer: oneshot::Sender<Result<(), Refused>>,
+}
+
+pub enum Request {
+    Control(Control),
+    Say { text: String, to: Option<AgentId> },
+    Change(Setting),
+}
+
+pub struct Actor {
+    log: Log,
+    providers: Providers,
+    inbox: mpsc::Receiver<Command>,
+    /// When the last warning said the conversation would end. `None` if there was none since it was
+    /// opened, or since the limit changed.
+    announced_end: Option<DateTime<Utc>>,
+    /// Pause was pressed during a turn.
+    pause_after_turn: bool,
+    /// Stop was pressed during a turn.
+    stop_now: bool,
+    /// What the user wrote during a turn.
+    said_meanwhile: Vec<EventPayload>,
+}
+
+/// Why the actor stops working before the conversation has ended.
+enum Halt {
+    /// Every `Conversation` is gone.
+    NobodyLeft,
+    Store(StoreError),
+}
+
+impl From<StoreError> for Halt {
+    fn from(error: StoreError) -> Halt {
+        Halt::Store(error)
+    }
+}
+
+/// What came first.
+enum Next {
+    Command(Option<Command>),
+    Item(Option<TurnItem>),
+    LookAtTheTime,
+    GraceIsOver,
+}
+
+/// What a model has given so far in one turn.
+#[derive(Default)]
+struct Reply {
+    text: String,
+    thought: String,
+    usage: Vec<Usage>,
+}
+
+enum TurnEnd {
+    Finished(StopReason),
+    Failed(String),
+    /// By Stop, or because the time was up.
+    CutOff,
+}
+
+impl Actor {
+    pub fn new(log: Log, providers: Providers, inbox: mpsc::Receiver<Command>) -> Actor {
+        Actor {
+            announced_end: None,
+            log,
+            providers,
+            inbox,
+            pause_after_turn: false,
+            stop_now: false,
+            said_meanwhile: Vec::new(),
+        }
+    }
+
+    pub async fn run(mut self) {
+        let result = match self.work().await {
+            Err(Halt::NobodyLeft) => self.leave().await,
+            Err(Halt::Store(error)) => Err(error),
+            Ok(()) => Ok(()),
+        };
+        // After a failed save the actor must not guess what was saved. It stops, and `recover` works
+        // out the rest from the store.
+        if let Err(error) = result {
+            let why = error.to_string();
+            self.log.send(Live::Halted { why });
+        }
+    }
+
+    /// Leaves the conversation so that it can be continued later.
+    async fn leave(&mut self) -> Result<(), StoreError> {
+        for message in std::mem::take(&mut self.said_meanwhile) {
+            self.log.record(message).await?;
+        }
+        for payload in interruption(&self.log.session, &self.log.progress) {
+            self.log.record(payload).await?;
+        }
+        Ok(())
+    }
+
+    async fn work(&mut self) -> Result<(), Halt> {
+        loop {
+            match self.log.session.status {
+                SessionStatus::Ended => return Ok(()),
+                SessionStatus::Ending => {
+                    self.log.record(EventPayload::SessionEnded {}).await?;
+                }
+                SessionStatus::Draft | SessionStatus::Paused => {
+                    if !self.look_at_the_time().await? {
+                        self.wait().await?;
+                    }
+                }
+                SessionStatus::Running => self.go_on().await?,
+            }
+        }
+    }
+
+    /// The next step of a running conversation, when nobody is speaking.
+    async fn go_on(&mut self) -> Result<(), Halt> {
+        if self.look_at_the_time().await? {
+            return Ok(());
+        }
+        let progress = &self.log.progress;
+        let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
+        if self.pause_after_turn || after_failures {
+            self.pause_after_turn = false;
+            let pause = EventPayload::SessionPaused {
+                interrupted: false,
+                after_failures,
+            };
+            self.log.record(pause).await?;
+            return Ok(());
+        }
+        // Asked after the pause, because the end is final and a paused limit can still be raised.
+        if progress.turns_used_up() {
+            return self.end(EndReason::TurnLimit).await;
+        }
+        match progress.next_speaker(&self.log.session) {
+            FloorDecision::Speak(agent) => self.take_turn(agent).await,
+            FloorDecision::WaitForUser => self.wait().await,
+            FloorDecision::NobodyCanSpeak => self.end(EndReason::NotEnoughSpeakers).await,
+        }
+    }
+
+    /// Waits for the user or the clock, whichever comes first.
+    async fn wait(&mut self) -> Result<(), Halt> {
+        let time = self.next_look();
+        let next = tokio::select! {
+            command = self.inbox.recv() => Next::Command(command),
+            () = sleep(time) => Next::LookAtTheTime,
+        };
+        match next {
+            Next::Command(Some(command)) => self.handle(command, false).await,
+            Next::Command(None) => Err(Halt::NobodyLeft),
+            _ => Ok(()), // the caller looks at the time
+        }
+    }
+
+    async fn take_turn(&mut self, agent: AgentId) -> Result<(), Halt> {
+        let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
+        let request = self.request(agent);
+        // `open` made sure that every agent has a provider.
+        let mut items = attempts(self.providers[&agent].clone(), request);
+        let mut reply = Reply::default();
+        let mut grace_ends: Option<Instant> = None;
+
+        let end = loop {
+            let time = self.next_look();
+            // With `biased`, the first one that is ready wins, so Stop is never kept waiting by a
+            // model that talks fast.
+            let next = tokio::select! {
+                biased;
+                command = self.inbox.recv() => Next::Command(command),
+                () = sleep_until(grace_ends.unwrap_or_else(Instant::now)), if grace_ends.is_some() => {
+                    Next::GraceIsOver
+                }
+                item = items.next() => Next::Item(item),
+                () = sleep(time), if grace_ends.is_none() => Next::LookAtTheTime,
+            };
+            match next {
+                Next::Command(None) => return Err(Halt::NobodyLeft),
+                Next::Command(Some(command)) => self.handle(command, true).await?,
+                Next::GraceIsOver => break TurnEnd::CutOff,
+                Next::Item(Some(TurnItem::Finished(reason))) => break TurnEnd::Finished(reason),
+                Next::Item(Some(TurnItem::Failed(why))) => break TurnEnd::Failed(why),
+                Next::Item(Some(item)) => self.hear(agent, turn, &mut reply, item),
+                Next::Item(None) => break TurnEnd::Failed("the model gave no answer".into()),
+                Next::LookAtTheTime => {
+                    if self.look_at_the_time().await? {
+                        grace_ends = Some(Instant::now() + GRACE);
+                    }
+                }
+            }
+            if self.stop_now {
+                break TurnEnd::CutOff;
+            }
+        };
+        drop(items); // cancels the request, if it is still open
+        if self.stop_now && self.log.session.status == SessionStatus::Running {
+            self.end(EndReason::UserStopped).await?;
+        }
+        self.save_reply(agent, turn, reply, end).await?;
+        for message in std::mem::take(&mut self.said_meanwhile) {
+            self.log.record(message).await?;
+        }
+        Ok(())
+    }
+
+    fn hear(&self, agent: AgentId, turn: Seq, reply: &mut Reply, item: TurnItem) {
+        match item {
+            TurnItem::Text(text) => {
+                reply.text.push_str(&text);
+                self.log.send(Live::Text { agent, turn, text });
+            }
+            TurnItem::Thought(text) => {
+                reply.thought.push_str(&text);
+                self.log.send(Live::Thought { agent, turn, text });
+            }
+            TurnItem::Usage(usage) => reply.usage.push(usage),
+            TurnItem::Retrying { wait, why } => {
+                reply.text.clear();
+                reply.thought.clear();
+                self.log.send(Live::Retrying {
+                    agent,
+                    turn,
+                    seconds: wait.as_secs(),
+                    why,
+                });
+            }
+            TurnItem::Finished(_) | TurnItem::Failed(_) => {}
+        }
+    }
+
+    /// The message, or the reason why there is none, comes last, because it closes the turn.
+    async fn save_reply(
+        &mut self,
+        agent: AgentId,
+        turn: Seq,
+        reply: Reply,
+        end: TurnEnd,
+    ) -> Result<(), Halt> {
+        if !reply.thought.is_empty() {
+            let thought = Thought::Raw(reply.thought);
+            self.log
+                .record(EventPayload::ThoughtRecorded {
+                    agent,
+                    turn,
+                    thought,
+                })
+                .await?;
+        }
+        for usage in reply.usage {
+            let usage = EventPayload::UsageRecorded {
+                agent: Some(agent),
+                model: self.model(agent),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cost_micros: None, // prices come with M3.4
+            };
+            self.log.record(usage).await?;
+        }
+        let nothing_said = reply.text.trim().is_empty();
+        let cancelled = |reason| EventPayload::TurnCancelled {
+            agent,
+            turn,
+            reason: Some(reason),
+        };
+        let last = match end {
+            TurnEnd::Failed(why) => cancelled(CancelReason::Failed(why)),
+            TurnEnd::CutOff if nothing_said => cancelled(CancelReason::Stopped),
+            TurnEnd::CutOff | TurnEnd::Finished(StopReason::TooLong | StopReason::Filtered) => {
+                message(Author::Agent(agent), reply.text, None, true)
+            }
+            TurnEnd::Finished(_) => message(Author::Agent(agent), reply.text, None, false),
+        };
+        self.log.record(last).await?;
+        Ok(())
+    }
+
+    async fn handle(&mut self, command: Command, in_turn: bool) -> Result<(), Halt> {
+        let result = match command.request {
+            Request::Control(request) => self.control(request, in_turn).await,
+            Request::Say { text, to } => self.say(&text, to, in_turn).await,
+            Request::Change(setting) => self.change(setting).await,
+        };
+        // Sending fails when the asker has stopped waiting, which is fine.
+        match result {
+            Err(Refused::Store(error)) => {
+                let _ = command.answer.send(Err(Refused::Halted));
+                Err(Halt::Store(error))
+            }
+            other => {
+                let _ = command.answer.send(other);
+                Ok(())
+            }
+        }
+    }
+
+    async fn control(&mut self, request: Control, in_turn: bool) -> Result<(), Refused> {
+        let (kind, status) = (self.log.session.kind, self.log.session.status);
+        let outcome = control(kind, status, request)?;
+        match request {
+            // Also while the last speaker is finishing: Stop does not wait for that.
+            Control::End if in_turn => self.stop_now = true,
+            Control::Pause if in_turn => self.pause_after_turn = true,
+            Control::Resume => self.pause_after_turn = false,
+            _ => {}
+        }
+        if in_turn || outcome == Outcome::AlreadyThere {
+            return Ok(());
+        }
+        let payload = match request {
+            Control::Start | Control::Resume => {
+                if self
+                    .time_left()
+                    .is_some_and(|left| left <= TimeDelta::zero())
+                {
+                    return Err(Refused::LimitReached);
+                }
+                if request == Control::Start {
+                    EventPayload::SessionStarted {}
+                } else {
+                    EventPayload::SessionResumed {}
+                }
+            }
+            Control::Pause => EventPayload::SessionPaused {
+                interrupted: false,
+                after_failures: false,
+            },
+            Control::End => EventPayload::SessionEnding {
+                reason: EndReason::UserStopped,
+            },
+        };
+        self.log.record(payload).await?;
+        Ok(())
+    }
+
+    async fn say(&mut self, text: &str, to: Option<AgentId>, in_turn: bool) -> Result<(), Refused> {
+        self.check_open(false)?;
+        if !self.log.progress.settings.user_takes_part {
+            return Err(Refused::UserIsObserving);
+        }
+        let text = text.replace('\0', ""); // Postgres refuses this invisible character
+        if text.trim().is_empty() {
+            return Err(Refused::EmptyMessage);
+        }
+        let can_answer = |agent| self.log.session.seat(agent).is_some_and(Seat::can_speak);
+        if to.is_some_and(|agent| !can_answer(agent)) {
+            return Err(Refused::AgentCannotAnswer);
+        }
+        let message = message(Author::User, text, to, false);
+        if in_turn {
+            self.said_meanwhile.push(message);
+        } else {
+            self.log.record(message).await?;
+        }
+        Ok(())
+    }
+
+    async fn change(&mut self, setting: Setting) -> Result<(), Refused> {
+        self.check_open(true)?;
+        match setting {
+            Setting::UserTakesPart(takes_part) => {
+                if !enough_speakers(&self.log.session.seats, takes_part) {
+                    return Err(Refused::Setup(SetupRefused::NotEnoughSpeakers));
+                }
+            }
+            Setting::TimeLimit(Some(limit)) => {
+                if self.log.progress.time_until(limit, self.log.now()) <= TimeDelta::zero() {
+                    return Err(Refused::LimitReached);
+                }
+            }
+            Setting::TurnLimit(Some(limit)) => {
+                if limit <= self.log.progress.turns {
+                    return Err(Refused::LimitReached);
+                }
+            }
+            Setting::TimeLimit(None) | Setting::TurnLimit(None) => {}
+        }
+        self.log
+            .record(EventPayload::SettingChanged(setting))
+            .await?;
+        if matches!(setting, Setting::TimeLimit(_)) {
+            self.announced_end = None;
+        }
+        Ok(())
+    }
+
+    fn check_open(&self, draft_is_fine: bool) -> Result<(), Refused> {
+        match self.log.session.status {
+            SessionStatus::Draft if !draft_is_fine => Err(Refused::NotStarted),
+            SessionStatus::Draft | SessionStatus::Running | SessionStatus::Paused => Ok(()),
+            SessionStatus::Ending | SessionStatus::Ended => Err(Refused::Over),
+        }
+    }
+
+    async fn end(&mut self, reason: EndReason) -> Result<(), Halt> {
+        self.log
+            .record(EventPayload::SessionEnding { reason })
+            .await?;
+        Ok(())
+    }
+
+    /// Warns when the end is near, and ends the conversation when the time is up. Says whether it did.
+    async fn look_at_the_time(&mut self) -> Result<bool, Halt> {
+        let Some(left) = self.time_before_end() else {
+            return Ok(false);
+        };
+        if left <= TimeDelta::zero() {
+            self.end(EndReason::TimeLimit).await?;
+            return Ok(true);
+        }
+        if left <= self.warning() && !self.has_warned() {
+            self.announced_end = Some(self.log.now() + left);
+            let seconds_left = whole_seconds(left);
+            self.log
+                .record(EventPayload::TimeWarning { seconds_left })
+                .await?;
+        }
+        Ok(false)
+    }
+
+    /// How long nothing can happen on account of the time.
+    fn next_look(&self) -> Duration {
+        let Some(left) = self.time_before_end() else {
+            return LONGEST_SLEEP;
+        };
+        let next = if self.has_warned() {
+            left
+        } else {
+            left - self.warning()
+        };
+        next.to_std().unwrap_or_default().min(LONGEST_SLEEP)
+    }
+
+    fn warning(&self) -> TimeDelta {
+        if self.log.session.status == SessionStatus::Paused {
+            WARNING_WHILE_PAUSED
+        } else {
+            WARNING
+        }
+    }
+
+    fn has_warned(&self) -> bool {
+        if self.log.session.status == SessionStatus::Paused {
+            return self.announced_end.is_some();
+        }
+        // This one is for the agents, who can read any earlier warning.
+        let warned_at = self.log.progress.warned_at;
+        warned_at.is_some_and(|seconds| TimeDelta::seconds(seconds.into()) <= WARNING)
+    }
+
+    fn time_left(&self) -> Option<TimeDelta> {
+        let limit = self.log.progress.settings.time_limit?;
+        Some(self.log.progress.time_until(limit, self.log.now()))
+    }
+
+    /// The time until the limit ends the conversation, or `None` if it will not.
+    fn time_before_end(&self) -> Option<TimeDelta> {
+        let left = self.time_left()?;
+        match (
+            self.log.session.status,
+            self.log.progress.settings.time_limit?,
+        ) {
+            (SessionStatus::Running, _) => Some(left),
+            // The time may have passed while the app was closed or the computer slept. The user still
+            // gets a warning first, and time to choose a later limit.
+            (SessionStatus::Paused, TimeLimit::Until(_)) => Some(match self.announced_end {
+                Some(end) => end - self.log.now(),
+                None => left.max(WARNING_WHILE_PAUSED),
+            }),
+            _ => None,
+        }
+    }
+
+    fn request(&self, agent: AgentId) -> ChatRequest {
+        let log = &self.log;
+        let settings: &Settings = &log.progress.settings;
+        ChatRequest {
+            model: self.model(agent),
+            messages: build_prompt(&log.setup, settings, &log.session, &log.events, agent),
+            // Until M3.2 no model's abilities are known, so nothing is sent (THK-07).
+            reasoning_effort: None,
+            // Thinking would count towards it, so a short limit could leave no answer. The prompt
+            // asks for short turns instead.
+            max_output_tokens: None,
+        }
+    }
+
+    fn model(&self, agent: AgentId) -> String {
+        let mut agents = self.log.setup.agents.iter();
+        let found = agents.find(|other| other.id == agent);
+        found.map_or_else(String::new, |agent| agent.model.clone())
+    }
+}
+
+fn message(author: Author, text: String, to: Option<AgentId>, cut_off: bool) -> EventPayload {
+    EventPayload::MessageCommitted {
+        author,
+        text,
+        to,
+        replying_to: None,
+        cut_off,
+    }
+}
+
+/// Rounded up, so that a warning never says 0.
+fn whole_seconds(time: TimeDelta) -> u32 {
+    let seconds = (time.num_milliseconds() + 999) / 1000;
+    u32::try_from(seconds).unwrap_or(u32::MAX)
+}

@@ -621,6 +621,13 @@ version = "0.1.0"
 [[package]]
 name = "hobha-context"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hobha-domain",
+ "hobha-llm",
+ "hobha-store",
+ "uuid",
+]
 
 [[package]]
 name = "hobha-domain"
@@ -661,6 +668,19 @@ version = "0.1.0"
 [[package]]
 name = "hobha-orchestrator"
 version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "chrono",
+ "futures",
+ "hobha-context",
+ "hobha-domain",
+ "hobha-llm",
+ "hobha-store",
+ "hobha-testkit",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "hobha-sandbox"
@@ -690,12 +710,17 @@ dependencies = [
 name = "hobha-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
  "async-trait",
+ "chrono",
  "futures",
  "hobha-domain",
  "hobha-llm",
+ "hobha-orchestrator",
  "hobha-store",
+ "sqlx",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

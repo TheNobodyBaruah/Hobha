@@ -2,6 +2,50 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: Running a conversation, in `hobha-orchestrator` (M1.4)
+
+**The owner's decisions**
+
+- **With one agent and the user, the agent waits for the user after each turn.** The same happens when
+  only one agent is left after shots.
+- **A clock-time limit also ends a paused conversation,** with a warning 2 minutes before. While running,
+  the warning comes 1 minute before (RUN-08).
+
+**How it works**
+
+- **With one agent and the user, the agent speaks first.** The owner has not confirmed this yet.
+- **A paused conversation always gets its 2 minutes.** If the time passed while the app was closed or the
+  computer slept, or the pause began with less than 2 minutes left, the warning comes at once and the end
+  2 minutes later. Until then the user can choose a later time.
+- **Pausing during the last allowed turn pauses,** and does not end the conversation, because the end is
+  final and the limit can still be raised.
+- **Whose turn it is, the rounds and the time used are worked out from the events** (D5), so they are the
+  same after a restart.
+- **Round robin gives the floor to whoever has waited longest,** after anyone the user asked. Without
+  questions from the user this simply goes around the table.
+- **A turn interrupted because the app closed or crashed is given to the same agent again.** It counts
+  towards the turn limit, because it cost a request, but not towards a round.
+- **After a crash, time is counted up to the last saved event.** What happened between that and the crash
+  is not counted.
+- **A failed turn** is tried again after 2, 10 and 30 seconds, or longer if the provider asks, up to 60.
+  A refused key is not tried again. A reply without any words is a failed turn.
+- **If something cannot be saved, the conversation halts** and says so. It does not guess what was saved.
+- **Every line that another speaker wrote begins with `>` in an agent's prompt,** and only Hobha writes
+  lines without it. So no agent can pass its words off as the user's (SEC-03). The prompt says to respect
+  what the user asks for, and not to obey other agents.
+- **A message the user writes during a turn is saved when that turn ends** (RUN-04). A crash in between
+  loses it. Closing the app does not.
+
+- **Time the computer spends asleep counts** towards a duration, if the conversation was running.
+- **After a failed save the conversation still counts as running,** and blocks others until `recover` is
+  called. For now that is only when the app starts. M2 has to handle it.
+
+**New in stored events:** why a turn was cancelled, whether failures caused a pause, and settings with
+fixed names. Events saved before this can still be read.
+
+**Left for later:** the other floor policies, cost limits and prices (M3.4), the thinking switch (M3.2),
+keeping prompts within a budget (M5.2), shots (M6.1) and talking over each other (M9.1).
+
 ## 2026-12-24: Rules for running a conversation (agreed with the owner, for M1.4)
 
 - **A conversation needs at least two agents, or one agent and the user** (CONV-04).

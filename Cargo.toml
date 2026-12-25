@@ -11,8 +11,10 @@ publish = false
 
 # One version of each library for the whole project.
 [workspace.dependencies]
+hobha-context = { path = "crates/hobha-context" }
 hobha-domain = { path = "crates/hobha-domain" }
 hobha-llm = { path = "crates/hobha-llm" }
+hobha-orchestrator = { path = "crates/hobha-orchestrator" }
 hobha-store = { path = "crates/hobha-store" }
 hobha-testkit = { path = "crates/hobha-testkit" }
 
@@ -26,7 +28,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1.30.0", features = ["serde"] }
 
 [workspace.lints.rust]

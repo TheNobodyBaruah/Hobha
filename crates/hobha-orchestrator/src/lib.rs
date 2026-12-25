@@ -1,1 +1,118 @@
 //! The session actor, floor policies, timer and after-talks.
+//!
+//! One task, the *session actor*, owns each running conversation (decision D6). Nothing else saves
+//! its events, so there is one place that decides what happens first. The rest of Hobha talks to it
+//! through a [`Conversation`].
+
+mod actor;
+mod attempts;
+mod conversation;
+mod log;
+
+use chrono::{DateTime, Utc};
+use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
+use hobha_store::StoreError;
+
+pub use conversation::{Conversation, Providers, create, recover};
+
+/// Tells the time. Tests use one they control.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+/// The computer's own clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// What is sent to the screen while a conversation runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Live {
+    /// Something that has been saved.
+    Event(Event),
+    /// The next words of the message being written. The whole text follows in an event.
+    Text {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+    },
+    /// The same for the agent's thinking. Only for the user (THK-03).
+    Thought {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+    },
+    /// The model failed and will be asked again after this many seconds. Forget what it has said and
+    /// thought in this turn (RUN-10).
+    Retrying {
+        agent: AgentId,
+        turn: Seq,
+        seconds: u64,
+        why: String,
+    },
+    /// Something could not be saved, so the conversation stopped working. What was saved is safe, and
+    /// it can be continued after [`recover`].
+    Halted { why: String },
+}
+
+/// Why a request had no effect.
+#[derive(Debug, thiserror::Error)]
+pub enum Refused {
+    #[error("the conversation has not started")]
+    NotStarted,
+    #[error("the conversation has already started")]
+    AlreadyStarted,
+    #[error("the conversation is over")]
+    Over,
+    #[error("an after-talk cannot be ended")]
+    AftertalkNeverEnds,
+    #[error("another conversation is already running")]
+    AnotherIsRunning,
+    #[error("switch to taking part before writing")]
+    UserIsObserving,
+    #[error("the message is empty")]
+    EmptyMessage,
+    #[error("that agent cannot answer")]
+    AgentCannotAnswer,
+    /// The limit would already have been reached.
+    #[error("that limit has already been reached. Choose a later one")]
+    LimitReached,
+    #[error("{0}")]
+    Setup(SetupRefused),
+    /// The app does not know how to reach this agent's model.
+    #[error("no provider is set up for one of the agents")]
+    NoProvider(AgentId),
+    /// It is running, but not here. After a crash, call [`recover`] first.
+    #[error("the conversation is already open")]
+    AlreadyOpen,
+    /// The conversation could not be saved, so it has been halted.
+    #[error("the conversation halted, because something could not be saved")]
+    Halted,
+    #[error(transparent)]
+    Store(StoreError),
+}
+
+impl From<ControlRefused> for Refused {
+    fn from(refused: ControlRefused) -> Refused {
+        match refused {
+            ControlRefused::NotStarted => Refused::NotStarted,
+            ControlRefused::AlreadyStarted => Refused::AlreadyStarted,
+            ControlRefused::Over => Refused::Over,
+            ControlRefused::AftertalkNeverEnds => Refused::AftertalkNeverEnds,
+        }
+    }
+}
+
+impl From<StoreError> for Refused {
+    fn from(error: StoreError) -> Refused {
+        match error {
+            StoreError::AnotherIsRunning => Refused::AnotherIsRunning,
+            other => Refused::Store(other),
+        }
+    }
+}

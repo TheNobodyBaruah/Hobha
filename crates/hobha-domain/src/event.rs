@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AgentId, Role, Seq, SessionId, SessionKind};
+use crate::{AgentId, Role, Seq, SessionId, SessionKind, Setting};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
@@ -66,6 +66,18 @@ pub enum Thought {
     ProviderData(Value),
 }
 
+/// Why a turn ended without a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelReason {
+    /// The conversation was stopped, or its time ran out.
+    Stopped,
+    /// The app closed or crashed. The agent gets its turn again.
+    Interrupted,
+    /// The model did not answer. The text is shown to the user (RUN-10).
+    Failed(String),
+}
+
 /// A `turn` is named by the number of its `TurnStarted` event, and a `call` by the number of its
 /// `ToolCallRequested` event.
 ///
@@ -82,6 +94,9 @@ pub enum EventPayload {
     SessionPaused {
         /// The app crashed while the conversation was running.
         interrupted: bool,
+        /// Too many turns failed one after another (RUN-10).
+        #[serde(default)]
+        after_failures: bool,
     },
     SessionResumed {},
     SessionEnding {
@@ -91,9 +106,12 @@ pub enum EventPayload {
     TurnStarted {
         agent: AgentId,
     },
+    /// The turn ended without a message. Every other turn ends with a message from its agent.
     TurnCancelled {
         agent: AgentId,
         turn: Seq,
+        #[serde(default)]
+        reason: Option<CancelReason>,
     },
     MessageCommitted {
         author: Author,
@@ -149,10 +167,7 @@ pub enum EventPayload {
     TimeWarning {
         seconds_left: u32,
     },
-    SettingChanged {
-        name: String,
-        value: Value,
-    },
+    SettingChanged(Setting),
 }
 
 impl EventPayload {
@@ -185,7 +200,7 @@ impl EventPayload {
             | E::ToolApprovalDecided { .. }
             | E::ToolCallFinished { .. }
             | E::UsageRecorded { .. }
-            | E::SettingChanged { .. } => Visibility::UserOnly,
+            | E::SettingChanged(_) => Visibility::UserOnly,
         }
     }
 
@@ -220,7 +235,7 @@ impl EventPayload {
             | E::SessionEnded {}
             | E::SummaryCreated { .. }
             | E::TimeWarning { .. }
-            | E::SettingChanged { .. } => None,
+            | E::SettingChanged(_) => None,
         }
     }
 }

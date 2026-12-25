@@ -34,8 +34,11 @@ fn elm_03_an_active_agent_can_shoot_another() {
 #[test]
 fn elm_03_no_shots_unless_the_conversation_is_running() {
     let mut log = Log::running(4);
-    log.add(EventPayload::SessionPaused { interrupted: false })
-        .unwrap();
+    log.add(EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+    })
+    .unwrap();
     assert_eq!(check(&log, &on(), 1, 2), Err(ShotRefused::NotRunning));
     let saved_anyway = log.add(shot(1, 2));
     assert!(matches!(

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
-    SessionKind,
+    SessionKind, Settings,
 };
 use uuid::Uuid;
 
@@ -28,9 +28,16 @@ pub trait EventStore: Send + Sync {
 
     /// The current state, without reading all the events.
     async fn session(&self, id: SessionId) -> Result<Session, StoreError>;
+
+    /// What the conversation was created with. Later changes to its settings are in its events.
+    async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError>;
+
+    /// Conversations and after-talks that are `running` or `ending`. When the app starts, these are
+    /// the ones a crash left behind.
+    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError>;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession {
     pub id: SessionId,
     pub kind: SessionKind,
@@ -38,13 +45,14 @@ pub struct NewSession {
     pub parent: Option<SessionId>,
     pub topic: String,
     pub terms: String,
+    pub settings: Settings,
     /// In seat order.
     pub agents: Vec<NewAgent>,
     pub at: DateTime<Utc>,
 }
 
 /// A copy of an agent's settings, so that editing the saved agent later changes nothing (AGT-04).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAgent {
     pub id: AgentId,
     pub role: Role,

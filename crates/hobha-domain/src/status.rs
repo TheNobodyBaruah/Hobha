@@ -83,7 +83,10 @@ pub fn control(
 #[must_use]
 pub fn after_restart(status: SessionStatus) -> Option<EventPayload> {
     match status {
-        SessionStatus::Running => Some(EventPayload::SessionPaused { interrupted: true }),
+        SessionStatus::Running => Some(EventPayload::SessionPaused {
+            interrupted: true,
+            after_failures: false,
+        }),
         SessionStatus::Ending => Some(EventPayload::SessionEnded {}),
         SessionStatus::Draft | SessionStatus::Paused | SessionStatus::Ended => None,
     }

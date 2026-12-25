@@ -1,0 +1,90 @@
+//! What the user chooses for a conversation, before it starts and while it runs.
+
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::Role;
+
+/// CONV-04.
+pub const MAX_AGENTS: usize = 10;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub user_takes_part: bool,
+    pub time_limit: Option<TimeLimit>,
+    pub turn_limit: Option<u32>,
+}
+
+/// RUN-07.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeLimit {
+    /// Time spent paused does not count.
+    RunningSeconds(u32),
+    /// A clock time. It also ends a paused conversation (the owner's decision).
+    Until(DateTime<Utc>),
+}
+
+/// One change, as it is saved in `SettingChanged`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "name", content = "value", rename_all = "snake_case")]
+pub enum Setting {
+    UserTakesPart(bool),
+    TimeLimit(Option<TimeLimit>),
+    TurnLimit(Option<u32>),
+}
+
+impl Settings {
+    pub fn change(&mut self, setting: Setting) {
+        match setting {
+            Setting::UserTakesPart(takes_part) => self.user_takes_part = takes_part,
+            Setting::TimeLimit(limit) => self.time_limit = limit,
+            Setting::TurnLimit(limit) => self.turn_limit = limit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupRefused {
+    TooManyAgents,
+    /// Two agents are needed, or one agent and the user. The moderator does not count.
+    NotEnoughSpeakers,
+    TwoModerators,
+    LimitIsZero,
+}
+
+impl fmt::Display for SetupRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SetupRefused::TooManyAgents => "A conversation can have at most 10 agents.",
+            SetupRefused::NotEnoughSpeakers => {
+                "A conversation needs two agents, or one agent and you taking part."
+            }
+            SetupRefused::TwoModerators => "A conversation can have only one moderator.",
+            SetupRefused::LimitIsZero => "A limit must be more than zero.",
+        })
+    }
+}
+
+/// Can a conversation be set up like this?
+pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefused> {
+    let speakers = roles.iter().filter(|role| **role == Role::Speaker).count();
+    if roles.len() > MAX_AGENTS {
+        return Err(SetupRefused::TooManyAgents);
+    }
+    if roles.len() - speakers > 1 {
+        return Err(SetupRefused::TwoModerators);
+    }
+    if speakers == 0 || (speakers == 1 && !settings.user_takes_part) {
+        return Err(SetupRefused::NotEnoughSpeakers);
+    }
+    let no_time = settings.time_limit == Some(TimeLimit::RunningSeconds(0));
+    if no_time || settings.turn_limit == Some(0) {
+        return Err(SetupRefused::LimitIsZero);
+    }
+    Ok(())
+}

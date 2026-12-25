@@ -142,7 +142,7 @@ impl Session {
             | EventPayload::SummaryCreated { .. }
             | EventPayload::UsageRecorded { .. }
             | EventPayload::TimeWarning { .. }
-            | EventPayload::SettingChanged { .. } => {}
+            | EventPayload::SettingChanged(_) => {}
         }
         self.last_seq = event.seq;
         Ok(())

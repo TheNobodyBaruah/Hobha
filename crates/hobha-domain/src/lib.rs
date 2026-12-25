@@ -5,15 +5,21 @@
 
 mod event;
 mod ids;
+mod progress;
 mod seat;
 mod session;
+mod settings;
 mod shot;
 mod status;
 
-pub use event::{Author, EndReason, Event, EventPayload, Participant, Thought, Visibility};
+pub use event::{
+    Author, CancelReason, EndReason, Event, EventPayload, Participant, Thought, Visibility,
+};
 pub use ids::{AgentId, Seq, SessionId};
+pub use progress::{FloorDecision, Progress, interruption};
 pub use seat::{AgentState, Reading, Role, Seat, enough_speakers};
 pub use session::{AftertalkRefused, ReplayError, Session};
+pub use settings::{MAX_AGENTS, Setting, Settings, SetupRefused, TimeLimit, check_setup};
 pub use shot::{ShotRefused, ShotRules, check_shot};
 pub use status::{
     Control, ControlRefused, Outcome, SessionKind, SessionStatus, after_restart, control,
