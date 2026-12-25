@@ -47,6 +47,7 @@ on_both_stores! {
     an_id_is_used_only_once
     agt_04_a_setup_comes_back_exactly_as_saved
     prd_5_1_conversations_left_by_a_crash_are_found
+    the_users_choices_are_kept
 }
 
 type Store = Arc<dyn EventStore>;
@@ -270,6 +271,7 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
     let mut new = draft(3);
     new.agents[1].role = Role::Moderator;
     new.agents[2].name = "Riya 🍵".into();
+    new.user_name = Some("Asha 🍵".into());
     let limits = [
         None,
         Some(TimeLimit::RunningSeconds(1200)),
@@ -314,4 +316,15 @@ async fn prd_5_1_conversations_left_by_a_crash_are_found(store: Store) {
         .await
         .unwrap();
     assert_eq!(store.unfinished().await.unwrap(), []);
+}
+
+async fn the_users_choices_are_kept(store: Store) {
+    assert_eq!(store.app_settings().await.unwrap(), AppSettings::default());
+    for name in ["Asha", "Asha 🍵"] {
+        let settings = AppSettings {
+            user_name: Some(name.into()),
+        };
+        store.save_app_settings(&settings).await.unwrap();
+        assert_eq!(store.app_settings().await.unwrap(), settings);
+    }
 }

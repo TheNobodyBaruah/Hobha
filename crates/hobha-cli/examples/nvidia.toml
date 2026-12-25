@@ -5,6 +5,8 @@
 topic = "Is tea better than coffee?"
 terms = "A friendly debate. Answer what the others said, and be specific."
 user_takes_part = true
+# What the agents call you in this conversation. Without this line, the name you saved with `name`.
+# user_name = "Asha"
 
 # The conversation ends at whichever comes first. Leave a line out for no such limit.
 minutes = 15

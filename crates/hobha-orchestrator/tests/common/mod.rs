@@ -76,6 +76,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         parent: None,
         topic: "Tea or coffee?".into(),
         terms: String::new(),
+        user_name: None,
         settings,
         agents: agents.collect(),
         at: TestClock::START,

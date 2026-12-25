@@ -2,6 +2,24 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: The local API (M2.1)
+
+**The owner's decisions**
+
+- **Messages are short: two or three sentences, about 60 words.** Each prompt says so twice, because in
+  the first real run they grew longer with every turn. It is a request to the model, not a limit that cuts
+  text off.
+- **A speech bubble does not have to show everything.** It marks what is left out with `...`, and the chat
+  always has the whole message (STG-04).
+- **The user can set what agents call them.** It is saved once for the app, and each conversation keeps its
+  own copy, as with agents (AGT-04). The prompt always adds "(the user)" to it, so an agent with the same
+  name could not give orders. The name is sent to the model's provider like the rest of the prompt.
+
+**How it works**
+
+- **A setup is checked where it is saved,** and not only on a screen: a topic, a name for everyone, and no
+  name or avatar twice. The user's name counts too.
+
 ## 2026-12-25: Conversations in the terminal, in `hobha-cli` (M1.5)
 
 - **A conversation is described in a TOML file.** `crates/hobha-cli/examples/` has one with pretend agents

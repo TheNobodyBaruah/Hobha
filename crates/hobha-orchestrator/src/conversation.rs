@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use hobha_domain::{
-    AgentId, Control, Role, SessionId, SessionStatus, Setting, check_setup, interruption,
+    AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, check_setup,
+    interruption, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
@@ -21,9 +22,49 @@ const COMMANDS: usize = 16;
 
 /// Checks and saves a new draft. The first event of a conversation is always made here.
 pub async fn create(store: &dyn EventStore, new: &NewSession) -> Result<(), Refused> {
+    let new = cleaned(new);
     let roles: Vec<Role> = new.agents.iter().map(|agent| agent.role).collect();
     check_setup(&roles, &new.settings).map_err(Refused::Setup)?;
-    store.create(new).await?;
+    check_names(&new).map_err(Refused::Setup)?;
+    store.create(&new).await?;
+    Ok(())
+}
+
+/// Names on one line, and no null characters, which Postgres cannot store. The rest of the text stays
+/// as the user wrote it (AGT-05).
+fn cleaned(new: &NewSession) -> NewSession {
+    let mut new = new.clone();
+    let user_name = new.user_name.as_deref().map(one_line);
+    new.user_name = user_name.filter(|name| !name.is_empty());
+    new.topic = one_line(&new.topic);
+    new.terms = new.terms.replace('\0', "");
+    for agent in &mut new.agents {
+        agent.name = one_line(&agent.name);
+        agent.avatar_id = one_line(&agent.avatar_id);
+        agent.model = one_line(&agent.model);
+        agent.system_prompt = agent.system_prompt.replace('\0', "");
+    }
+    new
+}
+
+fn check_names(new: &NewSession) -> Result<(), SetupRefused> {
+    if new.topic.is_empty() {
+        return Err(SetupRefused::NoTopic);
+    }
+    let mut names: HashSet<String> = new.user_name.iter().map(|n| n.to_lowercase()).collect();
+    let mut avatars = HashSet::new();
+    for agent in &new.agents {
+        if agent.name.is_empty() {
+            return Err(SetupRefused::NoName);
+        }
+        // `insert` says `false` when the set already has it.
+        if !names.insert(agent.name.to_lowercase()) {
+            return Err(SetupRefused::SameName);
+        }
+        if !avatars.insert(&agent.avatar_id) {
+            return Err(SetupRefused::SameAvatar);
+        }
+    }
     Ok(())
 }
 

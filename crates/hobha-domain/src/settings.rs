@@ -70,6 +70,13 @@ pub enum SetupRefused {
     NotEnoughSpeakers,
     TwoModerators,
     LimitIsZero,
+    NoTopic,
+    /// Every agent needs a name.
+    NoName,
+    /// Names tell the speakers apart, so agents and the user all need their own.
+    SameName,
+    /// AGT-03.
+    SameAvatar,
 }
 
 impl fmt::Display for SetupRefused {
@@ -81,6 +88,10 @@ impl fmt::Display for SetupRefused {
             }
             SetupRefused::TwoModerators => "A conversation can have only one moderator.",
             SetupRefused::LimitIsZero => "A limit must be more than zero.",
+            SetupRefused::NoTopic => "A conversation needs a topic.",
+            SetupRefused::NoName => "Every agent needs a name.",
+            SetupRefused::SameName => "Two of you have the same name.",
+            SetupRefused::SameAvatar => "An avatar can only be used once.",
         })
     }
 }
@@ -102,4 +113,13 @@ pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefus
         return Err(SetupRefused::LimitIsZero);
     }
     Ok(())
+}
+
+/// A name as it is saved and shown: on one line, so it cannot pass for a line that Hobha wrote. The
+/// invisible null character goes too, because Postgres cannot store it.
+#[must_use]
+pub fn one_line(name: &str) -> String {
+    let name = name.replace('\0', "");
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ")
 }

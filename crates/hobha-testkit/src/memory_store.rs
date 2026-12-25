@@ -3,12 +3,13 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use hobha_domain::{Event, Session, SessionId, SessionKind, SessionStatus};
-use hobha_store::{EventStore, NewSession, StoreError};
+use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
 
 /// Keeps conversations in memory, for tests that do not need a database.
 #[derive(Debug, Default)]
 pub struct MemoryStore {
     saved: Mutex<HashMap<SessionId, Saved>>,
+    app_settings: Mutex<AppSettings>,
 }
 
 #[derive(Debug)]
@@ -82,6 +83,15 @@ impl EventStore for MemoryStore {
             .collect();
         found.sort_by_key(|saved| (saved.setup.at, saved.setup.id.0));
         Ok(found.iter().map(|saved| saved.setup.id).collect())
+    }
+
+    async fn app_settings(&self) -> Result<AppSettings, StoreError> {
+        Ok(self.app_settings.lock().unwrap().clone())
+    }
+
+    async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError> {
+        *self.app_settings.lock().unwrap() = settings.clone();
+        Ok(())
     }
 }
 

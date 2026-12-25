@@ -161,6 +161,64 @@ async fn conv_04_the_backend_refuses_impossible_setups() {
     ));
 }
 
+/// Checked here and not only on a screen, because a hand-made request goes around the screen.
+#[tokio::test(start_paused = true)]
+async fn agt_03_names_and_avatars_are_used_once() {
+    let store = MemoryStore::default();
+    let refusal = async |change: fn(&mut hobha_store::NewSession)| {
+        let mut new = setup(1, 2, settings(true));
+        new.user_name = Some("Asha".into());
+        change(&mut new);
+        match create(&store, &new).await {
+            Err(Refused::Setup(why)) => Some(why),
+            other => {
+                other.unwrap();
+                None
+            }
+        }
+    };
+    use SetupRefused::*;
+    assert_eq!(refusal(|new| new.topic = " \0".into()).await, Some(NoTopic));
+    assert_eq!(
+        refusal(|new| new.agents[0].name = "\0 ".into()).await,
+        Some(NoName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].name = " sAM\0".into()).await,
+        Some(SameName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].name = "asha".into()).await,
+        Some(SameName)
+    );
+    assert_eq!(
+        refusal(|new| new.agents[1].avatar_id = "Sam".into()).await,
+        Some(SameAvatar)
+    );
+    assert_eq!(refusal(|_| {}).await, None);
+}
+
+/// Postgres refuses the invisible "null" character, which would look like a broken database.
+#[tokio::test(start_paused = true)]
+async fn hist_01_setup_text_is_cleaned() {
+    let store = MemoryStore::default();
+    let mut new = setup(1, 2, settings(true));
+    new.topic = "Tea\0?".into();
+    new.terms = "Be\0 kind.\nPlease.".into();
+    new.user_name = Some(" \0 ".into());
+    new.agents[0].name = " Sam\n\0Lee ".into();
+    new.agents[0].system_prompt = "  You\0 like tea.\n".into();
+    create(&store, &new).await.unwrap();
+    let saved = hobha_store::EventStore::setup(&store, new.id)
+        .await
+        .unwrap();
+    assert_eq!(saved.topic, "Tea?");
+    assert_eq!(saved.terms, "Be kind.\nPlease.");
+    assert_eq!(saved.user_name, None);
+    assert_eq!(saved.agents[0].name, "Sam Lee");
+    assert_eq!(saved.agents[0].system_prompt, "  You like tea.\n"); // AGT-05
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_09_the_turn_limit_can_change_while_running() {
     let slow = always(&slowly("Tea"));

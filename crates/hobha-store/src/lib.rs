@@ -8,6 +8,7 @@ use hobha_domain::{
     AgentId, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
     SessionKind, Settings,
 };
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use postgres::PgStore;
@@ -35,6 +36,18 @@ pub trait EventStore: Send + Sync {
     /// Conversations and after-talks that are `running` or `ending`. When the app starts, these are
     /// the ones a crash left behind.
     async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError>;
+
+    async fn app_settings(&self) -> Result<AppSettings, StoreError>;
+
+    async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError>;
+}
+
+/// The user's choices for the whole app. They are kept on this computer only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    /// What agents call the user. New conversations take a copy.
+    pub user_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +58,8 @@ pub struct NewSession {
     pub parent: Option<SessionId>,
     pub topic: String,
     pub terms: String,
+    /// What agents call the user. Without it they say "the user".
+    pub user_name: Option<String>,
     pub settings: Settings,
     /// In seat order.
     pub agents: Vec<NewAgent>,

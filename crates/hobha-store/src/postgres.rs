@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use crate::{EventStore, NewAgent, NewSession, StoreError};
+use crate::{AppSettings, EventStore, NewAgent, NewSession, StoreError};
 
 #[derive(Debug, Clone)]
 pub struct PgStore {
@@ -54,6 +54,7 @@ impl EventStore for PgStore {
             "time_limit": new.settings.time_limit,
             "turn_limit": new.settings.turn_limit,
             "last_speaker_seconds": new.settings.last_speaker_seconds,
+            "user_name": new.user_name,
         }))
         .execute(&mut *tx)
         .await
@@ -156,9 +157,14 @@ impl EventStore for PgStore {
         .await?
         .ok_or(StoreError::NotFound)?;
         let parent: Option<Uuid> = row.try_get("parent_id")?;
+        let saved: Value = row.try_get("settings")?;
+        let user_name = match saved.get("user_name") {
+            Some(name) => serde_json::from_value(name.clone())?,
+            None => None, // conversations from before M2.1
+        };
         let settings = Settings {
             user_takes_part: row.try_get("user_takes_part")?,
-            ..serde_json::from_value(row.try_get("settings")?)?
+            ..serde_json::from_value(saved)?
         };
 
         let mut agents = Vec::new();
@@ -186,6 +192,7 @@ impl EventStore for PgStore {
             parent: parent.map(SessionId),
             topic: row.try_get("topic")?,
             terms: row.try_get("terms")?,
+            user_name,
             settings,
             agents,
             at: row.try_get("created_at")?,
@@ -199,6 +206,27 @@ impl EventStore for PgStore {
         .fetch_all(&self.pool)
         .await?;
         Ok(ids.into_iter().map(SessionId).collect())
+    }
+
+    async fn app_settings(&self) -> Result<AppSettings, StoreError> {
+        let saved: Option<Value> = sqlx::query_scalar("SELECT settings FROM app_settings")
+            .fetch_optional(&self.pool)
+            .await?;
+        match saved {
+            Some(saved) => Ok(serde_json::from_value(saved)?),
+            None => Ok(AppSettings::default()),
+        }
+    }
+
+    async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO app_settings (settings) VALUES ($1)
+             ON CONFLICT (only_row) DO UPDATE SET settings = excluded.settings",
+        )
+        .bind(serde_json::to_value(settings)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }
 

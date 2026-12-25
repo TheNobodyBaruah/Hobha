@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::{fs, thread};
 
-use hobha_domain::{SessionId, SessionStatus};
+use hobha_domain::{SessionId, SessionStatus, one_line};
 use hobha_orchestrator::{Conversation, Live, Refused, SystemClock, create, recover};
 use hobha_store::{EventStore, PgStore};
 use tokio::sync::broadcast::error::RecvError;
@@ -22,7 +22,8 @@ use screen::{HELP, Screen, Typed, is_last, status};
 const USAGE: &str = "\
 Use it like this:
   cargo run -p hobha-cli -- run FILE         start the conversation in this file
-  cargo run -p hobha-cli -- resume ID FILE   continue one that was paused or interrupted";
+  cargo run -p hobha-cli -- resume ID FILE   continue one that was paused or interrupted
+  cargo run -p hobha-cli -- name NAME        what the agents call you, from the next conversation on";
 
 /// The database in compose.yaml. Its password is no secret: it only listens on this computer.
 const DEVELOPMENT_DATABASE: &str = "postgres://postgres:hobha@127.0.0.1:54329/hobha";
@@ -34,6 +35,7 @@ async fn main() -> ExitCode {
     let result = match arguments[..] {
         ["run", file] => run(file).await,
         ["resume", id, file] => resume(id, file).await,
+        ["name", name] => set_name(name).await,
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -45,11 +47,29 @@ async fn main() -> ExitCode {
     }
 }
 
+/// An empty name goes back to "the user".
+async fn set_name(name: &str) -> Result<(), String> {
+    let name = one_line(name);
+    let store = open_store().await?;
+    let mut settings = store.app_settings().await.map_err(text)?;
+    settings.user_name = (!name.is_empty()).then_some(name);
+    store.save_app_settings(&settings).await.map_err(text)?;
+    match settings.user_name {
+        Some(name) => println!("Saved. In new conversations the agents call you {name}."),
+        None => println!("Saved. In new conversations the agents call you \"the user\"."),
+    }
+    store.close().await;
+    Ok(())
+}
+
 async fn run(file: &str) -> Result<(), String> {
     let plan = read_plan(file)?;
-    let new = plan.new_session();
+    let mut new = plan.new_session();
     let providers = plan.providers(&new)?; // before saving anything, in case a key is missing
     let store = open_store().await?;
+    if new.user_name.is_none() {
+        new.user_name = store.app_settings().await.map_err(text)?.user_name;
+    }
 
     // Another window may be running it right now, so it is not touched here.
     if let Some(other) = store.unfinished().await.map_err(text)?.first() {
