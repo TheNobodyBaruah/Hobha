@@ -208,6 +208,23 @@ async fn sec_01_a_new_address_does_not_get_the_old_key() {
     assert!(desk.keys().is_empty());
 }
 
+/// The whole address is the same provider as its first part, so the key stays.
+#[tokio::test]
+async fn llm_01_a_whole_pasted_address_is_shortened() {
+    let desk = Desk::new().await;
+    let fake = Fake::new().await;
+    let whole = format!("{}/chat/completions", fake.address);
+    let provider = desk.add(&whole, Some(KEY)).await;
+    assert_eq!(provider.address, fake.address);
+    // One that was saved before Hobha shortened them.
+    let mut saved = desk.store.providers().await.unwrap().remove(0);
+    saved.address = Some(whole);
+    desk.store.change_provider(&saved).await.unwrap();
+    assert_eq!(desk.list().await, std::slice::from_ref(&provider));
+    let changed = desk.change(&provider, other(&fake.address, None)).await;
+    assert!(answer::<ProviderView>(changed).await.has_key);
+}
+
 #[tokio::test]
 async fn sec_01_deleting_a_provider_deletes_its_key() {
     let desk = Desk::new().await;
@@ -334,7 +351,7 @@ async fn agt_01_saved_agents_can_be_used_again() {
     let desk = Desk::new().await;
     let provider = desk.add("http://127.0.0.1:1/v1", None).await;
     let mut agent = json!({ "name": " Sam\n", "avatar": "voltkit", "system_prompt": "You are Sam.\n",
-        "provider": provider.id, "model": " some/model " });
+        "provider": provider.id, "model": " \"some/model\" " });
     let response = desk.api.post("/api/agents", agent.clone()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let saved: Value = response.json().await.unwrap();

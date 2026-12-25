@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use hobha_domain::{check_agent_name, one_line};
-use hobha_llm::ProviderError;
+use hobha_domain::{check_agent_name, model_name, one_line};
+use hobha_llm::{ProviderError, base_address};
 use hobha_store::{ProviderKind, SavedAgent, SavedProvider, Secrets, StoreError};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
@@ -108,7 +108,7 @@ fn read_agent(id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Proble
         avatar: request.avatar,
         system_prompt: request.system_prompt.replace('\0', ""),
         provider: request.provider,
-        model: one_line(&request.model),
+        model: model_name(&request.model),
     })
 }
 
@@ -133,7 +133,7 @@ fn read(id: Uuid, request: ProviderRequest) -> Result<(SavedProvider, Option<Str
             ProviderKind::Nvidia => None,
             ProviderKind::OpenaiCompatible => {
                 let address = one_line(&request.address.unwrap_or_default());
-                Some(address.trim_end_matches('/').to_owned())
+                Some(base_address(&address).to_owned())
             }
         },
         key_name: None,

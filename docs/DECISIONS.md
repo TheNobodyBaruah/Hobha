@@ -12,6 +12,9 @@ Newest first. Each entry says what was decided and why.
 - **A key belongs to one address.** When a provider gets a new address, its key is deleted first, because it
   would otherwise be sent to a stranger. NVIDIA's address is fixed in the code. Addresses with a password, a
   question mark or a `#` in them are refused, because those can hold secrets.
+- **A whole pasted address works too.** Providers often show it with `/chat/completions` at the end, which
+  Hobha adds itself. Quotation marks around the name of a model are left out as well. The owner's first
+  test failed over both.
 - **No key is ever in the keychain without something that points to it.** So the name is saved before the
   key, and a provider is deleted after its key. If a step fails, the provider is still there to see.
 - **A conversation does not start when a key is missing,** instead of being sent without one. Keys are read

@@ -23,7 +23,7 @@ pub use seat::{AgentState, Reading, Role, Seat, enough_speakers};
 pub use session::{AftertalkRefused, ReplayError, Session};
 pub use settings::{
     FloorPolicy, MAX_AGENTS, Setting, Settings, SetupRefused, TimeLimit, check_agent_name,
-    check_setup, one_line,
+    check_setup, model_name, one_line,
 };
 pub use shot::{ShotRefused, ShotRules, check_shot};
 pub use status::{

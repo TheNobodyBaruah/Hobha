@@ -323,6 +323,39 @@ fn sec_01_a_key_is_only_sent_over_an_encrypted_connection() {
 }
 
 /// A redirect could lead the key, or the conversation, to somewhere the user never chose.
+/// Many providers show the whole address in their examples, so people paste all of it.
+#[test]
+fn llm_01_the_end_of_a_pasted_address_is_left_out() {
+    let base = "https://example.com/v1";
+    for pasted in [
+        base,
+        "https://example.com/v1/",
+        "https://example.com/v1/chat/completions",
+        " https://example.com/v1/chat/completions/ ",
+    ] {
+        assert_eq!(base_address(pasted), base);
+    }
+}
+
+#[tokio::test]
+async fn llm_01_a_whole_pasted_address_works() {
+    let (address, server) = serve(ok(""), 1000).await;
+    ask(&format!("{address}/chat/completions"), request()).await;
+    let sent = server.await.unwrap();
+    assert_eq!(sent.matches("/chat/completions").count(), 1, "{sent}");
+}
+
+#[tokio::test]
+async fn llm_01_a_404_says_where_to_look() {
+    let items = ask_for(error("404 Not Found", "", "404 page not found")).await;
+    let [Err(problem)] = &items[..] else {
+        panic!("{items:?}");
+    };
+    assert!(!problem.worth_retrying());
+    let text = problem.to_string();
+    assert!(text.contains("model") && text.contains("address"), "{text}");
+}
+
 #[tokio::test]
 async fn sec_01_redirects_are_not_followed() {
     let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();

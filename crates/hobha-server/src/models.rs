@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible, ProviderError};
+use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible, ProviderError, base_address};
 use hobha_orchestrator::{Connect, Providers};
 use hobha_store::{NewSession, ProviderKind, SavedItems, SavedProvider, Secrets};
 use tokio::task::spawn_blocking;
@@ -83,7 +83,9 @@ impl SavedModels {
 pub fn address(provider: &SavedProvider) -> &str {
     match provider.kind {
         ProviderKind::Nvidia => NVIDIA,
-        ProviderKind::OpenaiCompatible => provider.address.as_deref().unwrap_or_default(),
+        ProviderKind::OpenaiCompatible => {
+            base_address(provider.address.as_deref().unwrap_or_default())
+        }
     }
 }
 

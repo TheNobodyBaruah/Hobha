@@ -14,6 +14,7 @@ use crate::{
     ApiKey, ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage,
 };
 
+const CHAT: &str = "/chat/completions";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest silence allowed. A busy provider may take a while before the first word.
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -28,11 +29,22 @@ pub struct OpenAiCompatible {
     key: Option<ApiKey>,
 }
 
+/// The part of a provider's address that stays the same. Its documentation often shows the whole address,
+/// with the ending that is added here.
+#[must_use]
+pub fn base_address(address: &str) -> &str {
+    let address = address.trim().trim_end_matches('/');
+    address
+        .strip_suffix(CHAT)
+        .unwrap_or(address)
+        .trim_end_matches('/')
+}
+
 impl OpenAiCompatible {
-    /// `address` is the part before `/chat/completions`. `key` is not needed for a model running on
+    /// `address` is the part before `/chat/completions`, or all of it. `key` is not needed for a model running on
     /// this computer.
     pub fn new(address: &str, key: Option<ApiKey>) -> Result<OpenAiCompatible, ProviderError> {
-        let url = format!("{}/chat/completions", address.trim_end_matches('/'));
+        let url = format!("{}{CHAT}", base_address(address));
         let url = Url::parse(&url).map_err(|_| ProviderError::BadAddress)?;
         // A password or a key in the address would be saved and shown with it (SEC-01).
         let has_secret = !url.username().is_empty() || url.password().is_some();
@@ -73,6 +85,10 @@ impl OpenAiCompatible {
             StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
                 retry_after: retry_after(&response),
             },
+            StatusCode::NOT_FOUND => {
+                let text = response.text().await.unwrap_or_default();
+                ProviderError::NotFound(self.readable(&text))
+            }
             _ if status.is_server_error() => ProviderError::Unavailable(status.to_string()),
             _ => {
                 let text = response.text().await.unwrap_or_default();

@@ -258,7 +258,7 @@
   {#if receivers.length > 0}
     <p class="note">
       Everything said in this conversation is sent to {receivers.map((provider) => provider.label).join(', ')}.
-      {#if receivers.some((provider) => provider.kind === 'nvidia')}
+      {#if receivers.some((provider) => provider.address.includes('.nvidia.com'))}
         NVIDIA's free trial logs what it receives, so keep private things out.
       {/if}
     </p>

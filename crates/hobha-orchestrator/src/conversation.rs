@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hobha_domain::{
     AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, TimeLimit, UNFINISHED,
-    check_agent_name, check_setup, interruption, one_line,
+    check_agent_name, check_setup, interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
@@ -62,7 +62,7 @@ fn cleaned(new: &NewSession) -> NewSession {
     new.terms = new.terms.replace('\0', "");
     for agent in &mut new.agents {
         agent.name = one_line(&agent.name);
-        agent.model = one_line(&agent.model);
+        agent.model = model_name(&agent.model);
         agent.system_prompt = agent.system_prompt.replace('\0', "");
     }
     new

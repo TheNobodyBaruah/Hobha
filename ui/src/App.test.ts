@@ -8,7 +8,7 @@ import { connect } from './tauri'
 vi.mock('./tauri', () => ({ connect: vi.fn() }))
 
 const connection = { address: 'http://127.0.0.1:1234', token: 'secret-token' }
-const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://nvidia', has_key: true }
+const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://integrate.api.nvidia.com/v1', has_key: true }
 let app: Record<string, unknown>
 
 /** What the local API answers, such as `GET /api/settings`. A test can change it. */
@@ -257,8 +257,10 @@ test('agt-05 the user can read what each agent is told', async () => {
 })
 
 test('sec-08 the page says who receives the conversation, and that NVIDIA logs it', async () => {
-  const ollama = { ...nvidia, id: 'p2', kind: 'openai_compatible', label: 'Ollama' }
-  answers['GET /api/providers'] = () => [ollama, nvidia]
+  const ollama = { ...nvidia, id: 'p2', kind: 'openai_compatible', label: 'Ollama', address: 'http://localhost:11434/v1' }
+  // Added with "Add another service" instead of "Add NVIDIA", which changes nothing about who gets it.
+  const other = { ...ollama, id: 'p3', label: 'Mine', address: 'https://integrate.api.nvidia.com/v1' }
+  answers['GET /api/providers'] = () => [ollama, nvidia, other]
   open()
   await see('is sent to Ollama.')
   expect(shown()).not.toContain("NVIDIA's free trial")
@@ -267,4 +269,8 @@ test('sec-08 the page says who receives the conversation, and that NVIDIA logs i
   select.dispatchEvent(new Event('change', { bubbles: true }))
   flushSync()
   expect(shown()).toContain("is sent to Ollama, NVIDIA. NVIDIA's free trial logs what it receives")
+  select.selectedIndex = 3
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  expect(shown()).toContain("is sent to Ollama, Mine. NVIDIA's free trial")
 })

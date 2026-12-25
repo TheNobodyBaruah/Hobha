@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, create};
+use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, checked, create};
 use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockReply};
 use std::sync::Arc;
@@ -242,6 +242,17 @@ async fn agt_03_names_and_avatars_are_used_once() {
     };
     assert_eq!(refusal(passed).await, Some(TimeHasPassed));
     assert_eq!(refusal(|_| {}).await, None);
+}
+
+/// Examples in code have quotation marks around the name, and they are easily copied along.
+#[test]
+fn llm_01_quotation_marks_around_a_model_are_left_out() {
+    let mut new = setup(1, 2, settings(false));
+    new.agents[0].model = " \"z-ai/glm-5.3-flash\"\n".into();
+    new.agents[1].model = "“some/model”".into();
+    let new = checked(&new).unwrap();
+    assert_eq!(new.agents[0].model, "z-ai/glm-5.3-flash");
+    assert_eq!(new.agents[1].model, "some/model");
 }
 
 #[tokio::test(start_paused = true)]

@@ -138,7 +138,10 @@
           <label class="field">
             Address
             <input bind:value={form.address} placeholder="http://localhost:11434/v1" spellcheck="false" />
-            <span class="soft">Changing the address of a provider deletes its key.</span>
+            <span class="soft">
+              It usually ends with /v1. For NVIDIA, use the "Add NVIDIA" button instead, which knows the address.
+              Changing the address of a provider deletes its key.
+            </span>
           </label>
         {/if}
         <label class="field">

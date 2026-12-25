@@ -12,7 +12,7 @@ use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
 pub use key::ApiKey;
-pub use openai_compatible::OpenAiCompatible;
+pub use openai_compatible::{OpenAiCompatible, base_address};
 
 /// A service that runs chat models.
 pub trait ChatProvider: Send + Sync {
@@ -90,6 +90,8 @@ pub enum ProviderError {
     KeyRefused,
     #[error("the provider's rate limit was reached")]
     RateLimited { retry_after: Option<Duration> },
+    #[error("the provider does not know this model, or its address is wrong (404): {0}")]
+    NotFound(String),
     #[error("the provider refused the request ({status}): {message}")]
     Refused { status: u16, message: String },
     #[error("the provider cannot be reached: {0}")]
@@ -109,6 +111,7 @@ impl ProviderError {
             ProviderError::BadAddress
             | ProviderError::NotEncrypted
             | ProviderError::KeyRefused
+            | ProviderError::NotFound(_)
             | ProviderError::Refused { .. } => false,
         }
     }

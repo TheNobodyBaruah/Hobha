@@ -168,6 +168,13 @@ pub fn check_agent_name(name: &str) -> Result<(), SetupRefused> {
     Ok(())
 }
 
+/// The name of a model as its provider knows it, without quotation marks that were copied along.
+#[must_use]
+pub fn model_name(text: &str) -> String {
+    let around = |letter: char| letter.is_whitespace() || "\"'`“”‘’".contains(letter);
+    one_line(text).trim_matches(around).to_owned()
+}
+
 /// A name as it is saved and shown: on one line, so it cannot pass for a line that Hobha wrote. The
 /// invisible null character goes too, because Postgres cannot store it.
 #[must_use]
