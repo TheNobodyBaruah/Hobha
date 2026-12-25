@@ -1,45 +1,16 @@
 //! Opening and closing Hobha without its window. Most tests start a real Postgres, which
 //! `scripts/get_postgres.py` prepares and `HOBHA_POSTGRES_DIR` points to.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
-use std::{env, fs, thread};
+use std::{env, fs};
 
-use hobha_app::{App, Connection, Database, Failure, OpenProblem, Secrets, Setup};
-use hobha_orchestrator::Providers;
-use hobha_testkit::with_database;
+use hobha_app::{App, Connection, Database, Failure, OpenProblem, Setup};
+use hobha_testkit::{Notebook, with_database};
 use tokio::time::timeout;
 use uuid::Uuid;
-
-/// Stands in for the keychain.
-#[derive(Default)]
-struct Notebook {
-    saved: Mutex<HashMap<String, String>>,
-    broken: AtomicBool,
-    /// Like a keychain that asks the user to unlock it, and gets no answer.
-    waits: AtomicBool,
-}
-
-impl Secrets for Notebook {
-    fn read(&self, name: &str) -> Result<Option<String>, String> {
-        if self.waits.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_secs(3));
-        }
-        if self.broken.load(Ordering::Relaxed) {
-            return Err("it is locked".into());
-        }
-        Ok(self.saved.lock().unwrap().get(name).cloned())
-    }
-
-    fn save(&self, name: &str, secret: &str) -> Result<(), String> {
-        let mut saved = self.saved.lock().unwrap();
-        saved.insert(name.into(), secret.into());
-        Ok(())
-    }
-}
 
 /// A folder of its own for each test, deleted at the end.
 struct Home(PathBuf);
@@ -51,11 +22,11 @@ impl Home {
 
     fn app(&self, secrets: &Arc<Notebook>) -> App {
         let programs = env::var("HOBHA_POSTGRES_DIR").unwrap_or_default();
-        app(Database::Managed {
+        let database = Database::Managed {
             programs: programs.into(),
             home: self.0.clone(),
-            secrets: secrets.clone(),
-        })
+        };
+        app(database, secrets)
     }
 
     fn postgres_runs(&self) -> bool {
@@ -69,10 +40,10 @@ impl Drop for Home {
     }
 }
 
-fn app(database: Database) -> App {
+fn app(database: Database, secrets: &Arc<Notebook>) -> App {
     App::new(Setup {
         database,
-        connect: Arc::new(Providers::new()),
+        secrets: secrets.clone(),
         allowed_origins: vec!["tauri://localhost".into()],
     })
 }
@@ -175,11 +146,22 @@ async fn sec_01_a_database_without_its_password_is_left_alone() {
 #[ignore = "needs HOBHA_DATABASE_URL"]
 async fn app_can_use_a_server_that_somebody_else_started() {
     with_database(|address| async move {
-        let first = app(Database::External(address.clone()));
-        set_name(&first.connection().await.unwrap(), "Asha").await;
+        let secrets = Arc::new(Notebook::default());
+        let first = app(Database::External(address.clone()), &secrets);
+        let connection = first.connection().await.unwrap();
+        set_name(&connection, "Asha").await;
+        let new = r#"{"kind":"nvidia","label":"N","address":null,"key":"test-SECRET"}"#;
+        let url = format!("{}/api/providers", connection.address);
+        let request = reqwest::Client::new().post(url);
+        let request = request.bearer_auth(&connection.token).body(new);
+        let request = request.header("Content-Type", "application/json");
+        assert_eq!(request.send().await.unwrap().status(), 201);
         first.close().await;
+        // SEC-01: the key is in the keychain also when somebody else runs the database.
+        let keys: Vec<String> = secrets.saved.lock().unwrap().values().cloned().collect();
+        assert_eq!(keys, ["test-SECRET"]);
 
-        let second = app(Database::External(address)); // the server is still there
+        let second = app(Database::External(address), &secrets); // the server is still there
         let connection = second.connection().await.unwrap();
         assert!(settings(&connection).await.contains("Asha"));
         second.close().await;
@@ -214,7 +196,7 @@ async fn app_closes_at_once_while_the_keychain_waits_for_the_user() {
 #[tokio::test]
 async fn sec_01_a_failure_never_shows_the_database_address() {
     let address = "postgres://someone:hunter2@127.0.0.1:1/hobha";
-    let app = app(Database::External(address.into()));
+    let app = app(Database::External(address.into()), &Arc::default());
     let Err(failure) = app.connection().await else {
         panic!("nothing listens there");
     };
@@ -225,11 +207,11 @@ async fn sec_01_a_failure_never_shows_the_database_address() {
 #[tokio::test]
 async fn app_says_when_postgres_is_missing() {
     let (home, secrets) = (Home::new(), Arc::new(Notebook::default()));
-    let app = app(Database::Managed {
+    let database = Database::Managed {
         programs: Path::new("nowhere").into(),
         home: home.0.clone(),
-        secrets,
-    });
+    };
+    let app = app(database, &secrets);
     let Err(failure) = app.connection().await else {
         panic!("there is no Postgres there");
     };

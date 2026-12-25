@@ -794,6 +794,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `GET/PUT /api/settings` | The user's choices for the whole app, such as their name |
 | `GET /api/tools` | Tool list |
 | `POST /api/sessions` · `GET /api/sessions?query=&state=` | Create a draft · list and search |
+| `POST /api/prompt-preview` | What each agent of a new conversation would be told. Saves nothing |
 | `GET /api/sessions/{id}` · `DELETE /api/sessions/{id}` | Open · delete |
 | `POST /api/sessions/{id}/start` · `/pause` · `/resume` · `/stop` | Control |
 | `POST /api/sessions/{id}/messages` | User message, optional `to` agent |

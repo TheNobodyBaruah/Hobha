@@ -9,7 +9,7 @@ use futures::future::join_all;
 use hobha_domain::*;
 use hobha_server::*;
 use hobha_store::{EventStore, PgStore};
-use hobha_testkit::with_database;
+use hobha_testkit::{MemoryStore, TestClock, with_database};
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
@@ -173,6 +173,91 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     assert_eq!(api.create(named).await.user_name.as_deref(), Some("Mina"));
 }
 
+/// AGT-05: the user can read what each agent is told before anything is saved or sent.
+#[tokio::test]
+async fn agt_05_the_prompts_can_be_seen_before_the_start() {
+    let (api, store) = Api::new(says("Tea")).await;
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["agents"][1]["system_prompt"] = json!("You are Riya,\n  a barista.");
+    new["terms"] = json!("Be kind.");
+    let answer = api.post("/api/prompt-preview", new.clone()).await;
+    let previews: Vec<PromptPreview> = answer.json().await.unwrap();
+    assert_eq!(previews.len(), 2);
+    assert_eq!(previews[1].agent, "Riya");
+    let prompt = &previews[1].prompt;
+    assert!(prompt.starts_with("You are Riya,\n  a barista.\n"));
+    assert!(prompt.contains("Be kind.") && prompt.contains("The other agents are: Sam."));
+    let drafts = store.with_status(&[SessionStatus::Draft]).await.unwrap();
+    assert_eq!(drafts, []);
+
+    new["topic"] = json!("");
+    let refused = api.post("/api/prompt-preview", new).await;
+    let refused = problem(refused, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::Setup(SetupRefused::NoTopic));
+}
+
+/// So that a window that loads again finds the conversation that must have a Stop button.
+#[tokio::test]
+async fn prd_10_the_running_conversation_can_be_found() {
+    let (api, _) = Api::new(hangs("Tea")).await;
+    let running = async || -> Vec<SessionView> {
+        let answer = api.get("/api/sessions?state=running").await;
+        answer.json().await.unwrap()
+    };
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    assert_eq!(running().await, []);
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    assert_eq!(running().await[0].id, new.id);
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    assert_eq!(running().await, []);
+    problem(
+        api.get("/api/sessions?state=x").await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+}
+
+/// The owner's decision: a clock time also ends a paused conversation. After a restart nobody has
+/// opened it, and it still has to end. The limit was chosen after the start, so only an event has it.
+#[tokio::test]
+async fn run_07_a_clock_time_ends_a_paused_conversation_after_a_restart() {
+    let store = std::sync::Arc::new(MemoryStore::default());
+    let start = async |hours: u64| {
+        let clock = std::sync::Arc::new(TestClock::new());
+        clock.sleep_computer(Duration::from_secs(hours * 3600));
+        let mocks = Mocks {
+            reply: hangs("Tea"),
+            times: 1,
+        };
+        let mut options = options(store.clone(), std::sync::Arc::new(mocks));
+        options.clock = clock.clone();
+        (Api::start(options).await, clock)
+    };
+    let (api, _) = start(0).await;
+    let new = api.create(new_session(&["Sam", "Riya"])).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    let limit = Setting::TimeLimit(Some(TimeLimit::Until(
+        TestClock::START + chrono::TimeDelta::hours(1),
+    )));
+    let change = api.request(Method::PATCH, &path(new.id, "/settings"));
+    let changed = change.json(&limit).send().await.unwrap();
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    api.server.shutdown().await;
+
+    let (api, clock) = start(2).await;
+    let mut stream = api.watch(new.id, 0).await;
+    let warned = |update: &Update| {
+        matches!(update, Update::Event { event }
+            if matches!(event.payload, EventPayload::TimeWarning { .. }))
+    };
+    stream.wait_for(warned).await;
+    assert_eq!(api.view(new.id).await.status, SessionStatus::Paused);
+    clock.sleep_computer(Duration::from_secs(121));
+    while stream.next().await.is_some() {}
+    let ended = api.view(new.id).await;
+    assert_eq!(ended.end_reason, Some(EndReason::TimeLimit));
+}
+
 /// D6: however many requests come at once, one actor owns the conversation.
 #[tokio::test(flavor = "multi_thread")]
 async fn d6_requests_at_the_same_moment_open_a_conversation_once() {
@@ -214,7 +299,7 @@ async fn d6_a_halted_conversation_can_be_resumed() {
         at: chrono::Utc::now(),
         payload: EventPayload::TimeWarning { seconds_left: 1 },
     };
-    store.append(&stranger).await.unwrap();
+    store.append(std::slice::from_ref(&stranger)).await.unwrap();
     let stop = api.post(&path(new.id, "/stop"), json!(null)).await;
     assert_eq!(
         problem(stop, StatusCode::CONFLICT).await.reason,

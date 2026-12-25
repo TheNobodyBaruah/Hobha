@@ -9,7 +9,7 @@ use hobha_domain::*;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
 use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
-use hobha_testkit::{MemoryStore, MockProvider, MockReply};
+use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -69,12 +69,10 @@ impl Api {
     }
 
     pub async fn with(store: Arc<dyn EventStore>, mocks: Mocks) -> Api {
-        let options = Options {
-            store,
-            clock: Arc::new(SystemClock),
-            connect: Arc::new(mocks),
-            allowed_origins: vec![WINDOW.into()],
-        };
+        Api::start(options(store, Arc::new(mocks))).await
+    }
+
+    pub async fn start(options: Options) -> Api {
         Api {
             server: Server::start(options).await.unwrap(),
             client: Client::new(),
@@ -123,14 +121,26 @@ impl Api {
     }
 }
 
+/// With nothing saved, and an empty keychain.
+pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options {
+    Options {
+        store,
+        saved: Arc::new(MemoryStore::default()),
+        secrets: Arc::new(Notebook::default()),
+        clock: Arc::new(SystemClock),
+        connect,
+        allowed_origins: vec![WINDOW.into()],
+    }
+}
+
 /// The address of something about one conversation.
 pub fn path(id: SessionId, rest: &str) -> String {
     format!("/api/sessions/{}{rest}", id.0)
 }
 
 pub fn new_session(names: &[&str]) -> Value {
-    let agents = names.iter().map(|name| {
-        json!({ "role": "speaker", "name": name, "avatar_id": name, "system_prompt": "", "model": "mock" })
+    let agents = names.iter().zip(Avatar::ALL.into_iter().cycle()).map(|(name, avatar)| {
+        json!({ "role": "speaker", "name": name, "avatar": avatar, "provider": null, "system_prompt": "", "model": "mock" })
     });
     let settings = Settings {
         user_takes_part: true,
@@ -216,8 +226,8 @@ impl EventStore for SlowStore {
         self.0.create(new).await
     }
 
-    async fn append(&self, event: &Event) -> Result<(), StoreError> {
-        self.0.append(event).await
+    async fn append(&self, events: &[Event]) -> Result<(), StoreError> {
+        self.0.append(events).await
     }
 
     async fn session(&self, id: SessionId) -> Result<Session, StoreError> {
@@ -228,8 +238,8 @@ impl EventStore for SlowStore {
         self.0.setup(id).await
     }
 
-    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError> {
-        self.0.unfinished().await
+    async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError> {
+        self.0.with_status(any_of).await
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {

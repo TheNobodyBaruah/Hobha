@@ -2,18 +2,22 @@
 
 mod managed;
 mod postgres;
+mod saved;
+mod secrets;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
-    SessionKind, Settings,
+    AgentId, Avatar, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
+    SessionKind, SessionStatus, Settings,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
+pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
+pub use secrets::Secrets;
 
 /// Where conversations are kept. The app uses [`PgStore`]; tests can use the one in
 /// `hobha-testkit`, which keeps everything in memory.
@@ -22,9 +26,9 @@ pub trait EventStore: Send + Sync {
     /// Saves a new draft and its first event, which it returns.
     async fn create(&self, new: &NewSession) -> Result<Event, StoreError>;
 
-    /// Saves the next event, and everything it changes, in one step (ELM-04). If it is refused,
-    /// nothing is saved.
-    async fn append(&self, event: &Event) -> Result<(), StoreError>;
+    /// Saves the next events of one conversation, and everything they change, in one step (ELM-04). If
+    /// one is refused, nothing is saved.
+    async fn append(&self, events: &[Event]) -> Result<(), StoreError>;
 
     /// Every event so far, oldest first.
     async fn events(&self, id: SessionId) -> Result<Vec<Event>, StoreError>;
@@ -35,9 +39,8 @@ pub trait EventStore: Send + Sync {
     /// What the conversation was created with. Later changes to its settings are in its events.
     async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError>;
 
-    /// Conversations and after-talks that are `running` or `ending`. When the app starts, these are
-    /// the ones a crash left behind.
-    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError>;
+    /// Conversations and after-talks in one of these states, oldest first.
+    async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError>;
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError>;
 
@@ -74,7 +77,7 @@ pub struct NewAgent {
     pub id: AgentId,
     pub role: Role,
     pub name: String,
-    pub avatar_id: String,
+    pub avatar: Avatar,
     pub system_prompt: String,
     pub provider: Option<Uuid>,
     pub model: String,
@@ -102,13 +105,16 @@ impl NewSession {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("there is no such conversation")]
+    /// The conversation, provider or agent, whichever was asked for.
+    #[error("it does not exist")]
     NotFound,
     #[error("a conversation with this id already exists")]
     AlreadyExists,
     /// The rules in `hobha-domain` do not allow this event next.
     #[error("this event cannot come next: {0:?}")]
     Refused(ReplayError),
+    #[error("the agent's provider does not exist")]
+    UnknownProvider,
     /// HIST-05.
     #[error("another conversation is already running")]
     AnotherIsRunning,

@@ -15,6 +15,8 @@ const WAITS: [Duration; 3] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
 ];
+/// How often a model may stay silent in one turn. Each time takes minutes.
+const MOST_SILENCES: u32 = 2;
 /// The longest a provider may ask us to wait.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
@@ -39,6 +41,7 @@ pub fn attempts(
 ) -> BoxStream<'static, TurnItem> {
     let items = stream! {
         let mut waits = WAITS.into_iter();
+        let mut silences = 0;
         loop {
             let mut reply = provider.stream(request.clone());
             let mut said_something = false;
@@ -65,7 +68,11 @@ pub fn attempts(
                 }
             };
             drop(reply);
-            let next_wait = waits.next().filter(|_| error.worth_retrying());
+            if matches!(error, ProviderError::Silent(_)) {
+                silences += 1;
+            }
+            let try_again = error.worth_retrying() && silences < MOST_SILENCES;
+            let next_wait = waits.next().filter(|_| try_again);
             let Some(wait) = next_wait else {
                 yield TurnItem::Failed(error.to_string());
                 return;

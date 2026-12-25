@@ -2,6 +2,65 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: New conversations, saved agents and keys (M2.3)
+
+**Keys (SEC-01)**
+
+- **A key can be set and never read.** The database has only the name of its keychain entry, such as
+  `provider-` and a random number. The API and the page only learn whether there is one, and the page
+  forgets it as soon as it is saved.
+- **A key belongs to one address.** When a provider gets a new address, its key is deleted first, because it
+  would otherwise be sent to a stranger. NVIDIA's address is fixed in the code. Addresses with a password, a
+  question mark or a `#` in them are refused, because those can hold secrets.
+- **A whole pasted address works too.** Providers often show it with `/chat/completions` at the end, which
+  Hobha adds itself. Quotation marks around the name of a model are left out as well. The owner's first
+  test failed over both.
+- **A model that stays silent is not called unreachable.** On NVIDIA's free trial some models took the
+  request and sent nothing for two minutes, while another one answered. The message now says that the
+  model may be overloaded, instead of sending the user to look for a wrong address (RUN-10).
+- **A silent model is asked only twice in one turn**, which the owner decided. Every silence lasts two
+  minutes, so the usual four tries held up a conversation for almost nine. Other failures keep four.
+- **No key is ever in the keychain without something that points to it.** So the name is saved before the
+  key, and a provider is deleted after its key. If a step fails, the provider is still there to see.
+- **A conversation does not start when a key is missing,** instead of being sent without one. Keys are read
+  at each start and resume, so a new key works at once.
+- **The keychain has 30 seconds to answer** when a conversation starts, because it cannot be stopped during
+  that time. Saving a key waits as long as the user needs to unlock the keychain.
+- **With `HOBHA_DATABASE_URL`, keys are still in the keychain.** Only the database's own password is not.
+  This changes what M2.2 said.
+
+**Setting up a conversation**
+
+- **The seven templates of CONV-02 are only in the page.** The backend never knows which one was used. All
+  suggest "everyone in turn", the owner's default. Choosing one never replaces terms the user has written.
+- **A clock time means the next time the clock shows it,** and the page says which day that is.
+- **A new conversation has no time limit until the user chooses one,** and then 60 minutes is filled in,
+  a length the owner called good. It can be changed.
+- **"Only listen" is chosen at first.** The user can take part in the terminal; the app's own chat is M2.4.
+- **What each agent is told is written by the same code that writes the real prompt** (AGT-05), at
+  `POST /api/prompt-preview`.
+- **A draft that could not start is used again** when the user presses Start without changing anything.
+- **Avatars are a fixed list in the code** (`Avatar`), so a missing or unknown one cannot be saved. The flat
+  pictures are placeholders, and each has its own shape (the owner's wish).
+- **The page says who receives the conversation** (SEC-08), and that NVIDIA's free trial logs it.
+
+**Ending conversations**
+
+- **After a start, paused conversations with a clock-time limit are opened,** so that they end by the clock.
+  If the time passed while Hobha was closed, the warning still comes 2 minutes before the end. A later time
+  can be chosen through the API during those 2 minutes; the window gets a control for it in M2.4.
+- **A paused conversation goes from `paused` to `ended` in one step.** In between it would count as running,
+  and the database refuses that while another one runs (HIST-05). Before this, Stop failed in that case.
+
+**Known limit:** when a provider is deleted, its paused conversations can never be continued, because
+nothing can give their agents another one. The page says so before deleting. To replace a key, change the
+provider.
+
+**Left for later:** the plain view after Start is only there so that nothing runs without a Stop button; the
+chat replaces it (M2.4). Until the library (M2.5), the window offers only the newest paused conversation.
+Thinking (M3.2), voices, tools, documents, the cost estimate (CONV-06) and the moderator come with their
+milestones.
+
 ## 2026-12-25: The app window and its own database (M2.2)
 
 **The database**
@@ -17,7 +76,7 @@ Newest first. Each entry says what was decided and why.
   Text is always UTF-8 and sorted the same way on every computer.
 - **A Postgres that was left behind is stopped only if it is ours:** it must accept our password and have
   the unique number of our database. If nobody answers, only Postgres's note about the old process is removed.
-- **`HOBHA_DATABASE_URL` still means another server.** Then neither the keychain nor our Postgres is used.
+- **`HOBHA_DATABASE_URL` still means another server.** Then our Postgres is not used.
 - **Opening the store fails at once when no server is there.** The library would try for 30 seconds.
 
 **The window**
@@ -105,9 +164,6 @@ for the token) and `subtle` (compares it without its timing giving anything away
 
 **Known limits**
 
-- **A paused conversation with a clock-time limit is ended only once it has been opened,** which happens
-  when the user presses something, not when they look at it. After a restart nobody has. Handle it in M2.3,
-  when clock times can be set.
 - **The app keeps a little memory for every conversation somebody has looked at,** until it closes. Look at
   it again with the library (M2.5).
 

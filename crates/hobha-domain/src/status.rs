@@ -24,6 +24,10 @@ pub enum SessionStatus {
     Ended,
 }
 
+/// A conversation in one of these states has an actor. When the app starts, it means that a crash left it
+/// behind.
+pub const UNFINISHED: [SessionStatus; 2] = [SessionStatus::Running, SessionStatus::Ending];
+
 /// What the user, or a limit, asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {

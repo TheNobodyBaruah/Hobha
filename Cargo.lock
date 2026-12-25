@@ -1805,7 +1805,6 @@ name = "hobha-desktop"
 version = "0.1.0"
 dependencies = [
  "hobha-app",
- "hobha-orchestrator",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -1880,7 +1879,9 @@ dependencies = [
  "chrono",
  "futures",
  "getrandom 0.4.4",
+ "hobha-context",
  "hobha-domain",
+ "hobha-llm",
  "hobha-orchestrator",
  "hobha-store",
  "hobha-testkit",
@@ -1907,6 +1908,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.24",
  "tokio",
+ "ts-rs",
  "uuid",
 ]
 

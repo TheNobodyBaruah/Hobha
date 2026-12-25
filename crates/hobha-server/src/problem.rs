@@ -41,6 +41,14 @@ pub enum Reason {
     NoProvider,
     AlreadyOpen,
     Halted,
+    /// A provider needs a name.
+    NoLabel,
+    BadAddress,
+    NotEncrypted,
+    BadKey,
+    UnknownProvider,
+    /// The computer's keychain did not do what it was asked.
+    Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.
     #[serde(untagged)]
     Setup(SetupRefused),
@@ -69,7 +77,7 @@ impl Problem {
             Reason::WrongOrigin => StatusCode::FORBIDDEN,
             Reason::NotFound => StatusCode::NOT_FOUND,
             Reason::InvalidRequest => StatusCode::BAD_REQUEST,
-            Reason::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+            Reason::Failed | Reason::Keychain => StatusCode::INTERNAL_SERVER_ERROR,
             Reason::Closing => StatusCode::SERVICE_UNAVAILABLE,
             // Every rule of a conversation (PRD section 10).
             _ => StatusCode::CONFLICT,
@@ -85,8 +93,20 @@ impl IntoResponse for Problem {
 
 impl From<StoreError> for Problem {
     fn from(error: StoreError) -> Problem {
-        if matches!(error, StoreError::NotFound) {
-            return Problem::new(Reason::NotFound, "There is no such conversation.");
+        match error {
+            StoreError::NotFound => {
+                return Problem::new(
+                    Reason::NotFound,
+                    "This does not exist. Maybe it was deleted.",
+                );
+            }
+            StoreError::UnknownProvider => {
+                return Problem::new(
+                    Reason::UnknownProvider,
+                    "The provider of one of the agents was deleted. Choose another one.",
+                );
+            }
+            _ => {}
         }
         // The details are for developers, and stay out of the answer.
         eprintln!("The local API could not use the database: {error}");
@@ -94,6 +114,12 @@ impl From<StoreError> for Problem {
             Reason::Failed,
             "Something went wrong with the database. What was saved before is safe.",
         )
+    }
+}
+
+impl From<SetupRefused> for Problem {
+    fn from(refused: SetupRefused) -> Problem {
+        Problem::new(Reason::Setup(refused), &refused.to_string())
     }
 }
 

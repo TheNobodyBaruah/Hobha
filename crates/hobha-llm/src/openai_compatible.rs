@@ -14,6 +14,7 @@ use crate::{
     ApiKey, ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage,
 };
 
+const CHAT: &str = "/chat/completions";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest silence allowed. A busy provider may take a while before the first word.
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -26,14 +27,40 @@ pub struct OpenAiCompatible {
     client: Client,
     url: Url,
     key: Option<ApiKey>,
+    silence_limit: Duration,
+}
+
+/// The part of a provider's address that stays the same. Its documentation often shows the whole address,
+/// with the ending that is added here.
+#[must_use]
+pub fn base_address(address: &str) -> &str {
+    let address = address.trim().trim_end_matches('/');
+    address
+        .strip_suffix(CHAT)
+        .unwrap_or(address)
+        .trim_end_matches('/')
 }
 
 impl OpenAiCompatible {
-    /// `address` is the part before `/chat/completions`. `key` is not needed for a model running on
+    /// `address` is the part before `/chat/completions`, or all of it. `key` is not needed for a model running on
     /// this computer.
     pub fn new(address: &str, key: Option<ApiKey>) -> Result<OpenAiCompatible, ProviderError> {
-        let url = format!("{}/chat/completions", address.trim_end_matches('/'));
+        OpenAiCompatible::with_silence_limit(address, key, SILENCE_TIMEOUT)
+    }
+
+    /// The same, with another limit for how long the provider may send nothing.
+    pub fn with_silence_limit(
+        address: &str,
+        key: Option<ApiKey>,
+        silence_limit: Duration,
+    ) -> Result<OpenAiCompatible, ProviderError> {
+        let url = format!("{}{CHAT}", base_address(address));
         let url = Url::parse(&url).map_err(|_| ProviderError::BadAddress)?;
+        // A password or a key in the address would be saved and shown with it (SEC-01).
+        let has_secret = !url.username().is_empty() || url.password().is_some();
+        if has_secret || url.query().is_some() || url.fragment().is_some() {
+            return Err(ProviderError::BadAddress);
+        }
         let this_computer = is_this_computer(&url);
         match url.scheme() {
             "https" => {}
@@ -45,12 +72,17 @@ impl OpenAiCompatible {
         let mut client = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(SILENCE_TIMEOUT);
+            .read_timeout(silence_limit);
         if this_computer {
             client = client.no_proxy();
         }
         let client = client.build().map_err(|error| unavailable(&error))?;
-        Ok(OpenAiCompatible { client, url, key })
+        Ok(OpenAiCompatible {
+            client,
+            url,
+            key,
+            silence_limit,
+        })
     }
 
     async fn send(&self, request: &ChatRequest) -> Result<Response, ProviderError> {
@@ -58,7 +90,14 @@ impl OpenAiCompatible {
         if let Some(key) = &self.key {
             post = post.bearer_auth(key.reveal());
         }
-        let response = post.send().await.map_err(|error| unavailable(&error))?;
+        let response = post.send().await.map_err(|error| {
+            // Being unable to connect in time is something else than a model that stays silent.
+            if error.is_timeout() && !error.is_connect() {
+                ProviderError::Silent(self.silence_limit)
+            } else {
+                unavailable(&error)
+            }
+        })?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -68,7 +107,11 @@ impl OpenAiCompatible {
             StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
                 retry_after: retry_after(&response),
             },
-            _ if status.is_server_error() => ProviderError::Unavailable(status.to_string()),
+            StatusCode::NOT_FOUND => {
+                let text = response.text().await.unwrap_or_default();
+                ProviderError::NotFound(self.readable(&text))
+            }
+            _ if status.is_server_error() => ProviderError::Busy(status.to_string()),
             _ => {
                 let text = response.text().await.unwrap_or_default();
                 ProviderError::Refused {
@@ -101,6 +144,9 @@ impl ChatProvider for OpenAiCompatible {
                 let piece = match piece {
                     Ok(piece) => piece,
                     Err(_) if stopped.is_some() => break, // nothing important was lost
+                    Err(error) if error.is_timeout() => {
+                        Err(ProviderError::Silent(provider.silence_limit))?
+                    }
                     Err(error) => Err(ProviderError::Broken(describe(&error)))?,
                 };
                 let lines = reader

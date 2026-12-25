@@ -2,12 +2,13 @@
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, EndReason, Event, EventPayload, Role, Seq, Session, SessionId,
-    SessionKind, SessionStatus, Settings,
+    AgentId, AgentState, Avatar, EndReason, Event, Role, Seq, Session, SessionId, SessionKind,
+    SessionStatus, Settings,
 };
-use hobha_store::NewSession;
+use hobha_store::{NewSession, ProviderKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -26,8 +27,49 @@ pub struct NewSessionRequest {
 pub struct NewAgentRequest {
     pub role: Role,
     pub name: String,
-    pub avatar_id: String,
+    pub avatar: Avatar,
     pub system_prompt: String,
+    /// One of the saved ones. Without it the conversation can be saved, but not started.
+    pub provider: Option<Uuid>,
+    pub model: String,
+}
+
+/// What an agent's model is told before anything else (AGT-05).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PromptPreview {
+    pub agent: String,
+    pub prompt: String,
+}
+
+/// It has no `Debug` or `Serialize`, so the key cannot be printed or sent back by accident (SEC-01).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderRequest {
+    pub kind: ProviderKind,
+    pub label: String,
+    /// Only for kinds whose address Hobha does not know.
+    pub address: Option<String>,
+    /// Without one, the saved key stays, unless the address is a new one.
+    pub key: Option<String>,
+}
+
+/// A saved provider. It says whether there is a key, and never what it is (SEC-01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ProviderView {
+    pub id: Uuid,
+    pub kind: ProviderKind,
+    pub label: String,
+    pub address: String,
+    pub has_key: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SavedAgentRequest {
+    pub name: String,
+    pub avatar: Avatar,
+    pub system_prompt: String,
+    pub provider: Option<Uuid>,
     pub model: String,
 }
 
@@ -76,20 +118,16 @@ pub struct AgentView {
     pub id: AgentId,
     pub role: Role,
     pub name: String,
-    pub avatar_id: String,
+    pub avatar: Avatar,
     pub system_prompt: String,
+    pub provider: Option<Uuid>,
     pub model: String,
     pub state: AgentState,
 }
 
 impl SessionView {
     pub fn new(setup: NewSession, session: &Session, events: &[Event]) -> SessionView {
-        let mut settings = setup.settings;
-        for event in events {
-            if let EventPayload::SettingChanged(setting) = event.payload {
-                settings.change(setting);
-            }
-        }
+        let settings = setup.settings.after(events);
         let agents = setup.agents.into_iter().map(|agent| AgentView {
             state: session
                 .seat(agent.id)
@@ -97,7 +135,8 @@ impl SessionView {
             id: agent.id,
             role: agent.role,
             name: agent.name,
-            avatar_id: agent.avatar_id,
+            avatar: agent.avatar,
+            provider: agent.provider,
             system_prompt: agent.system_prompt,
             model: agent.model,
         });

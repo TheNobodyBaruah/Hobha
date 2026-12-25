@@ -1,7 +1,31 @@
 // The local API (PRD section 10).
 
+import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { Connection } from './generated/Connection'
+import type { NewSessionRequest } from './generated/NewSessionRequest'
+import type { Problem } from './generated/Problem'
+import type { PromptPreview } from './generated/PromptPreview'
+import type { ProviderRequest } from './generated/ProviderRequest'
+import type { ProviderView } from './generated/ProviderView'
+import type { Reason } from './generated/Reason'
+import type { SavedAgent } from './generated/SavedAgent'
+import type { SavedAgentRequest } from './generated/SavedAgentRequest'
+import type { SessionStatus } from './generated/SessionStatus'
+import type { SessionView } from './generated/SessionView'
+import type { Update } from './generated/Update'
+
+/** A request that Hobha refused. The message is for the user. */
+export class Refusal extends Error {
+  readonly reason: Reason
+  readonly agent: AgentId | null
+
+  constructor(problem: Problem) {
+    super(problem.message)
+    this.reason = problem.reason
+    this.agent = problem.agent
+  }
+}
 
 export class Api {
   readonly #connection: Connection
@@ -10,14 +34,70 @@ export class Api {
     this.#connection = connection
   }
 
-  settings(): Promise<AppChoices> {
-    return this.#get('/api/settings')
+  settings = (): Promise<AppChoices> => this.#ask('GET', '/api/settings')
+  saveSettings = (choices: AppChoices): Promise<void> => this.#ask('PUT', '/api/settings', choices)
+
+  providers = (): Promise<ProviderView[]> => this.#ask('GET', '/api/providers')
+  addProvider = (provider: ProviderRequest): Promise<ProviderView> =>
+    this.#ask('POST', '/api/providers', provider)
+  changeProvider = (id: string, provider: ProviderRequest): Promise<ProviderView> =>
+    this.#ask('PATCH', `/api/providers/${id}`, provider)
+  deleteProvider = (id: string): Promise<void> => this.#ask('DELETE', `/api/providers/${id}`)
+
+  agents = (): Promise<SavedAgent[]> => this.#ask('GET', '/api/agents')
+  addAgent = (agent: SavedAgentRequest): Promise<SavedAgent> => this.#ask('POST', '/api/agents', agent)
+  changeAgent = (id: string, agent: SavedAgentRequest): Promise<SavedAgent> =>
+    this.#ask('PATCH', `/api/agents/${id}`, agent)
+  deleteAgent = (id: string): Promise<void> => this.#ask('DELETE', `/api/agents/${id}`)
+
+  previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
+    this.#ask('POST', '/api/prompt-preview', setup)
+  create = (setup: NewSessionRequest): Promise<SessionView> => this.#ask('POST', '/api/sessions', setup)
+  session = (id: string): Promise<SessionView> => this.#ask('GET', `/api/sessions/${id}`)
+  sessions = (state: SessionStatus): Promise<SessionView[]> =>
+    this.#ask('GET', `/api/sessions?state=${state}`)
+  control = (id: string, what: 'start' | 'resume' | 'stop'): Promise<void> =>
+    this.#ask('POST', `/api/sessions/${id}/${what}`)
+
+  /** Everything after event number `after`, and then what happens from now on, until it has ended. */
+  async *updates(id: string, after: number, signal: AbortSignal): AsyncGenerator<Update> {
+    const response = await this.#send('GET', `/api/sessions/${id}/events?after=${after}`, { signal })
+    if (!response.body) return
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let unread = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      unread += decoder.decode(value, { stream: true })
+      const messages = unread.split('\n\n')
+      unread = messages.pop()! // the last one is not complete yet
+      for (const message of messages) {
+        const line = message.split('\n').find((line) => line.startsWith('data: '))
+        if (line) yield JSON.parse(line.slice('data: '.length))
+      }
+    }
   }
 
-  async #get<T>(path: string): Promise<T> {
-    const { address, token } = this.#connection
-    const response = await fetch(address + path, { headers: { Authorization: `Bearer ${token}` } })
-    if (!response.ok) throw new Error(`${path} answered ${response.status}`)
-    return response.json()
+  async #ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await this.#send(method, path, { body: body && JSON.stringify(body) } as RequestInit)
+    // Most requests that change something are answered with nothing.
+    return response.status === 204 ? (undefined as T) : response.json()
   }
+
+  async #send(method: string, path: string, more: RequestInit): Promise<Response> {
+    const { address, token } = this.#connection
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+    if (more.body) headers['Content-Type'] = 'application/json'
+    const response = await fetch(address + path, { ...more, method, headers })
+    if (response.ok) return response
+    const problem: Problem | null = await response.json().catch(() => null)
+    throw problem ? new Refusal(problem) : new Error(`${path} answered ${response.status}`)
+  }
+}
+
+/** What to tell the user when something went wrong. */
+export function explain(error: unknown): string {
+  if (error instanceof Refusal) return error.message
+  return `The window could not reach Hobha. (${error instanceof Error ? error.message : error})`
 }

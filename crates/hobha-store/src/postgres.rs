@@ -5,15 +5,21 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId, Settings};
+use hobha_domain::{
+    AgentId, AgentState, Event, Seat, Seq, Session, SessionId, SessionStatus, Settings,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sqlx::postgres::PgQueryResult;
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::{AppSettings, EventStore, NewAgent, NewSession, StoreError};
+use crate::{
+    AppSettings, EventStore, NewAgent, NewSession, SavedAgent, SavedItems, SavedProvider,
+    StoreError,
+};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -87,36 +93,41 @@ impl EventStore for PgStore {
             .bind(seat)
             .bind(to_text(&agent.role)?)
             .bind(&agent.name)
-            .bind(&agent.avatar_id)
+            .bind(to_text(&agent.avatar)?)
             .bind(&agent.system_prompt)
             .bind(agent.provider)
             .bind(&agent.model)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(no_provider)?;
         }
         insert_event(&mut tx, &first).await?;
         tx.commit().await?;
         Ok(first)
     }
 
-    async fn append(&self, event: &Event) -> Result<(), StoreError> {
+    async fn append(&self, events: &[Event]) -> Result<(), StoreError> {
+        let Some(last) = events.last() else {
+            return Ok(());
+        };
         // If this function returns early, `tx` is dropped, and everything done with it is undone.
         let mut tx = self.pool.begin().await?;
 
         // Locking the row makes two writers take turns, so the second sees what the first saved.
         sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE")
-            .bind(event.session.0)
+            .bind(last.session.0)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(StoreError::NotFound)?;
 
-        let before = read_session(&mut tx, event.session).await?;
+        let before = read_session(&mut tx, last.session).await?;
         let mut after = before.clone();
-        after.apply(event).map_err(StoreError::Refused)?;
-
-        insert_event(&mut tx, event).await?;
+        for event in events {
+            after.apply(event).map_err(StoreError::Refused)?;
+            insert_event(&mut tx, event).await?;
+        }
         if after.status != before.status {
-            save_status(&mut tx, &after, event.at).await?;
+            save_status(&mut tx, &after, last.at).await?;
         }
         for (old, new) in before.seats.iter().zip(&after.seats) {
             if old != new {
@@ -195,7 +206,7 @@ impl EventStore for PgStore {
                 id: AgentId(agent.try_get("id")?),
                 role: from_text(agent.try_get("role")?)?,
                 name: agent.try_get("name")?,
-                avatar_id: agent.try_get("avatar_id")?,
+                avatar: from_text(agent.try_get("avatar_id")?)?,
                 system_prompt: agent.try_get("system_prompt")?,
                 provider: agent.try_get("provider_id")?,
                 model: agent.try_get("model")?,
@@ -214,10 +225,12 @@ impl EventStore for PgStore {
         })
     }
 
-    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError> {
+    async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError> {
+        let names: Vec<String> = any_of.iter().map(to_text).collect::<Result<_, _>>()?;
         let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM sessions WHERE status IN ('running', 'ending') ORDER BY created_at, id",
+            "SELECT id FROM sessions WHERE status = ANY($1) ORDER BY created_at, id",
         )
+        .bind(names)
         .fetch_all(&self.pool)
         .await?;
         Ok(ids.into_iter().map(SessionId).collect())
@@ -242,6 +255,139 @@ impl EventStore for PgStore {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl SavedItems for PgStore {
+    async fn providers(&self) -> Result<Vec<SavedProvider>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, kind, label, base_url, key_ref FROM providers ORDER BY created_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut providers = Vec::with_capacity(rows.len());
+        for row in rows {
+            providers.push(SavedProvider {
+                id: row.try_get("id")?,
+                kind: from_text(row.try_get("kind")?)?,
+                label: row.try_get("label")?,
+                address: row.try_get("base_url")?,
+                key_name: row.try_get("key_ref")?,
+            });
+        }
+        Ok(providers)
+    }
+
+    async fn add_provider(&self, provider: &SavedProvider) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO providers (id, kind, label, base_url, key_ref) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(provider.id)
+        .bind(to_text(&provider.kind)?)
+        .bind(&provider.label)
+        .bind(&provider.address)
+        .bind(&provider.key_name)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn change_provider(&self, provider: &SavedProvider) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE providers SET kind = $2, label = $3, base_url = $4, key_ref = $5 WHERE id = $1",
+        )
+        .bind(provider.id)
+        .bind(to_text(&provider.kind)?)
+        .bind(&provider.label)
+        .bind(&provider.address)
+        .bind(&provider.key_name)
+        .execute(&self.pool)
+        .await?;
+        found(&result)
+    }
+
+    async fn delete_provider(&self, id: Uuid) -> Result<(), StoreError> {
+        let delete = sqlx::query("DELETE FROM providers WHERE id = $1").bind(id);
+        found(&delete.execute(&self.pool).await?)
+    }
+
+    async fn agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, name, avatar_id, system_prompt, provider_id, model
+             FROM agents ORDER BY lower(name), id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut agents = Vec::with_capacity(rows.len());
+        for row in rows {
+            agents.push(SavedAgent {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                avatar: from_text(row.try_get("avatar_id")?)?,
+                system_prompt: row.try_get("system_prompt")?,
+                provider: row.try_get("provider_id")?,
+                model: row.try_get("model")?,
+            });
+        }
+        Ok(agents)
+    }
+
+    async fn add_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(agent.id)
+        .bind(&agent.name)
+        .bind(to_text(&agent.avatar)?)
+        .bind(&agent.system_prompt)
+        .bind(agent.provider)
+        .bind(&agent.model)
+        .execute(&self.pool)
+        .await
+        .map_err(no_provider)?;
+        Ok(())
+    }
+
+    async fn change_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
+        let result = sqlx::query(
+            "UPDATE agents SET name = $2, avatar_id = $3, system_prompt = $4, provider_id = $5,
+               model = $6, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(agent.id)
+        .bind(&agent.name)
+        .bind(to_text(&agent.avatar)?)
+        .bind(&agent.system_prompt)
+        .bind(agent.provider)
+        .bind(&agent.model)
+        .execute(&self.pool)
+        .await
+        .map_err(no_provider)?;
+        found(&result)
+    }
+
+    async fn delete_agent(&self, id: Uuid) -> Result<(), StoreError> {
+        let delete = sqlx::query("DELETE FROM agents WHERE id = $1").bind(id);
+        found(&delete.execute(&self.pool).await?)
+    }
+}
+
+fn found(result: &PgQueryResult) -> Result<(), StoreError> {
+    match result.rows_affected() {
+        0 => Err(StoreError::NotFound),
+        _ => Ok(()),
+    }
+}
+
+/// An agent can only be saved with a provider that exists.
+fn no_provider(error: sqlx::Error) -> StoreError {
+    match constraint(&error) {
+        Some("agents_provider_id_fkey" | "session_agents_provider_id_fkey") => {
+            StoreError::UnknownProvider
+        }
+        _ => error.into(),
     }
 }
 

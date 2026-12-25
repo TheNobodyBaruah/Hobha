@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, create};
+use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, checked, create};
 use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockReply};
 use std::sync::Arc;
@@ -233,10 +233,26 @@ async fn agt_03_names_and_avatars_are_used_once() {
         Some(SameName)
     );
     assert_eq!(
-        refusal(|new| new.agents[1].avatar_id = "Sam".into()).await,
+        refusal(|new| new.agents[1].avatar = Avatar::Emberling).await,
         Some(SameAvatar)
     );
+    // The setup is made at the start of the test clock.
+    let passed = |new: &mut NewSession| {
+        new.settings.time_limit = Some(TimeLimit::Until(new.at));
+    };
+    assert_eq!(refusal(passed).await, Some(TimeHasPassed));
     assert_eq!(refusal(|_| {}).await, None);
+}
+
+/// Examples in code have quotation marks around the name, and they are easily copied along.
+#[test]
+fn llm_01_quotation_marks_around_a_model_are_left_out() {
+    let mut new = setup(1, 2, settings(false));
+    new.agents[0].model = " \"z-ai/glm-5.3-flash\"\n".into();
+    new.agents[1].model = "“some/model”".into();
+    let new = checked(&new).unwrap();
+    assert_eq!(new.agents[0].model, "z-ai/glm-5.3-flash");
+    assert_eq!(new.agents[1].model, "some/model");
 }
 
 #[tokio::test(start_paused = true)]
@@ -327,6 +343,27 @@ async fn run_10_the_provider_may_ask_for_a_longer_wait() {
     let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
     table.ended().await;
     assert_eq!(table.last_event_at().await, 25 + 60);
+}
+
+/// Each silence can last two minutes, so four of them would hold up everyone for too long.
+#[tokio::test(start_paused = true)]
+async fn run_10_a_silent_model_is_asked_only_twice() {
+    let silent = || MockReply::fails(ProviderError::Silent(seconds(120)));
+    // Other failures in between do not use up the second try.
+    for (sam, tries) in [
+        (vec![silent(), silent(), MockReply::says("Tea.")], 2),
+        (vec![silent(), busy(), silent(), MockReply::says("Tea.")], 3),
+    ] {
+        let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+        table.ended().await;
+        assert_eq!(table.mocks[0].requests().len(), tries);
+        assert!(table.thread().await.is_empty());
+    }
+    // The second try can still save the turn.
+    let sam = vec![silent(), MockReply::says("Tea.")];
+    let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+    table.ended().await;
+    assert_eq!(table.thread().await, ["Sam: Tea."]);
 }
 
 #[tokio::test(start_paused = true)]

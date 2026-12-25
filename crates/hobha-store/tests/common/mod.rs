@@ -17,7 +17,7 @@ pub fn draft(speakers: usize) -> NewSession {
         id: AgentId(Uuid::new_v4()),
         role: Role::Speaker,
         name: format!("Agent {n}"),
-        avatar_id: format!("avatar-{n}"),
+        avatar: Avatar::ALL[n],
         system_prompt: "You like tea.".into(),
         provider: None,
         model: "mock".into(),
@@ -48,7 +48,7 @@ pub async fn add(
         at: time(seq.0.cast_signed()),
         payload,
     };
-    store.append(&event).await?;
+    store.append(std::slice::from_ref(&event)).await?;
     Ok(event)
 }
 
