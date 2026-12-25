@@ -20,6 +20,9 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version named in rust-toolchain.toml
         run: rustup toolchain install
+      - name: Install what the app window needs on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update -q && sudo apt-get install -q -y libwebkit2gtk-4.1-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -27,8 +30,54 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: git status --porcelain ui/src/generated && test -z "$(git status --porcelain ui/src/generated)"
 
-  # Only GitHub's Linux machines can run containers. The other systems get these tests when Hobha
-  # starts its own database (M2.2).
+  ui:
+    name: Page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run check
+      - run: npm --prefix ui test
+      - run: npm --prefix ui run build
+
+  # The database tests run twice, because Hobha can use a database in two ways (PRD section 4.3). Here it
+  # starts its own, as the installed app does.
+  own-database:
+    name: Own database (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    env:
+      HOBHA_POSTGRES_DIR: ${{ github.workspace }}/target/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: postgres
+        with:
+          path: target/postgres
+          key: postgres-${{ matrix.os }}-${{ hashFiles('scripts/get_postgres.py') }}
+      - name: Prepare Postgres with pgvector
+        if: steps.postgres.outputs.cache-hit != 'true'
+        run: python3 scripts/get_postgres.py target
+      # Without the examples, because Windows cannot replace the one that is running.
+      - run: >-
+          cargo run -p hobha-store --example with_postgres --locked --
+          cargo test -p hobha-app -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
+          --lib --bins --tests --locked -- --include-ignored
+
+  # And here it uses a server that somebody else started, as in development.
   database:
     name: Database (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -48,4 +97,4 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo test -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli --locked -- --include-ignored
+      - run: cargo test -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli --locked -- --include-ignored --skip managed

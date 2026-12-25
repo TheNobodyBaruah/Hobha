@@ -2,6 +2,55 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: The app window and its own database (M2.2)
+
+**The database**
+
+- **Hobha locks its folder before anything else,** also before it makes a password. A second Hobha would
+  otherwise take the first one's Postgres for a leftover and stop it.
+- **The data is never deleted or made again.** It is prepared under another name and renamed when complete,
+  so a first start that was cut off does no harm. A missing password, a wrong one or another major version
+  gives an error, and nothing is changed.
+- **The password is saved in the keychain before the database is made.** On Linux that is the Secret Service
+  and not the kernel's key store, which forgets everything when the computer restarts.
+- **Passwords are required, also on this computer** (`scram-sha-256`; Postgres's own default asks for none).
+  Text is always UTF-8 and sorted the same way on every computer.
+- **A Postgres that was left behind is stopped only if it is ours:** it must accept our password and have
+  the unique number of our database. If nobody answers, only Postgres's note about the old process is removed.
+- **`HOBHA_DATABASE_URL` still means another server.** Then neither the keychain nor our Postgres is used.
+- **Opening the store fails at once when no server is there.** The library would try for 30 seconds.
+
+**The window**
+
+- **The app's identifier is `dev.hobha.desktop`,** and its keychain entries are called `Hobha`. They decide
+  where the data is, so changing one later means moving everybody's data. The data is in the "local" app
+  folder, because Windows may copy the other one to other computers.
+- **The page may ask the app for one thing: `connect`,** which gives the address and the token of the local
+  API (SEC-07). It cannot load or open other sites, and has no inline scripts. The token is never in an
+  address or a log.
+- **The page says "ready" only after a real answer** from the local API and the database.
+- **Everything is closed in the opposite order it was opened:** the API, which saves and pauses
+  conversations, then the store, then Postgres. Opening Hobha a second time brings its window forward.
+- **What is behind the window is in a crate of its own, `hobha-app`,** added to PRD section 4.1. It
+  can be tested without a window on every system.
+
+**Tests:** GitHub runs the database tests with Hobha's own Postgres on Windows, macOS and Linux, and on Linux
+also with a separate server, because Hobha can use both. `scripts/get_postgres.py` prepares Postgres and
+pgvector and checks what it downloaded.
+
+**New libraries:** `tauri`, `tauri-build` and `tauri-plugin-single-instance` (the window; version 2, because 3
+is not finished), `keyring` (the keychain). For the page: `svelte`, `vite`, `typescript`, `svelte-check`,
+`vitest`, `jsdom` (a pretend browser for tests) and `@tauri-apps/api`. TypeScript stays at version 6 until
+the checker's support for 7 is no longer experimental.
+
+**Known limits**
+
+- **If Hobha is killed, its Postgres keeps running** until Hobha is opened again (S1). Ctrl+C in a terminal
+  counts as that.
+- **The icon is a stand-in.**
+- **Postgres is not packed into the app yet.** It is looked for next to the program, in `postgres`, or where
+  `HOBHA_POSTGRES_DIR` says. Installers are M10.1.
+
 ## 2026-12-25: The local API (M2.1)
 
 **The owner's decisions**

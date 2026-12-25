@@ -6,7 +6,7 @@ use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId, Se
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::{AppSettings, EventStore, NewAgent, NewSession, StoreError};
@@ -19,6 +19,8 @@ pub struct PgStore {
 impl PgStore {
     /// Connects, and brings the tables up to date.
     pub async fn open(url: &str) -> Result<PgStore, StoreError> {
+        // The pool would try for 30 seconds before it says that no server is there.
+        PgConnection::connect(url).await?.close().await?;
         let pool = PgPool::connect(url).await?;
         sqlx::migrate!()
             .run(&pool)

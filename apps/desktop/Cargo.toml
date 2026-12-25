@@ -1,0 +1,25 @@
+[package]
+name = "hobha-desktop"
+description = "The app window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hobha"
+path = "src/main.rs"
+# What can be tested without a window is in `hobha-app`.
+test = false
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+hobha-app.workspace = true
+hobha-orchestrator.workspace = true
+tauri.workspace = true
+tauri-plugin-single-instance.workspace = true
+
+[lints]
+workspace = true

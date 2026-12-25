@@ -11,15 +11,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hobha_domain::SessionId;
-use hobha_store::{EventStore, ManagedError, ManagedPostgres, PgStore};
+use hobha_store::{EventStore, ManagedError, ManagedPostgres, PgStore, PostgresHome};
 use sqlx::{Connection, PgConnection};
 use tokio::time::sleep;
 use uuid::Uuid;
 
 const PASSWORD: &str = "abc123";
 
+/// On Windows this gives the path in its `\\?\` form, as the app window does.
 fn programs() -> PathBuf {
-    env::var("HOBHA_POSTGRES_DIR").unwrap().into()
+    fs::canonicalize(env::var("HOBHA_POSTGRES_DIR").unwrap()).unwrap()
 }
 
 /// A folder of its own for each test, with a name that is hard to handle. Deleted at the end.
@@ -32,7 +33,7 @@ impl Home {
     }
 
     async fn start(&self) -> Result<ManagedPostgres, ManagedError> {
-        ManagedPostgres::start(&programs(), &self.0, PASSWORD).await
+        ManagedPostgres::start(&programs(), PostgresHome::lock(&self.0)?, PASSWORD).await
     }
 
     fn data(&self) -> PathBuf {
@@ -41,14 +42,15 @@ impl Home {
 
     /// The number of the Postgres process, as Postgres wrote it down.
     fn postgres(&self) -> Option<String> {
-        let file = fs::read_to_string(self.data().join("postmaster.pid")).ok()?;
+        let file = fs::read(self.data().join("postmaster.pid")).ok()?;
+        let file = String::from_utf8_lossy(&file);
         Some(file.lines().next()?.trim().to_owned())
     }
 
     /// Another process that starts Postgres here and saves conversations until it is killed.
     fn app(&self) -> Child {
         Command::new(env::current_exe().unwrap())
-            .args(["--exact", "the_app_that_is_killed", "--ignored"])
+            .args(["--exact", "managed_app_that_is_killed", "--ignored"])
             .env("HOBHA_TEST_HOME", &self.0)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -133,12 +135,12 @@ async fn save(store: &PgStore) -> SessionId {
 /// Not a test: `Home::app` runs it as a process of its own, and the tests kill it.
 #[tokio::test]
 #[ignore = "helper for the tests that kill it"]
-async fn the_app_that_is_killed() {
+async fn managed_app_that_is_killed() {
     let Ok(home) = env::var("HOBHA_TEST_HOME") else {
         return;
     };
     let home = Path::new(&home);
-    let postgres = ManagedPostgres::start(&programs(), home, PASSWORD)
+    let postgres = ManagedPostgres::start(&programs(), PostgresHome::lock(home).unwrap(), PASSWORD)
         .await
         .unwrap();
     let store = PgStore::open(&postgres.url()).await.unwrap();
@@ -160,9 +162,9 @@ async fn the_app_that_is_killed() {
 #[ignore = "needs HOBHA_POSTGRES_DIR"]
 async fn managed_postgres_keeps_everything_between_two_starts() {
     let home = Home::new();
-    assert!(!ManagedPostgres::exists(&home.0));
+    assert!(!PostgresHome::lock(&home.0).unwrap().has_database());
     let postgres = home.start().await.unwrap();
-    assert!(ManagedPostgres::exists(&home.0));
+    assert!(home.data().exists());
     assert!(!home.0.join("password.tmp").exists());
     let store = PgStore::open(&postgres.url()).await.unwrap();
     let id = save(&store).await;
@@ -298,7 +300,8 @@ async fn managed_postgres_with_the_wrong_password_stays_as_it_is() {
     let home = Home::new();
     home.start().await.unwrap().stop().await.unwrap();
 
-    let refused = ManagedPostgres::start(&programs(), &home.0, "wrong1").await;
+    let refused =
+        ManagedPostgres::start(&programs(), PostgresHome::lock(&home.0).unwrap(), "wrong1").await;
     assert!(matches!(refused, Err(ManagedError::WrongPassword)));
     assert!(home.postgres().is_none(), "it must not stay behind");
     home.start().await.unwrap().stop().await.unwrap();
@@ -320,7 +323,8 @@ async fn managed_postgres_never_touches_data_of_another_version() {
 async fn managed_postgres_says_when_its_programs_are_missing() {
     let home = Home::new();
     let nowhere = home.0.join("nowhere");
-    let refused = ManagedPostgres::start(&nowhere, &home.0, PASSWORD).await;
+    let refused =
+        ManagedPostgres::start(&nowhere, PostgresHome::lock(&home.0).unwrap(), PASSWORD).await;
     assert!(matches!(refused, Err(ManagedError::ProgramsMissing(_))));
-    assert!(!home.0.exists());
+    assert!(!home.data().exists());
 }

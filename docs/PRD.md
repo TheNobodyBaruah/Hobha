@@ -158,6 +158,7 @@ hobha/
 │  ├─ hobha-media/        audio mixer, window capture, ffmpeg, YouTube
 │  ├─ hobha-orchestrator/ session actor, floor policies, timer, after-talks
 │  ├─ hobha-server/       REST API and event stream
+│  ├─ hobha-app/          opens and closes database, keychain and API; no window
 │  ├─ hobha-cli/          terminal client for development
 │  └─ hobha-testkit/      mock provider, fixtures, in-memory store
 ├─ apps/desktop/          Tauri app

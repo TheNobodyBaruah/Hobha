@@ -12,7 +12,7 @@ use hobha_domain::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use managed::{ManagedError, ManagedPostgres};
+pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
 
 /// Where conversations are kept. The app uses [`PgStore`]; tests can use the one in

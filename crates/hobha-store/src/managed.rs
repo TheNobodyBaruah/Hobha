@@ -48,14 +48,20 @@ pub enum ManagedError {
     Io(#[from] io::Error),
 }
 
+/// The folder with the database, locked so that a second Hobha does not touch it.
+pub struct PostgresHome {
+    path: PathBuf,
+    /// The lock lasts as long as this exists.
+    _lock: File,
+}
+
 /// A running Postgres. Call `stop` when done with it.
 pub struct ManagedPostgres {
     folders: Folders,
     port: u16,
     password: String,
     stopped: bool,
-    /// Held as long as this exists, so that a second Hobha does not touch the same data.
-    _lock: File,
+    _home: PostgresHome,
 }
 
 #[derive(Clone)]
@@ -69,20 +75,40 @@ struct Leftover {
     port: u16,
 }
 
-impl ManagedPostgres {
-    /// Is there a database in this folder already? If so, `start` needs the password it was made with.
-    #[must_use]
-    pub fn exists(home: &Path) -> bool {
-        data_folder(home).exists()
+impl PostgresHome {
+    /// Do this before anything else, also before making a password. A second Hobha would take the first
+    /// one's Postgres for a leftover, and stop it.
+    pub fn lock(path: &Path) -> Result<PostgresHome, ManagedError> {
+        let path = plain(std::path::absolute(path)?);
+        fs::create_dir_all(&path)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.join("hobha.lock"))?;
+        // The system lets go of the lock when the app ends, however it ends.
+        match lock.try_lock() {
+            Ok(()) => Ok(PostgresHome { path, _lock: lock }),
+            Err(TryLockError::WouldBlock) => Err(ManagedError::AlreadyOpen),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 
+    /// Is there a database in here already? If so, it only opens with the password it was made with.
+    #[must_use]
+    pub fn has_database(&self) -> bool {
+        data_folder(&self.path).exists()
+    }
+}
+
+impl ManagedPostgres {
     /// Starts Postgres, whatever state the last run left it in, and creates the database the first time.
     ///
-    /// `programs` holds Postgres's own `bin`, `lib` and `share`. Everything else goes into `home`. The
-    /// password may only have letters and digits.
+    /// `programs` holds Postgres's own `bin`, `lib` and `share`. The password may only have letters and
+    /// digits.
     pub async fn start(
         programs: &Path,
-        home: &Path,
+        home: PostgresHome,
         password: &str,
     ) -> Result<ManagedPostgres, ManagedError> {
         assert!(
@@ -90,18 +116,14 @@ impl ManagedPostgres {
             "it becomes part of an address"
         );
         let folders = Folders {
-            programs: std::path::absolute(programs)?,
-            home: std::path::absolute(home)?,
+            programs: plain(std::path::absolute(programs)?),
+            home: home.path.clone(),
         };
         if !folders.program("pg_ctl").exists() {
             return Err(ManagedError::ProgramsMissing(folders.programs));
         }
-        fs::create_dir_all(&folders.home)?;
-        // Before anything else. A second Hobha would take the first one's Postgres for a leftover, and
-        // stop it.
-        let lock = lock(&folders.home.join("hobha.lock"))?;
+        folders.start_new_logs();
         folders.stop_leftover(password).await?;
-        folders.start_new_log();
         folders.create_data(password).await?;
         let port = folders.start().await?;
         let postgres = ManagedPostgres {
@@ -109,7 +131,7 @@ impl ManagedPostgres {
             port,
             password: password.to_owned(),
             stopped: false,
-            _lock: lock,
+            _home: home,
         };
         match postgres.make_ready().await {
             Ok(()) => Ok(postgres),
@@ -189,15 +211,24 @@ impl Folders {
         self.home.join("postgres.log")
     }
 
+    /// What the programs around Postgres say, such as `pg_ctl`. On Windows, Postgres does not start if
+    /// anybody else has its log open.
+    fn programs_log(&self) -> PathBuf {
+        self.home.join("programs.log")
+    }
+
     fn program(&self, name: &str) -> PathBuf {
         let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         self.programs.join("bin").join(name)
     }
 
-    /// Runs one of Postgres's programs and says whether it worked. Its output goes to the log and never
+    /// Runs one of Postgres's programs and says whether it worked. Its output goes to a file and never
     /// through a pipe: Postgres itself would keep the pipe open, and reading it would never end.
     async fn run<S: AsRef<OsStr>>(&self, program: &str, arguments: &[S]) -> io::Result<bool> {
-        let log = File::options().create(true).append(true).open(self.log())?;
+        let log = File::options()
+            .create(true)
+            .append(true)
+            .open(self.programs_log())?;
         let mut command = std::process::Command::new(self.program(program));
         command
             .args(arguments)
@@ -351,20 +382,25 @@ impl Folders {
     }
 
     fn leftover(&self) -> Option<Leftover> {
-        let file = fs::read_to_string(self.data().join("postmaster.pid")).ok()?;
+        // It also has the folder's name in it. Windows does not write that as UTF-8, so "é" would make
+        // reading it as text fail.
+        let file = fs::read(self.data().join("postmaster.pid")).ok()?;
+        let file = String::from_utf8_lossy(&file);
         let port = file.lines().nth(3)?.trim().parse().ok()?;
         Some(Leftover { port })
     }
 
+    /// Every database has a number of its own, made when it was created.
     async fn is_ours(&self, mut connection: PgConnection) -> bool {
-        let folder: Result<String, _> = sqlx::query_scalar("SHOW data_directory")
-            .fetch_one(&mut connection)
-            .await;
+        let answer: Result<i64, _> =
+            sqlx::query_scalar("SELECT system_identifier FROM pg_control_system()")
+                .fetch_one(&mut connection)
+                .await;
         let _ = connection.close().await;
-        let same = |folder: String| {
-            Some(fs::canonicalize(folder).ok()? == fs::canonicalize(self.data()).ok()?)
-        };
-        folder.ok().and_then(same).unwrap_or(false)
+        // The file begins with the same number.
+        let file = fs::read(self.data().join("global").join("pg_control")).unwrap_or_default();
+        let ours = file.first_chunk().map(|bytes| i64::from_ne_bytes(*bytes));
+        answer.is_ok_and(|number| Some(number) == ours)
     }
 
     /// Removes the note that Postgres is running. Should one still run after all, it holds on to memory
@@ -373,14 +409,19 @@ impl Folders {
         fs::remove_file(self.data().join("postmaster.pid"))
     }
 
-    /// Keeps one older log. An error here is no reason not to start.
-    fn start_new_log(&self) {
+    /// Keeps one older log. An error here is no reason not to start: a Postgres that was left behind may
+    /// still have it open.
+    fn start_new_logs(&self) {
+        let _ = fs::remove_file(self.programs_log());
         let _ = fs::rename(self.log(), self.home.join("postgres.old.log"));
     }
 
     fn failed(&self, what: &'static str) -> ManagedError {
-        let log = fs::read(self.log()).unwrap_or_default();
-        let log = String::from_utf8_lossy(&log[log.len().saturating_sub(2000)..]).into_owned();
+        let end = |path: PathBuf| {
+            let log = fs::read(path).unwrap_or_default();
+            String::from_utf8_lossy(&log[log.len().saturating_sub(2000)..]).into_owned()
+        };
+        let log = end(self.programs_log()) + &end(self.log());
         ManagedError::Failed { what, log }
     }
 }
@@ -416,24 +457,22 @@ fn data_folder(home: &Path) -> PathBuf {
     home.join(format!("postgres-{MAJOR}"))
 }
 
+/// Windows has a second way to write a path, `\\?\C:\…`, which Tauri uses and Postgres does not understand.
+fn plain(path: PathBuf) -> PathBuf {
+    let plain = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':')); // others have no simple form
+    match plain {
+        Some(plain) if cfg!(windows) => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
 fn free_port() -> io::Result<u16> {
     // Port 0 asks the system for any free one. It is free again when the listener goes away here.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     Ok(listener.local_addr()?.port())
-}
-
-/// The system lets go of the lock when the app ends, however it ends.
-fn lock(path: &Path) -> Result<File, ManagedError> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(ManagedError::AlreadyOpen),
-        Err(TryLockError::Error(error)) => Err(error.into()),
-    }
 }
 
 /// On Windows, a virus scanner may still be reading the new files, and then nobody can rename them.
