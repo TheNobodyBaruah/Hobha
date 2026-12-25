@@ -367,6 +367,23 @@ test('run-06 saving the name does not turn the question on again', async () => {
   expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual({ user_name: 'Asha', confirm_stop: false })
 })
 
+test('run-06 another conversation cannot start while one runs, and a failed Stop is shown anywhere', async () => {
+  const { send, now } = talking()
+  await see('Tea?')
+  press('New conversation')
+  await see('“Tea?” is still running.')
+  const start = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Start')!
+  expect(start().disabled).toBe(true)
+  answers['POST /api/sessions/s1/stop'] = () => refuse('internal', 'Hobha could not save that.')
+  press('Stop')
+  press('Yes, stop')
+  await see('Hobha could not save that.')
+
+  now({ status: 'paused', last_seq: 2, clock_runs: false })
+  send(event(2, 'SessionPaused', { interrupted: false, after_failures: false }))
+  await vi.waitFor(() => expect(start().disabled).toBe(false))
+})
+
 test('run-05 a pause waits for the end of the turn, and can be taken back', async () => {
   const { send, now } = talking()
   send(event(2, 'TurnStarted', { agent: 'a1' }))

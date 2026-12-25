@@ -53,12 +53,14 @@
 <div class="talk">
   <TopBar {api} {talk} bind:choices bind:changing {onleave} />
   {#if changing && canChange && talk.session}
-    <ChangePanel {talk} settings={talk.session.settings} onclose={() => (changing = false)} />
+    <div class="over"><ChangePanel {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}
   <div class="halves row" role="group" aria-label="What to show">
     <button aria-pressed={half === 'chat'} onclick={() => (half = 'chat')}>Chat</button>
     <button aria-pressed={half === 'stage'} onclick={() => (half = 'stage')}>Stage</button>
   </div>
+  <!-- The chat shows it as well, but a narrow window may hide the chat. -->
+  {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{talk.problem}</p>{/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
     <Chat bind:this={chat} {talk} {focus} onfocus={toggle} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->
@@ -109,6 +111,16 @@
     background: var(--soft);
   }
 
+  /* The panel lies over the chat and the stage, so that they keep their size. */
+  .over {
+    position: relative;
+  }
+
+  .hidden-chat {
+    display: none;
+    padding: 0 1rem 0.6rem;
+  }
+
   .halves {
     display: none;
     padding: 0 1rem 0.6rem;
@@ -122,6 +134,10 @@
   @media (max-width: 900px) {
     .halves {
       display: flex;
+    }
+
+    .hidden-chat {
+      display: block;
     }
 
     .body {

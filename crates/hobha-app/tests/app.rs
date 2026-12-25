@@ -53,7 +53,7 @@ async fn set_name(connection: &Connection, name: &str) {
     let request = reqwest::Client::new()
         .put(url)
         .bearer_auth(&connection.token);
-    let body = format!(r#"{{"user_name":"{name}"}}"#);
+    let body = format!(r#"{{"user_name":"{name}","confirm_stop":true}}"#);
     let request = request
         .header("Content-Type", "application/json")
         .body(body);

@@ -45,7 +45,7 @@
   const turns = $derived.by(() => {
     if (!session) return ''
     const limit = session.settings.turn_limit
-    return limit === null ? `${session.turns} turns` : `turn ${session.turns} of ${limit}`
+    return limit === null ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : `turn ${session.turns} of ${limit}`
   })
 </script>
 

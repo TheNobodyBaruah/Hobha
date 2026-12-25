@@ -12,10 +12,12 @@
   interface Props {
     api: Api
     draft: Draft
+    /** The topic of the conversation that still runs. Another one would leave it without a Stop (RUN-06). */
+    running: string | null
     onstarted: (id: string) => void
     onsettings: () => void
   }
-  let { api, draft = $bindable(), onstarted, onsettings }: Props = $props()
+  let { api, draft = $bindable(), running, onstarted, onsettings }: Props = $props()
 
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
@@ -226,8 +228,11 @@
     </section>
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {#if running !== null}
+    <p class="note">“{running}” is still running. Pause it or stop it before you start another conversation.</p>
+  {/if}
   <div class="row">
-    <button class="main" disabled={busy} onclick={start}>Start</button>
+    <button class="main" disabled={busy || running !== null} onclick={start}>Start</button>
     <button disabled={busy} onclick={preview}>Show what each agent is told</button>
   </div>
 </div>

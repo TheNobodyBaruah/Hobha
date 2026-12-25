@@ -75,9 +75,12 @@
 
 <style>
   form {
-    max-height: 60vh;
-    margin: 0 1.5rem 0.75rem;
+    position: absolute;
+    z-index: 1;
+    inset: 0 1rem auto;
+    max-height: 70vh;
     overflow: auto;
+    box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 30%);
   }
 
   fieldset {

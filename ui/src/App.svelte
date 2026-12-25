@@ -82,6 +82,7 @@
       <span class="row push">
         <span class="soft">{talk.session.topic}</span>
         <StopButton api={status.api} {talk} bind:choices />
+        {#if talk.problem}<span class="problem" role="alert">{talk.problem}</span>{/if}
       </span>
     {/if}
   </header>
@@ -99,6 +100,7 @@
       <NewConversation
         api={status.api}
         bind:draft
+        running={talk?.session && ['running', 'ending'].includes(talk.session.status) ? talk.session.topic : null}
         onstarted={(id) => {
           watch(ready, id)
           screen = 'talk'
