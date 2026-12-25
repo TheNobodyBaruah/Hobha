@@ -45,6 +45,8 @@ on_both_stores! {
     hist_03_nothing_is_added_after_the_end
     prd_5_3_an_event_from_an_unknown_agent_is_refused
     an_id_is_used_only_once
+    agt_04_a_setup_comes_back_exactly_as_saved
+    prd_5_1_conversations_left_by_a_crash_are_found
 }
 
 type Store = Arc<dyn EventStore>;
@@ -63,7 +65,10 @@ async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
             turn: Seq(3),
             thought: Thought::ProviderData(serde_json::json!({ "signature": "a+b/c=", "n": 1.5 })),
         },
-        EventPayload::SessionPaused { interrupted: true },
+        EventPayload::SessionPaused {
+            interrupted: true,
+            after_failures: false,
+        },
     ] {
         saved.push(add(&*store, new.id, payload).await.unwrap());
     }
@@ -88,7 +93,10 @@ async fn hist_05_only_one_conversation_runs_at_a_time(store: Store) {
     assert!(matches!(refused, Err(StoreError::AnotherIsRunning)));
     assert_eq!(store.events(second).await.unwrap().len(), 1);
 
-    let pause = EventPayload::SessionPaused { interrupted: false };
+    let pause = EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+    };
     add(&*store, first, pause).await.unwrap();
     add(&*store, second, start).await.unwrap();
 }
@@ -255,4 +263,54 @@ async fn an_id_is_used_only_once(store: Store) {
     let result = store.create(&second).await;
     assert!(matches!(result, Err(StoreError::AlreadyExists)));
     assert_eq!(store.events(first.id).await.unwrap(), [saved]);
+}
+
+/// Without this, a conversation could not go on after the app was closed.
+async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
+    let mut new = draft(3);
+    new.agents[1].role = Role::Moderator;
+    new.agents[2].name = "Riya 🍵".into();
+    let limits = [
+        None,
+        Some(TimeLimit::RunningSeconds(1200)),
+        Some(TimeLimit::Until(time(500))),
+    ];
+    for time_limit in limits {
+        new.id = SessionId(uuid::Uuid::new_v4());
+        for agent in &mut new.agents {
+            agent.id = AgentId(uuid::Uuid::new_v4());
+        }
+        new.settings = Settings {
+            user_takes_part: time_limit.is_some(),
+            time_limit,
+            turn_limit: time_limit.map(|_| 40),
+        };
+        store.create(&new).await.unwrap();
+        // A later change is an event. The setup keeps what the conversation began with.
+        let change = EventPayload::SettingChanged(Setting::TurnLimit(Some(5)));
+        add(&*store, new.id, change).await.unwrap();
+        assert_eq!(store.setup(new.id).await.unwrap(), new);
+    }
+    let unknown = store.setup(SessionId(uuid::Uuid::new_v4())).await;
+    assert!(matches!(unknown, Err(StoreError::NotFound)));
+}
+
+async fn prd_5_1_conversations_left_by_a_crash_are_found(store: Store) {
+    let (one, two) = (draft(2), draft(2));
+    store.create(&one).await.unwrap();
+    store.create(&two).await.unwrap();
+    assert_eq!(store.unfinished().await.unwrap(), []);
+    add(&*store, two.id, EventPayload::SessionStarted {})
+        .await
+        .unwrap();
+    assert_eq!(store.unfinished().await.unwrap(), [two.id]);
+    let ending = EventPayload::SessionEnding {
+        reason: EndReason::UserStopped,
+    };
+    add(&*store, two.id, ending).await.unwrap();
+    assert_eq!(store.unfinished().await.unwrap(), [two.id]);
+    add(&*store, two.id, EventPayload::SessionEnded {})
+        .await
+        .unwrap();
+    assert_eq!(store.unfinished().await.unwrap(), []);
 }

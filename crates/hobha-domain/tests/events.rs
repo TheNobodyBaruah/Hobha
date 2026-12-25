@@ -37,8 +37,12 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             UserOnly,
         ),
         (
-            E::SessionPaused { interrupted: true },
-            json!({ "kind": "SessionPaused", "payload": { "interrupted": true } }),
+            E::SessionPaused {
+                interrupted: true,
+                after_failures: false,
+            },
+            json!({ "kind": "SessionPaused", "payload": {
+                "interrupted": true, "after_failures": false } }),
             UserOnly,
         ),
         (
@@ -67,8 +71,10 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             E::TurnCancelled {
                 agent: a,
                 turn: Seq(5),
+                reason: Some(CancelReason::Failed("no answer".into())),
             },
-            json!({ "kind": "TurnCancelled", "payload": { "agent": id, "turn": 5 } }),
+            json!({ "kind": "TurnCancelled", "payload": {
+                "agent": id, "turn": 5, "reason": { "failed": "no answer" } } }),
             UserOnly,
         ),
         (
@@ -182,12 +188,9 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             Public,
         ),
         (
-            E::SettingChanged {
-                name: "thinking_off_all".into(),
-                value: json!(true),
-            },
+            E::SettingChanged(Setting::TurnLimit(Some(40))),
             json!({ "kind": "SettingChanged", "payload": {
-                "name": "thinking_off_all", "value": true } }),
+                "name": "turn_limit", "value": 40 } }),
             UserOnly,
         ),
     ]
@@ -250,4 +253,40 @@ fn prd_5_3_the_event_names_its_agent() {
         cut_off: false,
     };
     assert_eq!(from_user.agent(), None);
+}
+
+/// Fields added later must not make older conversations unreadable.
+#[test]
+fn hist_01_events_from_before_m1_4_can_still_be_read() {
+    let id = "00000000-0000-0000-0000-000000000001";
+    for old in [
+        json!({ "kind": "SessionPaused", "payload": { "interrupted": true } }),
+        json!({ "kind": "TurnCancelled", "payload": { "agent": id, "turn": 5 } }),
+    ] {
+        serde_json::from_value::<EventPayload>(old).unwrap();
+    }
+}
+
+#[test]
+fn run_07_settings_are_stored_by_name() {
+    let time = json!("2026-12-25T21:30:00Z");
+    let at = serde_json::from_value(time.clone()).unwrap();
+    for (setting, expected) in [
+        (
+            Setting::TimeLimit(Some(TimeLimit::RunningSeconds(1200))),
+            json!({ "name": "time_limit", "value": { "running_seconds": 1200 } }),
+        ),
+        (
+            Setting::TimeLimit(Some(TimeLimit::Until(at))),
+            json!({ "name": "time_limit", "value": { "until": time } }),
+        ),
+        (
+            Setting::UserTakesPart(true),
+            json!({ "name": "user_takes_part", "value": true }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&setting).unwrap(), expected);
+        let read: Setting = serde_json::from_value(expected).unwrap();
+        assert_eq!(read, setting);
+    }
 }

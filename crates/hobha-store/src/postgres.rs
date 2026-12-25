@@ -2,14 +2,14 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId};
+use hobha_domain::{AgentId, AgentState, Event, Seat, Seq, Session, SessionId, Settings};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use crate::{EventStore, NewSession, StoreError};
+use crate::{EventStore, NewAgent, NewSession, StoreError};
 
 #[derive(Debug, Clone)]
 pub struct PgStore {
@@ -39,8 +39,9 @@ impl EventStore for PgStore {
         let first = new.first_event();
         let mut tx = self.pool.begin().await?;
         sqlx::query(
-            "INSERT INTO sessions (id, kind, parent_id, topic, terms, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO sessions
+               (id, kind, parent_id, topic, terms, created_at, user_takes_part, settings)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
@@ -48,6 +49,11 @@ impl EventStore for PgStore {
         .bind(&new.topic)
         .bind(&new.terms)
         .bind(new.at)
+        .bind(new.settings.user_takes_part)
+        .bind(json!({
+            "time_limit": new.settings.time_limit,
+            "turn_limit": new.settings.turn_limit,
+        }))
         .execute(&mut *tx)
         .await
         .map_err(|error| match constraint(&error) {
@@ -136,6 +142,62 @@ impl EventStore for PgStore {
             .execute(&mut *tx)
             .await?;
         read_session(&mut tx, id).await
+    }
+
+    async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError> {
+        // None of this changes after the conversation is created, so two separate reads agree.
+        let row = sqlx::query(
+            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, settings
+             FROM sessions WHERE id = $1",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(StoreError::NotFound)?;
+        let parent: Option<Uuid> = row.try_get("parent_id")?;
+        let settings = Settings {
+            user_takes_part: row.try_get("user_takes_part")?,
+            ..serde_json::from_value(row.try_get("settings")?)?
+        };
+
+        let mut agents = Vec::new();
+        let rows = sqlx::query(
+            "SELECT id, role, name, avatar_id, system_prompt, provider_id, model
+             FROM session_agents WHERE session_id = $1 ORDER BY seat",
+        )
+        .bind(id.0)
+        .fetch_all(&self.pool)
+        .await?;
+        for agent in rows {
+            agents.push(NewAgent {
+                id: AgentId(agent.try_get("id")?),
+                role: from_text(agent.try_get("role")?)?,
+                name: agent.try_get("name")?,
+                avatar_id: agent.try_get("avatar_id")?,
+                system_prompt: agent.try_get("system_prompt")?,
+                provider: agent.try_get("provider_id")?,
+                model: agent.try_get("model")?,
+            });
+        }
+        Ok(NewSession {
+            id,
+            kind: from_text(row.try_get("kind")?)?,
+            parent: parent.map(SessionId),
+            topic: row.try_get("topic")?,
+            terms: row.try_get("terms")?,
+            settings,
+            agents,
+            at: row.try_get("created_at")?,
+        })
+    }
+
+    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM sessions WHERE status IN ('running', 'ending') ORDER BY created_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ids.into_iter().map(SessionId).collect())
     }
 }
 

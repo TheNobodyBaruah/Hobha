@@ -13,6 +13,7 @@ pub struct MemoryStore {
 
 #[derive(Debug)]
 struct Saved {
+    setup: NewSession,
     session: Session,
     events: Vec<Event>,
 }
@@ -27,7 +28,15 @@ impl EventStore for MemoryStore {
         if saved.contains_key(&new.id) {
             return Err(StoreError::AlreadyExists);
         }
-        saved.insert(new.id, Saved { session, events });
+        let setup = new.clone();
+        saved.insert(
+            new.id,
+            Saved {
+                setup,
+                session,
+                events,
+            },
+        );
         Ok(first)
     }
 
@@ -58,13 +67,32 @@ impl EventStore for MemoryStore {
         let found = saved.get(&id).ok_or(StoreError::NotFound)?;
         Ok(found.session.clone())
     }
+
+    async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError> {
+        let saved = self.saved.lock().unwrap();
+        let found = saved.get(&id).ok_or(StoreError::NotFound)?;
+        Ok(found.setup.clone())
+    }
+
+    async fn unfinished(&self) -> Result<Vec<SessionId>, StoreError> {
+        let saved = self.saved.lock().unwrap();
+        let mut found: Vec<&Saved> = saved
+            .values()
+            .filter(|saved| is_unfinished(&saved.session))
+            .collect();
+        found.sort_by_key(|saved| (saved.setup.at, saved.setup.id.0));
+        Ok(found.iter().map(|saved| saved.setup.id).collect())
+    }
 }
 
 /// HIST-05: one conversation at a time. After-talks do not count.
 fn is_running(session: &Session) -> bool {
-    session.kind == SessionKind::Conversation
-        && matches!(
-            session.status,
-            SessionStatus::Running | SessionStatus::Ending
-        )
+    session.kind == SessionKind::Conversation && is_unfinished(session)
+}
+
+fn is_unfinished(session: &Session) -> bool {
+    matches!(
+        session.status,
+        SessionStatus::Running | SessionStatus::Ending
+    )
 }

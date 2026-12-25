@@ -59,7 +59,13 @@ fn aft_05_an_aftertalk_never_ends() {
 fn prd_5_1_a_crash_while_running_pauses_the_conversation() {
     let mut log = Log::running(2);
     let payload = after_restart(log.session.status).unwrap();
-    assert_eq!(payload, EventPayload::SessionPaused { interrupted: true });
+    assert_eq!(
+        payload,
+        EventPayload::SessionPaused {
+            interrupted: true,
+            after_failures: false
+        }
+    );
     log.add(payload).unwrap();
     assert_eq!(log.session.status, Paused);
 }
@@ -107,8 +113,11 @@ fn prd_5_1_the_first_end_reason_is_kept() {
 #[test]
 fn run_05_no_turn_starts_while_paused() {
     let mut log = Log::running(2);
-    log.add(EventPayload::SessionPaused { interrupted: false })
-        .unwrap();
+    log.add(EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+    })
+    .unwrap();
     let turn = log.add(EventPayload::TurnStarted { agent: agent(1) });
     assert_eq!(turn, Err(ReplayError::ImpossibleChange { status: Paused }));
 }

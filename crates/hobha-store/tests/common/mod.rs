@@ -52,6 +52,7 @@ pub fn draft(speakers: usize) -> NewSession {
         parent: None,
         topic: "Tea or coffee?".into(),
         terms: "Be kind.".into(),
+        settings: Settings::default(),
         agents: agents.collect(),
         at: time(0),
     }
