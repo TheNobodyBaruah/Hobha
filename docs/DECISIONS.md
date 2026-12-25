@@ -21,6 +21,9 @@ Newest first. Each entry says what was decided and why.
 - **Reading many conversations does not fill the memory.** Whatever nobody watches or runs is forgotten when
   the next one is opened. This was left open in M2.1.
 
+- **The window draws once for everything that arrives within 16 milliseconds.** Before, it drew after each
+  message, and an old conversation with 500 messages took 5.4 seconds to open. The target is 1 second.
+
 **Left for later:** thoughts (M3.3), tools and documents (Phase 5), after-talks (M6.4) and recordings (M8.1)
 in an old conversation, and replay (M4.3). Export (HIST-07, P1) is in no milestone yet.
 

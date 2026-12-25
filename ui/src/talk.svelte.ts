@@ -31,6 +31,8 @@ export interface Turn {
 }
 
 const FIVE_MINUTES = 5 * 60
+/** In milliseconds. Shorter than anybody can see. */
+const ONE_FRAME = 16
 
 export class Talk {
   readonly id: string
@@ -64,6 +66,8 @@ export class Talk {
   #arrived = 0
   /** When a paused conversation ends, as the last warning said. */
   #announcedEnd = $state<number | null>(null)
+  #arrivedUpdates: Update[] = []
+  #timer: ReturnType<typeof setTimeout> | undefined
   #asking = false
   #askAgain = false
 
@@ -205,24 +209,43 @@ export class Talk {
         if (lost) this.problem = ''
         lost = false
         for await (const update of this.#api.updates(this.id, seen, signal)) {
-          this.#take(update)
-          if (update.type !== 'event') continue
-          seen = update.event.seq
-          // While an old conversation is read, the view is already newer than its events.
-          const newest = this.session?.last_seq ?? 0
-          if (seen >= newest) this.complete = true
-          if (seen > newest) void this.#lookAgain()
+          this.#arrivedUpdates.push(update)
+          this.#timer ??= setTimeout(this.#takeAll, ONE_FRAME)
+          if (update.type === 'event') seen = update.event.seq
         }
+        this.#takeAll()
         this.#see(await this.#api.session(this.id))
         if (this.over) return
       } catch (error) {
         if (signal.aborted) return
+        this.#takeAll()
         lost = true
         this.problem = explain(error)
         if (error instanceof Refusal && error.reason === 'not_found') return // it was deleted
       }
       await new Promise((resolve) => setTimeout(resolve, 1000))
     }
+  }
+
+  /**
+   * Takes in everything that has arrived. The screen is drawn once afterwards, and not after each of the
+   * hundreds of messages of an old conversation.
+   */
+  #takeAll = () => {
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    const updates = this.#arrivedUpdates
+    this.#arrivedUpdates = []
+    let seen = 0
+    for (const update of updates) {
+      this.#take(update)
+      if (update.type === 'event') seen = update.event.seq
+    }
+    if (seen === 0) return
+    // While an old conversation is read, the view is already newer than its events.
+    const newest = this.session?.last_seq ?? 0
+    if (seen >= newest) this.complete = true
+    if (seen > newest) void this.#lookAgain()
   }
 
   /** One question at a time. If more happens meanwhile, it asks once more. */
