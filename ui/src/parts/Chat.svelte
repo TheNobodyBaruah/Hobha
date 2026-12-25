@@ -1,4 +1,15 @@
 <!-- The chat column: every message in full, and the box to write in (UI-02, UI-04). -->
+<script lang="ts" module>
+  /** An old conversation that is open beside the one in the window (HIST-04). */
+  export interface Reading {
+    /** The topic of the conversation that has to end or pause before this one can go on. */
+    blockedBy: string | null
+    /** Makes it the conversation in the window. */
+    ongoon: () => void
+    onback: () => void
+  }
+</script>
+
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'
   import type { Author } from '../generated/Author'
@@ -11,14 +22,16 @@
     /** The agent that was clicked, here or on the stage (UI-05). */
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
+    /** Only for reading. */
+    reading: Reading | null
   }
-  let { talk, focus, onfocus }: Props = $props()
+  let { talk, focus, onfocus, reading }: Props = $props()
 
   let list = $state<HTMLElement>()
   let atEnd = $state(true)
 
   const session = $derived(talk.session)
-  const open = $derived(session?.status === 'running' || session?.status === 'paused')
+  const open = $derived(!reading && (session?.status === 'running' || session?.status === 'paused'))
   const picks = $derived(open && (session?.settings.floor_policy === 'user_picks' || talk.waiting))
   const avatar = (agent: AgentId) => session?.agents.find((other) => other.id === agent)?.avatar
 
@@ -26,6 +39,15 @@
   $effect(() => {
     void [talk.lines.length, talk.turn?.text, talk.later.length]
     if (list && atEnd) list.scrollTop = list.scrollHeight
+  })
+  // Begins at the message that the search has found.
+  // svelte-ignore state_referenced_locally
+  const found = talk.startAt
+  $effect(() => {
+    if (!list || !talk.complete || talk.startAt === null) return
+    talk.startAt = null // only once, not at every look at this screen
+    atEnd = false
+    list.querySelector(`[data-seq="${found}"]`)?.scrollIntoView?.({ block: 'center' })
   })
   const scrolled = () => {
     if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
@@ -56,13 +78,14 @@
   }
 </script>
 
-{#snippet message(author: Author, text: string, more: { to?: AgentId | null; cutOff?: boolean; state?: string })}
+{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; state?: string })}
   {const agent = $derived(agentOf(author))}
   <!-- Its avatar is a button that does the same, for the keyboard. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <li
-    class={['message', { mine: author === 'user', chosen: agent !== undefined && agent === focus, unsaved: more.state }]}
+    class={['message', { mine: author === 'user', chosen: agent !== undefined && agent === focus, unsaved: more.state, found: more.seq !== undefined && more.seq === found }]}
     data-agent={agent}
+    data-seq={more.seq}
     onclick={() => agent && onfocus(agent)}
   >
     {#if author === 'user'}<UserFace size={36} />{/if}
@@ -126,9 +149,20 @@
       </p>
     {/if}
     {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
-    {#if session && !open}
+    {#if session && talk.over}
+      <p class="soft">This conversation is over, and can only be read.</p>
+    {:else if reading?.blockedBy}
       <p class="soft">
-        {session.status === 'ended' ? 'This conversation is over, and can only be read.' : 'The conversation is ending.'}
+        This conversation can only be read while “{reading.blockedBy}” is running. Pause or stop that one to go on here.
+      </p>
+    {:else if reading}
+      <div class="row">
+        <span class="soft">No other conversation is running.</span>
+        <button class="push" onclick={reading.ongoon}>Go on with this one</button>
+      </div>
+    {:else if session && !open}
+      <p class="soft">
+        {session.status === 'draft' ? 'This conversation has not started yet.' : 'The conversation is ending.'}
       </p>
     {:else if session && !session.settings.user_takes_part}
       <div class="row">
@@ -204,6 +238,11 @@
   .chosen .words {
     border-color: var(--accent);
     box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .found .words {
+    border-color: var(--accent);
+    background: var(--note);
   }
 
   .unsaved .words {

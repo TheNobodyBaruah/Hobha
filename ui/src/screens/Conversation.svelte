@@ -4,7 +4,7 @@
   import type { AgentId } from '../generated/AgentId'
   import type { AppChoices } from '../generated/AppChoices'
   import ChangePanel from '../parts/ChangePanel.svelte'
-  import Chat from '../parts/Chat.svelte'
+  import Chat, { type Reading } from '../parts/Chat.svelte'
   import Stage from '../parts/Stage.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
@@ -16,8 +16,9 @@
     /** How much of the width the chat has, in percent. */
     share: number
     onleave: () => void
+    reading?: Reading | null
   }
-  let { api, talk, choices = $bindable(), share = $bindable(), onleave }: Props = $props()
+  let { api, talk, choices = $bindable(), share = $bindable(), onleave, reading = null }: Props = $props()
 
   let changing = $state(false)
   let focus = $state<AgentId | null>(null)
@@ -51,7 +52,7 @@
 </script>
 
 <div class="talk">
-  <TopBar {api} {talk} bind:choices bind:changing {onleave} />
+  <TopBar {api} {talk} bind:choices bind:changing {onleave} onback={reading?.onback} />
   {#if changing && canChange && talk.session}
     <div class="over"><ChangePanel {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}
@@ -62,7 +63,7 @@
   <!-- The chat shows it as well, but a narrow window may hide the chat. -->
   {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{talk.problem}</p>{/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
-    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} />
+    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div

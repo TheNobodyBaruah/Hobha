@@ -3,6 +3,7 @@
 import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { Connection } from './generated/Connection'
+import type { LibraryPage } from './generated/LibraryPage'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
 import type { PromptPreview } from './generated/PromptPreview'
@@ -56,8 +57,15 @@ export class Api {
     this.#ask('POST', '/api/prompt-preview', setup)
   create = (setup: NewSessionRequest): Promise<SessionView> => this.#ask('POST', '/api/sessions', setup)
   session = (id: string): Promise<SessionView> => this.#ask('GET', `/api/sessions/${id}`)
-  sessions = (state: SessionStatus): Promise<SessionView[]> =>
-    this.#ask('GET', `/api/sessions?state=${state}`)
+  deleteSession = (id: string): Promise<void> => this.#ask('DELETE', `/api/sessions/${id}`)
+  /** Newest first, one page at a time. */
+  library(search: { query?: string; state?: SessionStatus | null; olderThan?: string }): Promise<LibraryPage> {
+    const asked = new URLSearchParams()
+    if (search.query?.trim()) asked.set('query', search.query.trim())
+    if (search.state) asked.set('state', search.state)
+    if (search.olderThan) asked.set('older_than', search.olderThan)
+    return this.#ask('GET', `/api/sessions?${asked}`)
+  }
   control = (id: string, what: 'start' | 'pause' | 'resume' | 'stop'): Promise<void> =>
     this.#ask('POST', `/api/sessions/${id}/${what}`)
   say = (id: string, message: SayRequest): Promise<void> =>

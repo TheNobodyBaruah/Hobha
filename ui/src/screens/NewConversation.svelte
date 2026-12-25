@@ -6,19 +6,18 @@
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
-  import type { SessionView } from '../generated/SessionView'
   import AgentFields from '../parts/AgentFields.svelte'
   import LimitFields from '../parts/LimitFields.svelte'
 
   interface Props {
     api: Api
     draft: Draft
-    /** The conversation that is not over yet. While it runs, another one would leave it without a Stop (RUN-06). */
-    other: SessionView | null
+    /** The topic of the conversation that is running now. Only one can (HIST-05). */
+    running: string | null
     onstarted: (id: string) => void
     onsettings: () => void
   }
-  let { api, draft = $bindable(), other, onstarted, onsettings }: Props = $props()
+  let { api, draft = $bindable(), running, onstarted, onsettings }: Props = $props()
 
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
@@ -28,8 +27,6 @@
   let busy = $state(false)
   /** Agents that were saved for later with the button below them. */
   let justSaved = $state<number[]>([])
-
-  const paused = $derived(other?.status === 'paused')
 
   /** The providers that will receive this conversation (SEC-08). */
   const receivers = $derived(
@@ -231,18 +228,11 @@
     </section>
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  {#if other}
-    <p class="note">
-      {#if paused}
-        “{other.topic}” is paused. It stays saved, but once you start another conversation you cannot open it again
-        until Hobha has its library, which comes next. Finish it first if you still need it.
-      {:else}
-        “{other.topic}” is still running. Stop it before you start another conversation.
-      {/if}
-    </p>
+  {#if running !== null}
+    <p class="note">“{running}” is still running. Pause it or stop it before you start another conversation.</p>
   {/if}
   <div class="row">
-    <button class="main" disabled={busy || (other !== null && !paused)} onclick={start}>Start</button>
+    <button class="main" disabled={busy || running !== null} onclick={start}>Start</button>
     <button disabled={busy} onclick={preview}>Show what each agent is told</button>
   </div>
 </div>

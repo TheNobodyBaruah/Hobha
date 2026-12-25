@@ -4,23 +4,29 @@
   import type { OpenProblem } from './generated/OpenProblem'
   import { newDraft } from './draft'
   import type { AppChoices } from './generated/AppChoices'
+  import type { SessionStatus } from './generated/SessionStatus'
+  import type { SessionView } from './generated/SessionView'
   import StopButton from './parts/StopButton.svelte'
   import Agents from './screens/Agents.svelte'
   import Conversation from './screens/Conversation.svelte'
+  import Library, { type Search } from './screens/Library.svelte'
   import NewConversation from './screens/NewConversation.svelte'
   import Settings from './screens/Settings.svelte'
   import { Talk } from './talk.svelte'
   import { connect } from './tauri'
 
   type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api } | { is: 'failed'; problem: OpenProblem }
-  type Screen = 'new' | 'agents' | 'settings' | 'talk'
+  type Screen = 'new' | 'library' | 'agents' | 'settings' | 'talk'
 
   let status = $state<Status>({ is: 'starting', slow: false })
   let screen = $state<Screen>('new')
   /** Lives here, so that it is still there after a look at another screen. */
   let draft = $state(newDraft())
-  /** The conversation that was started or found last. */
+  /** The conversation in the window. If one is running, it is this one. */
   let talk = $state.raw<Talk | null>(null)
+  /** An old one from the library, open only for reading (HIST-04). */
+  let reading = $state.raw<Talk | null>(null)
+  let search = $state<Search>({ query: '', state: null })
   let choices = $state<AppChoices>({ user_name: null, confirm_stop: true })
   /** How much of the width the chat has, in percent (UI-01). */
   let share = $state(30)
@@ -28,15 +34,47 @@
   const tabs = $derived<[Screen, string][]>([
     ...(talk ? [['talk', 'Conversation'] as [Screen, string]] : []),
     ['new', 'New conversation'],
+    ['library', 'Library'],
     ['agents', 'Agents'],
     ['settings', 'Settings'],
   ])
 
-  function watch(api: Api, id: string) {
+  function watch(next: Talk) {
     talk?.leave()
-    talk = new Talk(api, id)
+    talk = next
+    screen = 'talk'
   }
-  onDestroy(() => talk?.leave())
+  function read(next: Talk | null) {
+    reading?.leave()
+    reading = next
+  }
+  onDestroy(() => {
+    talk?.leave()
+    reading?.leave()
+  })
+
+  /** Opens a conversation from the library. The one that is running keeps its place, and its Stop. */
+  function open(api: Api, session: SessionView, message: number | null) {
+    if (session.id === talk?.id) screen = 'talk'
+    else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))
+    else watch(new Talk(api, session.id, message))
+  }
+  function goOn() {
+    if (reading) watch(reading)
+    reading = null
+  }
+  function deleted(id: string) {
+    if (talk?.id === id) {
+      talk.leave()
+      talk = null
+    }
+    if (draft.saved?.id === id) draft.saved = null
+  }
+
+  function show(name: Screen) {
+    if (name === 'library' && screen === 'library') read(null) // back to the list
+    screen = name
+  }
 
   async function start() {
     status = { is: 'starting', slow: false }
@@ -45,11 +83,12 @@
       const api = new Api(await connect())
       choices = await api.settings()
       // If the page was loaded again, a conversation may still be running, and needs its Stop button.
-      const [found] = [...(await api.sessions('running')), ...(await api.sessions('ending'))]
-      // Closing Hobha paused what was running. The last one can be continued; the library brings the rest.
-      const shown = found ?? (await api.sessions('paused')).at(-1)
-      if (shown) watch(api, shown.id)
-      if (found) screen = 'talk'
+      const newest = async (state: SessionStatus) => (await api.library({ state })).conversations[0]?.session
+      const running = (await newest('running')) ?? (await newest('ending'))
+      // Closing Hobha paused what was running. The newest one is offered here, the others in the library.
+      const shown = running ?? (await newest('paused'))
+      if (shown) watch(new Talk(api, shown.id))
+      if (!running) screen = 'new'
       status = { is: 'ready', api }
     } catch (error) {
       status = { is: 'failed', problem: toProblem(error) }
@@ -75,10 +114,10 @@
     <strong>Hobha</strong>
     <nav aria-label="Screens">
       {#each tabs as [name, title] (name)}
-        <button aria-current={screen === name ? 'page' : undefined} onclick={() => (screen = name)}>{title}</button>
+        <button aria-current={screen === name ? 'page' : undefined} onclick={() => show(name)}>{title}</button>
       {/each}
     </nav>
-    {#if talk?.session && !talk.over && screen !== 'talk'}
+    {#if talk?.session && !talk.over && talk.session.status !== 'draft' && screen !== 'talk'}
       <span class="row push">
         <span class="soft">{talk.session.topic}</span>
         <StopButton api={status.api} {talk} bind:choices />
@@ -92,6 +131,29 @@
       <Settings api={status.api} bind:choices onname={() => (draft.saved = null)} />
     {:else if screen === 'agents'}
       <Agents api={status.api} />
+    {:else if screen === 'library' && reading}
+      {#key reading}
+        <Conversation
+          api={status.api}
+          talk={reading}
+          bind:choices
+          bind:share
+          onleave={() => read(null)}
+          reading={{
+            blockedBy: talk?.runs ? talk.session!.topic : null,
+            ongoon: goOn,
+            onback: () => read(null),
+          }}
+        />
+      {/key}
+    {:else if screen === 'library'}
+      <Library
+        api={status.api}
+        bind:search
+        {talk}
+        onopen={(session, message) => open(ready, session, message)}
+        ondeleted={deleted}
+      />
     {:else if screen === 'talk' && talk}
       {#key talk}
         <Conversation api={status.api} {talk} bind:choices bind:share onleave={() => (screen = 'new')} />
@@ -100,11 +162,8 @@
       <NewConversation
         api={status.api}
         bind:draft
-        other={talk && !talk.over ? talk.session : null}
-        onstarted={(id) => {
-          watch(ready, id)
-          screen = 'talk'
-        }}
+        running={talk?.runs ? talk.session!.topic : null}
+        onstarted={(id) => watch(new Talk(ready, id))}
         onsettings={() => (screen = 'settings')}
       />
     {/if}

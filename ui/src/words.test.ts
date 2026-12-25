@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { AgentView } from './generated/AgentView'
-import { addressed, amount, bubble, clock } from './words'
+import { addressed, amount, bubble, clock, excerpt } from './words'
 
 test('ui-03 the time is shown like a clock', () => {
   expect(clock(0)).toBe('0:00')
@@ -27,4 +27,12 @@ test('run-04 a message can begin with @ and a name', () => {
   expect(read('@Zoë why?')).toEqual({ text: 'why?', to: 'Zoë' })
   expect(read('@Samuel why?')).toBeNull()
   expect(read('mail me@Sam')).toEqual({ text: 'mail me@Sam', to: null })
+})
+
+test('hist-02 a found message is cut around the word', () => {
+  expect(excerpt('Is tea good?', 'GOOD? tea')).toEqual(['Is ', 'tea', ' good?'])
+  expect(excerpt('Why (not)?\nYes', '(not)?')).toEqual(['Why ', '(not)?', ' Yes'])
+  const [before, hit, after] = excerpt('🍵'.repeat(100) + 'tea' + '🍵'.repeat(200), 'tea')
+  expect([before, hit, after]).toEqual(['...' + '🍵'.repeat(60), 'tea', '🍵'.repeat(120) + '...'])
+  expect(excerpt('Tea', '')).toEqual(['', '', 'Tea'])
 })
