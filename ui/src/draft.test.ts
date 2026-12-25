@@ -1,0 +1,80 @@
+import { expect, test } from 'vitest'
+import { AVATARS, TEMPLATES, addAgent, chooseTemplate, fixProviders, newDraft, nextTime, toRequest } from './draft'
+import type { NewSessionRequest } from './generated/NewSessionRequest'
+
+const now = new Date(2026, 11, 25, 20, 0, 30)
+
+function complete() {
+  const draft = newDraft()
+  draft.topic = 'Tea?'
+  draft.agents.forEach((agent, n) => Object.assign(agent, { name: `Agent ${n}`, provider: 'p', model: 'm' }))
+  return draft
+}
+
+const request = (draft: ReturnType<typeof newDraft>) => toRequest(draft, now) as NewSessionRequest
+
+test('conv-02 there are seven templates, and all can be edited', () => {
+  const names = ['Open conversation', 'Debate', 'Panel', 'Interview', 'Brainstorm', 'Story', 'Custom']
+  expect(TEMPLATES.map((template) => template.name)).toEqual(names)
+})
+
+test('conv-02 a template never replaces terms that the user wrote', () => {
+  const draft = newDraft()
+  const [, debate, panel] = TEMPLATES
+  expect(chooseTemplate(draft, debate!)).toBe(false)
+  expect(draft.terms).toBe(debate!.terms)
+  draft.terms += ' Speak like pirates.'
+  draft.floor = 'user_picks'
+  expect(chooseTemplate(draft, panel!)).toBe(true)
+  expect(draft.terms).toContain('pirates')
+  expect(draft.floor).toBe('user_picks')
+})
+
+test('agt-03 ten agents have ten avatars, also when saved agents share one', () => {
+  const draft = newDraft()
+  const saved = { name: 'Sam', avatar: 'dewdrop', system_prompt: '', provider: null, model: '' } as const
+  while (draft.agents.length < 10) addAgent(draft, saved)
+  expect(new Set(draft.agents.map((agent) => agent.avatar))).toEqual(new Set(AVATARS))
+})
+
+test('m2.3 a deleted provider is replaced by one that exists', () => {
+  const draft = complete()
+  fixProviders(draft, [])
+  expect(toRequest(draft, now)).toContain('needs a provider')
+  const mine = { id: 'mine', kind: 'nvidia', label: 'N', address: '', has_key: true } as const
+  fixProviders(draft, [mine])
+  expect(request(draft).agents.map((agent) => agent.provider)).toEqual(['mine', 'mine'])
+})
+
+test('run-07 a clock time that has passed today means tomorrow', () => {
+  expect(nextTime('21:30', now)).toEqual(new Date(2026, 11, 25, 21, 30))
+  expect(nextTime('9:05', now)).toEqual(new Date(2026, 11, 26, 9, 5))
+  expect(nextTime('20:00', now)).toEqual(new Date(2026, 11, 26, 20, 0))
+  for (const wrong of ['', '24:00', '9', '12:60', 'soon']) expect(nextTime(wrong, now)).toBeNull()
+})
+
+test('run-07 the three kinds of time limit', () => {
+  const draft = complete()
+  expect(request(draft).settings.time_limit).toBeNull()
+  draft.limit = 'minutes'
+  expect(request(draft).settings.time_limit).toEqual({ running_seconds: 3600 })
+  draft.limit = 'clock'
+  expect(toRequest(draft, now)).toContain('21:30')
+  draft.clock = '21:30'
+  const until = new Date(2026, 11, 25, 21, 30).toISOString()
+  expect(request(draft).settings.time_limit).toEqual({ until })
+})
+
+test('m2.3 what is missing is said before anything is sent', () => {
+  const says = (change: (draft: ReturnType<typeof newDraft>) => void) => {
+    const draft = complete()
+    change(draft)
+    return toRequest(draft, now)
+  }
+  expect(says((d) => (d.topic = ' '))).toContain('topic')
+  expect(says((d) => (d.agents[1]!.name = ''))).toBe('Agent 2 needs a name.')
+  expect(says((d) => (d.agents[1]!.model = ' '))).toBe('Agent 1 needs a model.')
+  expect(says((d) => Object.assign(d, { limit: 'minutes', minutes: 0 }))).toContain('minutes')
+  expect(says((d) => (d.turns = 1.5))).toContain('turns')
+  expect(says((d) => (d.lastSpeakerSeconds = null))).toContain('last speaker')
+})

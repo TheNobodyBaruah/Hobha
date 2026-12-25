@@ -1,0 +1,209 @@
+// The conversation being set up. It is kept while the user looks at another screen.
+
+import type { Avatar } from './generated/Avatar'
+import type { FloorPolicy } from './generated/FloorPolicy'
+import type { NewSessionRequest } from './generated/NewSessionRequest'
+import type { ProviderView } from './generated/ProviderView'
+import type { SavedAgentRequest } from './generated/SavedAgentRequest'
+import type { TimeLimit } from './generated/TimeLimit'
+
+export const MOST_AGENTS = 10
+
+/** In the order of PRD section 7.8. TypeScript complains if one is missing. */
+const NAMES: Record<Avatar, string> = {
+  emberling: 'Emberling',
+  dewdrop: 'Dewdrop',
+  sproutkin: 'Sproutkin',
+  voltkit: 'Voltkit',
+  pebblepuff: 'Pebblepuff',
+  frostpip: 'Frostpip',
+  wispling: 'Wispling',
+  petalmoth: 'Petalmoth',
+  clankcub: 'Clankcub',
+  starlet: 'Starlet',
+}
+export const AVATARS = Object.keys(NAMES) as Avatar[]
+export const avatarName = (avatar: Avatar): string => NAMES[avatar]
+
+export interface Template {
+  name: string
+  terms: string
+  floor: FloorPolicy
+}
+
+/** CONV-02. They only fill in the form: nothing in Hobha knows which one was used. */
+export const TEMPLATES: Template[] = [
+  {
+    name: 'Open conversation',
+    terms: 'A relaxed conversation. Say what you think, ask each other questions, and follow what is interesting.',
+    floor: 'round_robin',
+  },
+  {
+    name: 'Debate',
+    terms:
+      'A friendly debate. Take a clear position, answer the strongest point the others made, and give reasons and examples. Change your mind if you are convinced, and say so.',
+    floor: 'round_robin',
+  },
+  {
+    name: 'Panel',
+    terms:
+      'A panel of experts. Each of you speaks from your own field. Add something new each time, and say where you disagree.',
+    floor: 'round_robin',
+  },
+  {
+    name: 'Interview',
+    terms:
+      'An interview. The first agent asks one short question at a time and follows up on the answers. The others answer from their own experience.',
+    floor: 'round_robin',
+  },
+  {
+    name: 'Brainstorm',
+    terms:
+      'A brainstorm. Offer many different ideas, build on those of the others, and do not criticise yet. Unusual ideas are welcome.',
+    floor: 'round_robin',
+  },
+  {
+    name: 'Story',
+    terms:
+      'Tell one story together. Each of you continues exactly where the last one stopped, keeps to what has already happened, and leaves something open for the next.',
+    floor: 'round_robin',
+  },
+  { name: 'Custom', terms: '', floor: 'round_robin' },
+]
+
+export interface Draft {
+  topic: string
+  template: Template
+  terms: string
+  /** `form` only tells the cards on the screen apart. */
+  agents: (SavedAgentRequest & { form: number })[]
+  takesPart: boolean
+  floor: FloorPolicy
+  limit: 'none' | 'minutes' | 'clock'
+  minutes: number | null
+  clock: string
+  waitingCounts: boolean
+  turns: number | null
+  lastSpeakerSeconds: number | null
+  /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
+  saved: { id: string; request: string } | null
+}
+
+let forms = 0
+
+export function newDraft(): Draft {
+  const template = TEMPLATES[0]!
+  const draft: Draft = {
+    topic: '',
+    template,
+    terms: template.terms,
+    agents: [],
+    takesPart: false,
+    floor: template.floor,
+    limit: 'none',
+    minutes: 60,
+    clock: '',
+    waitingCounts: true,
+    turns: null,
+    lastSpeakerSeconds: 60,
+    saved: null,
+  }
+  addAgent(draft)
+  addAgent(draft)
+  return draft
+}
+
+/** A new agent begins with the model of the one before it. */
+export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
+  const last = draft.agents.at(-1)
+  const free = AVATARS.filter((avatar) => draft.agents.every((agent) => agent.avatar !== avatar))
+  const blank = {
+    name: '',
+    avatar: free[0]!,
+    system_prompt: '',
+    provider: last?.provider ?? null,
+    model: last?.model ?? '',
+  }
+  const { name, system_prompt, provider, model, avatar } = saved ?? blank
+  draft.agents.push({
+    form: ++forms,
+    name,
+    system_prompt,
+    provider,
+    model,
+    avatar: free.includes(avatar) ? avatar : free[0]!, // AGT-03
+  })
+}
+
+/** After providers were added or deleted, every agent gets one that exists. */
+export function fixProviders(draft: Draft, providers: ProviderView[]) {
+  for (const agent of draft.agents) {
+    if (!providers.some((provider) => provider.id === agent.provider)) {
+      agent.provider = providers[0]?.id ?? null
+    }
+  }
+}
+
+/** Fills in the template. Terms the user wrote stay; this says whether that happened. */
+export function chooseTemplate(draft: Draft, template: Template): boolean {
+  const before = draft.template
+  const untouched = draft.terms.trim() === '' || draft.terms === before.terms
+  if (untouched) draft.terms = template.terms
+  if (draft.floor === before.floor) draft.floor = template.floor
+  draft.template = template
+  return !untouched && draft.terms !== template.terms
+}
+
+/** The next time the clock shows this, such as `21:30`. That may be tomorrow. */
+export function nextTime(clock: string, now: Date): Date | null {
+  const parts = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(clock)
+  const [hours, minutes] = [Number(parts?.[1]), Number(parts?.[2])]
+  if (!parts || hours > 23 || minutes > 59) return null
+  const time = new Date(now)
+  time.setHours(hours, minutes, 0, 0)
+  if (time <= now) time.setDate(time.getDate() + 1)
+  return time
+}
+
+/** What to send to Hobha, or what the user still has to fill in. Hobha itself checks everything else. */
+export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
+  const whole = (value: number | null, least: number) =>
+    value !== null && Number.isInteger(value) && value >= least && value <= 1_000_000
+  if (draft.topic.trim() === '') return 'Write a topic first.'
+  for (const [place, agent] of draft.agents.entries()) {
+    const who = agent.name.trim() || `Agent ${place + 1}`
+    if (agent.name.trim() === '') return `${who} needs a name.`
+    if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
+    if (agent.model.trim() === '') return `${who} needs a model.`
+  }
+  let time_limit: TimeLimit | null = null
+  if (draft.limit === 'minutes') {
+    const minutes = draft.minutes ?? 0
+    if (!(minutes > 0 && minutes <= 100_000)) return 'The time limit must be more than 0 minutes.'
+    time_limit = { running_seconds: Math.ceil(minutes * 60) }
+  } else if (draft.limit === 'clock') {
+    const end = nextTime(draft.clock, now)
+    if (!end) return 'Write the time when it should end, such as 21:30.'
+    time_limit = { until: end.toISOString() }
+  }
+  if (draft.turns !== null && !whole(draft.turns, 1)) {
+    return 'The number of turns must be a whole number above 0. Leave it empty for no limit.'
+  }
+  if (!whole(draft.lastSpeakerSeconds, 0)) {
+    return 'The seconds for the last speaker must be a whole number, or 0.'
+  }
+  return {
+    topic: draft.topic,
+    terms: draft.terms,
+    user_name: null, // the one in Settings
+    settings: {
+      user_takes_part: draft.takesPart,
+      time_limit,
+      turn_limit: draft.turns,
+      last_speaker_seconds: draft.lastSpeakerSeconds!,
+      floor_policy: draft.floor,
+      waiting_counts: draft.waitingCounts,
+    },
+    agents: draft.agents.map(({ form: _, ...agent }) => ({ role: 'speaker', ...agent })),
+  }
+}
