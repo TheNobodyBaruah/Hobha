@@ -34,8 +34,10 @@ Newest first. Each entry says what was decided and why.
 
 - A key cannot be printed or saved by accident, and is removed from any error message that repeats it.
 - It is only sent over an encrypted connection, or to this computer. Redirects are not followed.
-- Until the keychain is added, the `try_model` example reads the key from the terminal it runs in.
-  Nothing stores it.
+- **Until the keychain is added, the `try_model` example reads the key from a file called `.env`** (the
+  owner asked for this, because it is easier). SEC-01 allows keys only in the keychain, so this is for
+  development only: the app itself never reads the file. Git ignores it. `dotenvy` reads it, and is
+  only a development dependency.
 
 **New libraries:** `reqwest` (named in the PRD), `futures` for replies that arrive in pieces, and
 `async-stream`, which makes producing them readable.

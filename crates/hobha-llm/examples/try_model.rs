@@ -1,9 +1,7 @@
-//! Asks a real model one question, with thinking off and then on. Run it yourself, in your own
-//! terminal, so that nobody else sees the key:
+//! Asks a real model one question, with thinking off and then on. Copy `.env.example` to `.env`, put
+//! your key in it, and run:
 //!
-//!     read -rs NVIDIA_API_KEY && export NVIDIA_API_KEY     (paste the key, then press Enter)
 //!     cargo run -p hobha-llm --example try_model
-//!     unset NVIDIA_API_KEY
 
 use std::env;
 use std::io::{Write, stdout};
@@ -14,13 +12,20 @@ use hobha_llm::*;
 
 const ADDRESS: &str = "https://integrate.api.nvidia.com/v1";
 const MODEL: &str = "thinkingmachines/inkling-2-small";
+const KEY_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
 
 #[tokio::main]
 async fn main() -> Result<(), ProviderError> {
-    let Ok(key) = env::var("NVIDIA_API_KEY") else {
-        println!("Set NVIDIA_API_KEY first. The top of this file shows how.");
+    // The error itself is not shown, because it can repeat the line with the key (SEC-01).
+    if dotenvy::from_path_override(KEY_FILE).is_err_and(|error| !error.not_found()) {
+        println!("Cannot read `.env`. The line should look like this: NVIDIA_API_KEY=your-key");
         return Ok(());
-    };
+    }
+    let key = env::var("NVIDIA_API_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        println!("There is no key yet. Put it in `.env`, after NVIDIA_API_KEY=");
+        return Ok(());
+    }
     let provider = OpenAiCompatible::new(ADDRESS, Some(ApiKey::new(&key)))?;
     for effort in ["none", "high"] {
         println!("\n===== thinking: {effort} =====");
