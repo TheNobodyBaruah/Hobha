@@ -104,7 +104,7 @@ pub struct App {
 
 enum State {
     Closed,
-    Open(Open),
+    Open(Box<Open>),
     /// Nothing opens any more.
     Closing,
 }
@@ -130,7 +130,7 @@ impl App {
         // Held until everything is open, so that two calls cannot open it twice.
         let mut state = self.state.lock().await;
         if matches!(*state, State::Closed) {
-            *state = State::Open(self.open().await?);
+            *state = State::Open(Box::new(self.open().await?));
         }
         match &*state {
             State::Open(open) => Ok(Connection {

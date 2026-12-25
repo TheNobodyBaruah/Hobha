@@ -36,7 +36,9 @@ Newest first. Each entry says what was decided and why.
 
 **Tests:** GitHub runs the database tests with Hobha's own Postgres on Windows, macOS and Linux, and on Linux
 also with a separate server, because Hobha can use both. `scripts/get_postgres.py` prepares Postgres and
-pgvector and checks what it downloaded.
+pgvector and checks what it downloaded. On Windows it adds Microsoft's C++ runtime, which
+Postgres needs and Windows does not come with. The programs must stay readable for ordinary users: started by
+an administrator, Postgres gives up its extra rights and otherwise cannot read its own files.
 
 **New libraries:** `tauri`, `tauri-build` and `tauri-plugin-single-instance` (the window; version 2, because 3
 is not finished), `keyring` (the keychain). For the page: `svelte`, `vite`, `typescript`, `svelte-check`,

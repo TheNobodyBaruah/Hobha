@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -55,6 +54,13 @@ def download(url: str, file: Path):
         shutil.copyfileobj(reply, out)
 
 
+def delete(folder: Path):
+    for path in folder.rglob("*"):
+        if not path.is_symlink():
+            path.chmod(0o700)  # Windows does not delete git's files while they are read-only
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def build_unix(source: Path, postgres: Path):
     config = postgres / "bin/pg_config"
     for flag in ("--pkglibdir", "--sharedir"):
@@ -87,6 +93,15 @@ def build_windows(source: Path, postgres: Path):
     cmd = "/mnt/c/Windows/System32/cmd.exe" if inside_wsl else "cmd"
     run(cmd, "/d", "/c", ".\\build_hobha.bat", cwd=source)
 
+    # Postgres needs Microsoft's C++ runtime. Many computers have it from another program, but not all, and
+    # Postgres then ends without a message. Microsoft allows apps to bring these files along.
+    folder = Path(output("wslpath", "-u", studio) if inside_wsl else studio)
+    runtimes = sorted(folder.glob("VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"))
+    if not runtimes:
+        sys.exit(f"Microsoft's C++ runtime is not in {folder}")
+    for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
+        shutil.copy(runtimes[-1] / dll, postgres / "bin")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -103,28 +118,32 @@ def main():
     if computer not in TARGETS:
         sys.exit(f"there is no Postgres for {computer} here yet")
     target, checksum = TARGETS[computer]
-    # The work happens next to the result, so that a broken build never looks finished.
-    with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as work:
-        work = Path(work)
-        archive = work / f"postgresql-{POSTGRES}-{target}.tar.gz"
-        url = f"https://github.com/theseus-rs/postgresql-binaries/releases/download/{POSTGRES}/{archive.name}"
-        print("downloading", url, flush=True)
-        retry(lambda: download(url, archive))
-        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if actual != checksum:
-            sys.exit(f"{archive.name}: the checksum is {actual}, not {checksum}")
-        with tarfile.open(archive) as tar:
-            tar.extractall(work, filter="data")
-        postgres = work / f"postgresql-{POSTGRES}-{target}"
+    # The work happens next to the result, so that a broken build never looks finished. It is a normal
+    # folder: on Windows, Python makes its temporary ones unreadable for programs with fewer rights, and
+    # Postgres gives up its rights when an administrator starts it.
+    work = folder / "postgres.new"
+    delete(work)
+    work.mkdir()
+    archive = work / f"postgresql-{POSTGRES}-{target}.tar.gz"
+    url = f"https://github.com/theseus-rs/postgresql-binaries/releases/download/{POSTGRES}/{archive.name}"
+    print("downloading", url, flush=True)
+    retry(lambda: download(url, archive))
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != checksum:
+        sys.exit(f"{archive.name}: the checksum is {actual}, not {checksum}")
+    with tarfile.open(archive) as tar:
+        tar.extractall(work, filter="data")
+    postgres = work / f"postgresql-{POSTGRES}-{target}"
 
-        source = work / "pgvector"
-        run("git", "init", "-q", source)
-        retry(lambda: run("git", "-C", source, "fetch", "-q", "--depth", "1",
-                          "https://github.com/pgvector/pgvector.git", PGVECTOR, timeout=20))
-        run("git", "-C", source, "checkout", "-q", "FETCH_HEAD")
-        (build_windows if computer[0] == "Windows" else build_unix)(source, postgres)
-        shutil.copy(source / "LICENSE", postgres / "LICENSE-pgvector")
-        postgres.rename(finished)
+    source = work / "pgvector"
+    run("git", "init", "-q", source)
+    retry(lambda: run("git", "-C", source, "fetch", "-q", "--depth", "1",
+                      "https://github.com/pgvector/pgvector.git", PGVECTOR, timeout=20))
+    run("git", "-C", source, "checkout", "-q", "FETCH_HEAD")
+    (build_windows if computer[0] == "Windows" else build_unix)(source, postgres)
+    shutil.copy(source / "LICENSE", postgres / "LICENSE-pgvector")
+    postgres.rename(finished)
+    delete(work)
     print("made", finished)
 
 
