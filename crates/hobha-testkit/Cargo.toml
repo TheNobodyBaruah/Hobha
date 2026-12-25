@@ -7,14 +7,17 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-stream.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
 futures.workspace = true
 hobha-domain.workspace = true
 hobha-llm.workspace = true
+hobha-orchestrator.workspace = true
 hobha-store.workspace = true
-
-[dev-dependencies]
+sqlx.workspace = true
 tokio.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [lints]
 workspace = true

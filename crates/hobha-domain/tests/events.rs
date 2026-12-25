@@ -285,7 +285,7 @@ fn run_07_settings_are_stored_by_name() {
             json!({ "name": "user_takes_part", "value": true }),
         ),
     ] {
-        assert_eq!(serde_json::to_value(&setting).unwrap(), expected);
+        assert_eq!(serde_json::to_value(setting).unwrap(), expected);
         let read: Setting = serde_json::from_value(expected).unwrap();
         assert_eq!(read, setting);
     }

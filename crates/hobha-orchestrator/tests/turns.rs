@@ -1,0 +1,295 @@
+//! Taking turns, limits, retries and the user's messages (PRD section 7.3).
+
+mod common;
+
+use common::*;
+use hobha_domain::*;
+use hobha_llm::ProviderError;
+use hobha_orchestrator::{Conversation, Live, Refused, create};
+use hobha_testkit::{MemoryStore, MockReply};
+use std::sync::Arc;
+
+fn turn_limit(turns: u32) -> Settings {
+    Settings {
+        turn_limit: Some(turns),
+        ..Settings::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_02_three_agents_talk_in_turn_until_the_limit() {
+    let table = Table::running(turn_limit(5), vec![vec![]; 3]).await;
+    assert_eq!(table.ended().await, EndReason::TurnLimit);
+    assert_eq!(
+        table.thread().await,
+        [
+            "Sam: Mock reply 1",
+            "Riya: Mock reply 1",
+            "Tom: Mock reply 1",
+            "Sam: Mock reply 2",
+            "Riya: Mock reply 2",
+        ]
+    );
+}
+
+/// Phase 1: "the same run is repeatable with the mock".
+#[tokio::test(start_paused = true)]
+async fn prd_13_two_runs_with_the_mock_are_identical() {
+    let run = async || {
+        let sam = vec![slowly("Tea it is."), busy(), slowly("Still tea.")];
+        let table = Table::running(turn_limit(7), vec![sam, vec![], vec![no_key()]]).await;
+        table.ended().await;
+        table.events().await
+    };
+    assert_eq!(run().await, run().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn thk_03_thoughts_reach_the_user_and_no_agent() {
+    let thinks = MockReply {
+        thought: "SECRET plan".into(),
+        ..MockReply::says("Tea.")
+    };
+    let table = Table::draft(turn_limit(6), vec![always(&thinks); 3]).await;
+    let mut watcher = table.talk.watch();
+    table.talk.start().await.unwrap();
+    table.ended().await;
+
+    let saved = table.events().await;
+    let is_thought = |e: &&Event| matches!(e.payload, EventPayload::ThoughtRecorded { .. });
+    assert_eq!(saved.iter().filter(is_thought).count(), 6);
+    let live = drain(&mut watcher);
+    assert!(live.iter().any(|l| matches!(l, Live::Thought { .. })));
+    for mock in &table.mocks {
+        for request in mock.requests() {
+            assert!(!format!("{request:?}").contains("SECRET"));
+        }
+    }
+    assert!(table.thread().await.iter().all(|m| !m.contains("SECRET")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn llm_03_each_model_is_shown_what_the_others_said() {
+    let table = Table::running(turn_limit(3), vec![vec![MockReply::says("Tea.")], vec![]]).await;
+    table.ended().await;
+    let riya = &table.mocks[1].requests()[0];
+    assert!(riya.messages[1].text.contains("Sam:\n> Tea."));
+    assert_eq!(riya.reasoning_effort, None); // THK-07
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_04_the_users_message_waits_for_the_turn_and_is_answered_next() {
+    let slow = always(&slowly("One two three"));
+    let table = Table::running(settings(true), vec![slow; 3]).await;
+    pass(seconds(1)).await;
+    table.talk.say("Tom, why?", Some(agent(2))).await.unwrap();
+    pass(seconds(10)).await;
+    table.talk.stop().await.unwrap();
+    table.ended().await;
+    let thread = table.thread().await;
+    let expected = [
+        "Sam: One two three",
+        "User: Tom, why?",
+        "Tom: One two three",
+    ];
+    assert_eq!(thread[..3], expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_04_the_user_can_write_while_paused() {
+    let table = Table::running(settings(true), vec![always(&slowly("Tea")); 2]).await;
+    table.talk.pause().await.unwrap();
+    pass(seconds(5)).await;
+    table.talk.say("Hello\0 there", None).await.unwrap();
+    assert_eq!(table.thread().await, ["Sam: Tea", "User: Hello there"]);
+    table.check().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_04_messages_that_cannot_be_accepted_are_refused() {
+    let table = Table::draft(settings(true), vec![always(&slowly("Tea")); 2]).await;
+    let talk = &table.talk;
+    assert!(matches!(
+        talk.say("Hi", None).await,
+        Err(Refused::NotStarted)
+    ));
+    talk.start().await.unwrap();
+    assert!(matches!(
+        talk.say(" \0\n", None).await,
+        Err(Refused::EmptyMessage)
+    ));
+    let stranger = Some(agent(3));
+    let refused = talk.say("Hi", stranger).await;
+    assert!(matches!(refused, Err(Refused::AgentCannotAnswer)));
+    talk.change(Setting::UserTakesPart(false)).await.unwrap();
+    assert!(matches!(
+        talk.say("Hi", None).await,
+        Err(Refused::UserIsObserving)
+    ));
+    talk.stop().await.unwrap();
+    assert!(matches!(talk.say("Hi", None).await, Err(Refused::Over)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn conv_04_one_agent_and_the_user_take_turns() {
+    let table = Table::running(settings(true), vec![vec![]]).await;
+    pass(seconds(3600)).await;
+    assert_eq!(table.thread().await, ["Sam: Mock reply 1"]);
+    table.talk.say("Go on.", None).await.unwrap();
+    pass(seconds(3600)).await;
+    assert_eq!(table.thread().await.len(), 3);
+    // Alone, the agent would talk to itself.
+    let refused = table.talk.change(Setting::UserTakesPart(false)).await;
+    let why = SetupRefused::NotEnoughSpeakers;
+    assert!(matches!(refused, Err(Refused::Setup(refused)) if refused == why));
+    table.talk.stop().await.unwrap();
+    table.ended().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn conv_04_the_backend_refuses_impossible_setups() {
+    let store = MemoryStore::default();
+    let alone = create(&store, &setup(1, 1, settings(false))).await;
+    assert!(matches!(
+        alone,
+        Err(Refused::Setup(SetupRefused::NotEnoughSpeakers))
+    ));
+    let no_turns = create(&store, &setup(1, 2, turn_limit(0))).await;
+    assert!(matches!(
+        no_turns,
+        Err(Refused::Setup(SetupRefused::LimitIsZero))
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_09_the_turn_limit_can_change_while_running() {
+    let slow = always(&slowly("Tea"));
+    let table = Table::running(turn_limit(2), vec![slow; 2]).await;
+    let change = |limit| table.talk.change(Setting::TurnLimit(limit));
+    assert!(matches!(change(Some(1)).await, Err(Refused::LimitReached)));
+    change(Some(4)).await.unwrap();
+    assert_eq!(table.ended().await, EndReason::TurnLimit);
+    assert_eq!(table.thread().await.len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_10_a_failed_call_is_tried_again_after_longer_and_longer_waits() {
+    let half = MockReply {
+        thought: "wrong".into(),
+        error: Some(ProviderError::Broken("cut".into())),
+        ..MockReply::says("Half a")
+    };
+    let sam = vec![half, busy(), busy(), MockReply::says("Tea.")];
+    let table = Table::draft(turn_limit(1), vec![sam, vec![]]).await;
+    let mut watcher = table.talk.watch();
+    table.talk.start().await.unwrap();
+    table.ended().await;
+
+    // Nothing of the broken reply is left.
+    assert_eq!(table.thread().await, ["Sam: Tea."]);
+    let events = table.events().await;
+    assert!(!format!("{events:?}").contains("wrong"));
+    let live = drain(&mut watcher);
+    let waits: Vec<u64> = live
+        .iter()
+        .filter_map(|live| match live {
+            Live::Retrying { seconds, .. } => Some(*seconds),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [2, 10, 30]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_10_the_provider_may_ask_for_a_longer_wait() {
+    let limited = |wait| {
+        MockReply::fails(ProviderError::RateLimited {
+            retry_after: Some(seconds(wait)),
+        })
+    };
+    let sam = vec![limited(25), limited(5000)];
+    let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+    table.ended().await;
+    assert_eq!(table.last_event_at().await, 25 + 60);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_10_an_agent_that_keeps_failing_is_skipped_with_a_notice() {
+    let table = Table::running(turn_limit(3), vec![vec![], vec![no_key()], vec![]]).await;
+    table.ended().await;
+    let thread = table.thread().await;
+    assert_eq!(thread, ["Sam: Mock reply 1", "Tom: Mock reply 1"]);
+    let why = ProviderError::KeyRefused.to_string();
+    let notice = Some(CancelReason::Failed(why));
+    let events = table.events().await;
+    let skipped = |event: &&Event| match &event.payload {
+        EventPayload::TurnCancelled {
+            agent: a, reason, ..
+        } => *a == agent(1) && *reason == notice,
+        _ => false,
+    };
+    assert_eq!(events.iter().filter(skipped).count(), 1);
+    // A wrong key will not get better by asking again.
+    assert_eq!(table.mocks[1].requests().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_10_three_failed_turns_in_a_row_pause_the_conversation() {
+    let table = Table::running(settings(false), vec![always(&no_key()); 2]).await;
+    pass(seconds(1)).await;
+    assert_eq!(table.status().await, SessionStatus::Paused);
+    let last = table.events().await.pop().unwrap().payload;
+    let expected = EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: true,
+    };
+    assert_eq!(last, expected);
+    // After resuming, it takes three more.
+    table.talk.resume().await.unwrap();
+    pass(seconds(1)).await;
+    let requests: usize = table.mocks.iter().map(|m| m.requests().len()).sum();
+    assert_eq!(requests, 6);
+    table.check().await;
+}
+
+/// Thinking can use up the whole reply. An empty bubble would be no use to anyone.
+#[tokio::test(start_paused = true)]
+async fn run_10_a_reply_without_words_is_a_failed_turn() {
+    let silent = MockReply {
+        thought: "Hmm.".into(),
+        ..MockReply::says(" \n")
+    };
+    let table = Table::running(turn_limit(2), vec![vec![silent], vec![]]).await;
+    table.ended().await;
+    assert_eq!(table.thread().await, ["Riya: Mock reply 1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hist_05_a_second_conversation_waits_for_the_first() {
+    let table = Table::running(settings(false), vec![always(&slowly("Tea")); 2]).await;
+    let second = setup(2, 2, settings(false));
+    create(&*table.store, &second).await.unwrap();
+    let mut models = hobha_orchestrator::Providers::new();
+    for agent in &second.agents {
+        models.insert(agent.id, Arc::new(table.mocks[0].clone()));
+    }
+    let open = Conversation::open(table.store.clone(), table.clock.clone(), models, second.id);
+    let second = open.await.unwrap();
+    assert!(matches!(
+        second.start().await,
+        Err(Refused::AnotherIsRunning)
+    ));
+    table.talk.stop().await.unwrap();
+    second.start().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn agt_02_every_agent_needs_a_provider() {
+    let store = Arc::new(MemoryStore::default());
+    let new = setup(1, 2, settings(false));
+    create(&*store, &new).await.unwrap();
+    let clock = Arc::new(hobha_testkit::TestClock::new());
+    let none = hobha_orchestrator::Providers::new();
+    let refused = Conversation::open(store, clock, none, new.id).await;
+    assert!(matches!(refused.err(), Some(Refused::NoProvider(_))));
+}
