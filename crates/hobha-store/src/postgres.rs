@@ -55,6 +55,7 @@ impl EventStore for PgStore {
             "time_limit": new.settings.time_limit,
             "turn_limit": new.settings.turn_limit,
             "last_speaker_seconds": new.settings.last_speaker_seconds,
+            "waiting_counts": new.settings.waiting_counts,
             "user_name": new.user_name,
         }))
         .execute(&mut *tx)

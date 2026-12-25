@@ -29,8 +29,9 @@ pub struct Progress {
     had_a_turn: HashSet<AgentId>,
     /// An agent has had a turn since the user last wrote.
     answered: bool,
-    /// Running time up to the last pause.
+    /// Time counted up to when the clock last stopped.
     ran_for: TimeDelta,
+    /// `None` while the clock stands still.
     running_since: Option<DateTime<Utc>>,
     last_event: Option<DateTime<Utc>>,
 }
@@ -68,18 +69,13 @@ impl Progress {
     /// Takes in one event. `session` must already have taken it in.
     pub fn apply(&mut self, session: &Session, event: &Event) {
         match &event.payload {
-            EventPayload::SessionStarted {} => self.running_since = Some(event.at),
-            EventPayload::SessionResumed {} => {
-                self.running_since = Some(event.at);
-                self.failed_in_a_row = 0;
-            }
+            EventPayload::SessionResumed {} => self.failed_in_a_row = 0,
             EventPayload::SessionPaused { interrupted, .. } => {
                 // After a crash this event is written much later, when the app starts again. The
                 // conversation was last seen running at the event before it.
                 let until = if *interrupted { self.last_event } else { None };
                 self.stop_counting(until.unwrap_or(event.at));
             }
-            EventPayload::SessionEnding { .. } => self.stop_counting(event.at),
             EventPayload::TurnStarted { agent } => {
                 self.turns += 1;
                 self.open_turn = Some((*agent, event.seq));
@@ -118,6 +114,8 @@ impl Progress {
                 }
             }
             EventPayload::SessionCreated { .. }
+            | EventPayload::SessionStarted {}
+            | EventPayload::SessionEnding { .. }
             | EventPayload::SessionEnded {}
             | EventPayload::ThoughtRecorded { .. }
             | EventPayload::ToolCallRequested { .. }
@@ -129,6 +127,18 @@ impl Progress {
         }
         self.last_event = Some(event.at);
         self.count_round(session);
+        if self.time_counts(session) {
+            self.running_since.get_or_insert(event.at);
+        } else {
+            self.stop_counting(event.at);
+        }
+    }
+
+    /// Does time count from here until the next event?
+    fn time_counts(&self, session: &Session) -> bool {
+        let is_waiting =
+            || self.open_turn.is_none() && self.next_speaker(session) == FloorDecision::WaitForUser;
+        session.status == SessionStatus::Running && (self.settings.waiting_counts || !is_waiting())
     }
 
     /// Whoever the user asked or picked goes first. Then round robin takes whoever has waited longest.
@@ -157,11 +167,17 @@ impl Progress {
         FloorDecision::Speak(*agent)
     }
 
-    /// How long the conversation has been running, without its pauses.
+    /// How long the conversation has been running, without its pauses. If the user wants, also without
+    /// the time spent waiting for them.
     #[must_use]
     pub fn running_time(&self, now: DateTime<Utc>) -> TimeDelta {
         let since = |start: DateTime<Utc>| (now - start).max(TimeDelta::zero());
         self.ran_for + self.running_since.map_or(TimeDelta::zero(), since)
+    }
+
+    #[must_use]
+    pub fn clock_stands_still(&self) -> bool {
+        self.running_since.is_none()
     }
 
     /// The time until `limit`, which is below zero once it has passed.

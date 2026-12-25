@@ -294,6 +294,10 @@ fn run_07_settings_are_stored_by_name() {
             json!({ "name": "floor_policy", "value": "user_picks" }),
         ),
         (
+            Setting::WaitingCounts(false),
+            json!({ "name": "waiting_counts", "value": false }),
+        ),
+        (
             Setting::UserTakesPart(true),
             json!({ "name": "user_takes_part", "value": true }),
         ),

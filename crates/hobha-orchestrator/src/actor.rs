@@ -458,7 +458,8 @@ impl Actor {
             Setting::TimeLimit(None)
             | Setting::TurnLimit(None)
             | Setting::LastSpeakerSeconds(_)
-            | Setting::FloorPolicy(_) => {}
+            | Setting::FloorPolicy(_)
+            | Setting::WaitingCounts(_) => {}
         }
         self.log
             .record(EventPayload::SettingChanged(setting))
@@ -508,6 +509,15 @@ impl Actor {
         let Some(left) = self.time_before_end() else {
             return LONGEST_SLEEP;
         };
+        // While waiting for the user the time left may not change, however long that takes.
+        let progress = &self.log.progress;
+        let is_duration = matches!(
+            progress.settings.time_limit,
+            Some(TimeLimit::RunningSeconds(_))
+        );
+        if is_duration && progress.clock_stands_still() {
+            return LONGEST_SLEEP;
+        }
         let next = if self.has_warned() {
             left
         } else {

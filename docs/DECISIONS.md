@@ -15,13 +15,19 @@ Newest first. Each entry says what was decided and why.
   own copy, as with agents (AGT-04). The prompt always adds "(the user)" to it, and no
   agent may be called that, so an agent cannot pass its words off as the user's (SEC-03). The name is sent to the model's provider like the rest of the prompt.
 
+- **The user can pick a speaker even while only listening,** and never has to: round robin goes on without
+  them.
+- **Time spent waiting for the user counts towards a duration, unless they turn that off**
+  (`waiting_counts`). This is about picks, and also about one agent waiting for an answer. Clock times are
+  not affected.
+
 **How it works**
 
 - **A setup is checked where it is saved,** and not only on a screen: a topic, a name for everyone, and no
   name or avatar twice. The user's name counts too.
 - **With "user picks", nobody speaks until the user picks an agent or writes to one.** A message to everyone
   picks nobody. Several picks wait in line. The user can also pick while only listening, and with round
-  robin, where that agent simply goes next. Time spent waiting for a pick counts towards a duration.
+  robin, where that agent simply goes next.
 - **A pick is saved as an event,** `SpeakerPicked`, so the order is the same after a restart (D5). Agents
   are not told about it.
 - **The API checks every request in this order:** the address it was meant for (`Host`), the page it came from

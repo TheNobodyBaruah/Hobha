@@ -20,6 +20,8 @@ pub struct Settings {
     /// How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
     pub last_speaker_seconds: u32,
     pub floor_policy: FloorPolicy,
+    /// Does the time spent waiting for the user count towards a duration?
+    pub waiting_counts: bool,
 }
 
 /// How the next speaker is chosen (RUN-02).
@@ -40,6 +42,7 @@ impl Default for Settings {
             turn_limit: None,
             last_speaker_seconds: 60,
             floor_policy: FloorPolicy::RoundRobin,
+            waiting_counts: true,
         }
     }
 }
@@ -63,6 +66,7 @@ pub enum Setting {
     TurnLimit(Option<u32>),
     LastSpeakerSeconds(u32),
     FloorPolicy(FloorPolicy),
+    WaitingCounts(bool),
 }
 
 impl Settings {
@@ -73,6 +77,7 @@ impl Settings {
             Setting::TurnLimit(limit) => self.turn_limit = limit,
             Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
             Setting::FloorPolicy(policy) => self.floor_policy = policy,
+            Setting::WaitingCounts(counts) => self.waiting_counts = counts,
         }
     }
 }

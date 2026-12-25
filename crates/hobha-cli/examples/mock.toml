@@ -8,6 +8,8 @@ user_takes_part = true
 # user_name = "Asha"
 # With this line, nobody speaks until you choose someone with `/next Name` or `@Name`.
 # user_picks = true
+# With this line, the time spent waiting for you does not count towards `minutes`.
+# waiting_counts = false
 turns = 9
 
 [[agents]]

@@ -5,4 +5,4 @@ import type { TimeLimit } from "./TimeLimit";
 /**
  * One change, as it is saved in `SettingChanged`.
  */
-export type Setting = { "name": "user_takes_part", "value": boolean } | { "name": "time_limit", "value": TimeLimit | null } | { "name": "turn_limit", "value": number | null } | { "name": "last_speaker_seconds", "value": number } | { "name": "floor_policy", "value": FloorPolicy };
+export type Setting = { "name": "user_takes_part", "value": boolean } | { "name": "time_limit", "value": TimeLimit | null } | { "name": "turn_limit", "value": number | null } | { "name": "last_speaker_seconds", "value": number } | { "name": "floor_policy", "value": FloorPolicy } | { "name": "waiting_counts", "value": boolean };

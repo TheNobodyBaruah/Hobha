@@ -45,6 +45,7 @@ pub struct Plan {
     #[serde(default)]
     user_picks: bool,
     minutes: Option<f64>,
+    waiting_counts: Option<bool>,
     turns: Option<u32>,
     last_speaker_seconds: Option<u32>,
     #[serde(default)]
@@ -134,6 +135,7 @@ impl Plan {
                 } else {
                     FloorPolicy::RoundRobin
                 },
+                waiting_counts: self.waiting_counts.unwrap_or(usual.waiting_counts),
             },
             agents: agents.collect(),
             at: SystemClock.now(),
@@ -227,6 +229,9 @@ mod tests {
         ));
         let settings = plan.unwrap().new_session().settings;
         assert_eq!(settings.last_speaker_seconds, 90);
+        assert!(settings.waiting_counts);
+        let plan = Plan::read(&format!("topic = \"Tea\"\nwaiting_counts = false\n{AGENT}"));
+        assert!(!plan.unwrap().new_session().settings.waiting_counts);
         for wrong in ["0", "-1", "nan", "inf"] {
             assert!(Plan::read(&format!("topic = \"Tea\"\nminutes = {wrong}\n{AGENT}")).is_err());
         }

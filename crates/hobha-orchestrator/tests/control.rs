@@ -179,6 +179,27 @@ async fn run_08_the_user_can_change_how_long_the_last_speaker_gets() {
     }
 }
 
+/// Ten seconds are allowed, and a turn takes three.
+#[tokio::test(start_paused = true)]
+async fn run_07_the_time_can_stand_still_while_waiting_for_a_pick() {
+    for (waiting_counts, turns) in [(true, 0), (false, 4)] {
+        let settings = Settings {
+            floor_policy: FloorPolicy::UserPicks,
+            waiting_counts,
+            ..time_limit(TimeLimit::RunningSeconds(10))
+        };
+        let table = Table::running(settings, vec![always(&slowly("One two three")); 2]).await;
+        loop {
+            pass(seconds(1000)).await;
+            if table.talk.pick(agent(0)).await.is_err() {
+                break;
+            }
+        }
+        assert_eq!(table.ended().await, EndReason::TimeLimit);
+        assert_eq!(table.thread().await.len(), turns);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_07_paused_time_does_not_count_towards_a_duration() {
     let limit = time_limit(TimeLimit::RunningSeconds(100));

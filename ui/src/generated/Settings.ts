@@ -6,4 +6,8 @@ export type Settings = { user_takes_part: boolean, time_limit: TimeLimit | null,
 /**
  * How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
  */
-last_speaker_seconds: number, floor_policy: FloorPolicy, };
+last_speaker_seconds: number, floor_policy: FloorPolicy, 
+/**
+ * Does the time spent waiting for the user count towards a duration?
+ */
+waiting_counts: boolean, };
