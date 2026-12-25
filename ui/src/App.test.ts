@@ -587,6 +587,45 @@ test('hist-02 search shows the message, and opens the conversation there', async
   expect(document.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('phone ?')
 })
 
+test('hist-02 a found message is shown in the conversation that is already in the window too', async () => {
+  const { send } = talking()
+  send(said(2, { agent: 'a1' }, 'One phone.'))
+  send(said(3, { agent: 'a1' }, 'Two cups.'))
+  await see('Two cups.')
+  const message = { seq: 2, author: { agent: 'a1' }, text: 'One phone.' }
+  answers['GET /api/sessions?'] = () => ({ conversations: [{ session: session(), message }], more: false })
+  press('Library')
+  await see('Sam: One phone.')
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = function () {
+    jumped(this.textContent)
+  }
+  press('Tea?')
+  await vi.waitFor(() => expect(jumped).toHaveBeenCalledTimes(1))
+  expect(jumped).toHaveBeenCalledWith(expect.stringContaining('One phone.'))
+  expect(times('GET /api/sessions/s1/events?after=0')).toBe(1)
+})
+
+test('hist-02 a draft that is started from the library is not started again by the form', async () => {
+  await fillIn()
+  answers['POST /api/sessions'] = () => Response.json(session({ status: 'draft' }), { status: 201 })
+  answers['POST /api/sessions/s1/start'] = () => refuse('no_provider', 'Sam has no key.')
+  press('Start')
+  await see('Sam has no key.')
+
+  delete answers['POST /api/sessions/s1/start']
+  answers['GET /api/sessions?'] = () => library(session({ status: 'draft' }))
+  answers['GET /api/sessions/s1'] = () => session({ status: 'ended' })
+  answers['GET /api/sessions/s1/events?after=0'] = () => events(event(1, 'SessionEnded', {}))
+  press('Library')
+  await see('Sam, Riya')
+  press('Tea?')
+  await see('can only be read')
+  press('New conversation')
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(2)) // a new one
+})
+
 test('hist-08 delete asks first, and a running conversation has no such button', async () => {
   talking(session({ status: 'paused', clock_runs: false }))
   await see('Who speaks next')

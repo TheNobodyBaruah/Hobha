@@ -43,6 +43,7 @@
     talk?.leave()
     talk = next
     screen = 'talk'
+    if (draft.saved?.id === next.id) draft.saved = null // the form must not start it once more
   }
   function read(next: Talk | null) {
     reading?.leave()
@@ -55,8 +56,10 @@
 
   /** Opens a conversation from the library. The one that is running keeps its place, and its Stop. */
   function open(api: Api, session: SessionView, message: number | null) {
-    if (session.id === talk?.id) screen = 'talk'
-    else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))
+    if (session.id === talk?.id) {
+      talk.startAt = message
+      screen = 'talk'
+    } else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))
     else watch(new Talk(api, session.id, message))
   }
   function goOn() {
