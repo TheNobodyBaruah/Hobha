@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use common::*;
 use hobha_domain::*;
-use hobha_orchestrator::{Conversation, Refused, recover};
+use hobha_orchestrator::{Clock, Conversation, Refused, recover};
 use hobha_store::EventStore;
 use hobha_testkit::{MockReply, TestClock};
 use tokio::time::Instant;
@@ -307,30 +307,75 @@ async fn prd_5_1_after_a_crash_nothing_saved_is_lost_and_time_stands_still() {
     assert_eq!(crashed.thread().await, ["Sam: Yes"]);
 }
 
-/// The clock time passed while the app was closed. The user still gets two minutes.
+/// Closes the app at this second, and opens it again after a day.
+async fn closed_for_a_day(second: u64) -> Table {
+    let limit = time_limit(until(1000));
+    let first = Table::running(limit.clone(), vec![vec![]]).await;
+    first.talk.pause().await.unwrap();
+    pass(seconds(second)).await;
+    let events = first.events().await;
+
+    let mut later = Table::draft(limit, vec![vec![]]).await;
+    for event in &events[1..] {
+        later.store.append(event).await.unwrap();
+    }
+    later.clock.sleep_computer(seconds(86_400));
+    later.talk = reopen(&later).await;
+    later
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_07_a_limit_that_passed_while_the_app_was_closed_warns_first() {
-    let mut table = Table::running(time_limit(until(1000)), vec![vec![]]).await;
+    // Closed before the warning at 880 seconds, and after it. Whoever comes back a day later has
+    // forgotten the first one.
+    for (closed_at, earlier_warnings) in [(5, 0), (900, 1)] {
+        let table = closed_for_a_day(closed_at).await;
+        let opened = (table.clock.now() - TestClock::START).num_seconds();
+        pass(seconds(1)).await;
+        assert!(matches!(
+            table.talk.resume().await,
+            Err(Refused::LimitReached)
+        ));
+        pass(seconds(118)).await;
+        assert_eq!(table.status().await, SessionStatus::Paused);
+        assert_eq!(table.ended().await, EndReason::TimeLimit);
+        let warnings = warnings(&table).await;
+        assert_eq!(warnings[earlier_warnings..], [(opened, 120)]);
+        assert_eq!(table.last_event_at().await, opened + 120);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_07_a_limit_that_passed_while_the_computer_slept_warns_first() {
+    let table = Table::running(time_limit(until(1000)), vec![vec![]]).await;
     pass(seconds(5)).await;
     table.talk.pause().await.unwrap();
-    let events = table.events().await;
-    let closed = Table::draft(time_limit(until(1000)), vec![vec![]]).await;
-    for event in &events[1..] {
-        closed.store.append(event).await.unwrap();
-    }
-    pass(seconds(5000)).await;
-    table.store = closed.store.clone();
-    table.talk = reopen(&closed).await;
-    let opened = (hobha_orchestrator::Clock::now(&*closed.clock) - TestClock::START).num_seconds();
-    pass(seconds(1)).await;
-    assert!(matches!(
-        table.talk.resume().await,
-        Err(Refused::LimitReached)
-    ));
-    pass(seconds(200)).await;
-    assert_eq!(table.status().await, SessionStatus::Ended);
-    assert_eq!(warnings(&table).await, [(opened, 120)]);
-    assert_eq!(table.last_event_at().await, opened + 120);
+    pass(seconds(300)).await;
+    table.clock.sleep_computer(seconds(86_400));
+    pass(seconds(60)).await;
+    assert_eq!(table.status().await, SessionStatus::Paused);
+    assert_eq!(table.ended().await, EndReason::TimeLimit);
+    let warnings = warnings(&table).await;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].1, 120);
+    assert_eq!(table.last_event_at().await, warnings[0].0 + 120);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_05_pause_during_the_last_turn_does_not_end_the_conversation() {
+    let settings = Settings {
+        turn_limit: Some(1),
+        ..Settings::default()
+    };
+    let table = Table::running(settings, vec![always(&slowly("Tea")); 2]).await;
+    table.talk.pause().await.unwrap();
+    pass(seconds(5)).await;
+    assert_eq!(table.status().await, SessionStatus::Paused);
+    let more = Setting::TurnLimit(Some(2));
+    table.talk.change(more).await.unwrap();
+    table.talk.resume().await.unwrap();
+    assert_eq!(table.ended().await, EndReason::TurnLimit);
+    assert_eq!(table.thread().await, ["Sam: Tea", "Riya: Tea"]);
 }
 
 /// Another writer has changed the conversation, so this one can no longer save.

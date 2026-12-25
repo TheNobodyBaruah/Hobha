@@ -26,7 +26,8 @@ use crate::{Live, Providers, Refused};
 
 /// RUN-08: when agents are told to wrap up.
 const WARNING: TimeDelta = TimeDelta::seconds(60);
-/// A paused conversation with a clock-time limit warns the user earlier (the owner's decision).
+/// A paused conversation with a clock-time limit warns the user earlier, and never ends without it
+/// (the owner's decision).
 const WARNING_WHILE_PAUSED: TimeDelta = TimeDelta::seconds(120);
 /// Q4: how long the current speaker may go on after the time is up.
 const GRACE: Duration = Duration::from_secs(60);
@@ -50,7 +51,9 @@ pub struct Actor {
     log: Log,
     providers: Providers,
     inbox: mpsc::Receiver<Command>,
-    opened_at: DateTime<Utc>,
+    /// When the last warning said the conversation would end. `None` if there was none since it was
+    /// opened, or since the limit changed.
+    announced_end: Option<DateTime<Utc>>,
     /// Pause was pressed during a turn.
     pause_after_turn: bool,
     /// Stop was pressed during a turn.
@@ -98,7 +101,7 @@ enum TurnEnd {
 impl Actor {
     pub fn new(log: Log, providers: Providers, inbox: mpsc::Receiver<Command>) -> Actor {
         Actor {
-            opened_at: log.now(),
+            announced_end: None,
             log,
             providers,
             inbox,
@@ -156,9 +159,6 @@ impl Actor {
             return Ok(());
         }
         let progress = &self.log.progress;
-        if progress.turns_used_up() {
-            return self.end(EndReason::TurnLimit).await;
-        }
         let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
         if self.pause_after_turn || after_failures {
             self.pause_after_turn = false;
@@ -168,6 +168,10 @@ impl Actor {
             };
             self.log.record(pause).await?;
             return Ok(());
+        }
+        // Asked after the pause, because the end is final and a paused limit can still be raised.
+        if progress.turns_used_up() {
+            return self.end(EndReason::TurnLimit).await;
         }
         match progress.next_speaker(&self.log.session) {
             FloorDecision::Speak(agent) => self.take_turn(agent).await,
@@ -414,6 +418,9 @@ impl Actor {
         self.log
             .record(EventPayload::SettingChanged(setting))
             .await?;
+        if matches!(setting, Setting::TimeLimit(_)) {
+            self.announced_end = None;
+        }
         Ok(())
     }
 
@@ -442,6 +449,7 @@ impl Actor {
             return Ok(true);
         }
         if left <= self.warning() && !self.has_warned() {
+            self.announced_end = Some(self.log.now() + left);
             let seconds_left = whole_seconds(left);
             self.log
                 .record(EventPayload::TimeWarning { seconds_left })
@@ -472,8 +480,12 @@ impl Actor {
     }
 
     fn has_warned(&self) -> bool {
+        if self.log.session.status == SessionStatus::Paused {
+            return self.announced_end.is_some();
+        }
+        // This one is for the agents, who can read any earlier warning.
         let warned_at = self.log.progress.warned_at;
-        warned_at.is_some_and(|seconds| TimeDelta::seconds(seconds.into()) <= self.warning())
+        warned_at.is_some_and(|seconds| TimeDelta::seconds(seconds.into()) <= WARNING)
     }
 
     fn time_left(&self) -> Option<TimeDelta> {
@@ -489,12 +501,12 @@ impl Actor {
             self.log.progress.settings.time_limit?,
         ) {
             (SessionStatus::Running, _) => Some(left),
-            // The limit may have passed while the app was closed. The user still gets a warning
-            // first, and time to choose a later limit.
-            (SessionStatus::Paused, TimeLimit::Until(_)) => {
-                let since_opened = self.log.now() - self.opened_at;
-                Some(left.max(WARNING_WHILE_PAUSED - since_opened))
-            }
+            // The time may have passed while the app was closed or the computer slept. The user still
+            // gets a warning first, and time to choose a later limit.
+            (SessionStatus::Paused, TimeLimit::Until(_)) => Some(match self.announced_end {
+                Some(end) => end - self.log.now(),
+                None => left.max(WARNING_WHILE_PAUSED),
+            }),
             _ => None,
         }
     }
