@@ -11,8 +11,13 @@ Newest first. Each entry says what was decided and why.
   level, so "as usual" is the most that this model can do.
 - **Why this one:** OpenRouter says that the company behind its free version neither keeps nor trains on what it is sent.
 
-**Checked** against https://openrouter.ai/api/v1/models and the page of the model on 2026-12-26. **Not tried for real
-yet.** The free models at OpenRouter change often, so this one may disappear.
+**Checked** against https://openrouter.ai/api/v1/models and the page of the model on 2026-12-26. The free models at
+OpenRouter change often, so this one may disappear.
+
+**Tried with real models by the owner** on 2026-12-26, in the Windows app: agents from NVIDIA, Ollama, Google Gemini and
+OpenRouter at the same time, without a problem. So Gemini and OpenRouter have now answered for real, which M3.1 and M3.2
+still list as not tried. Hobha does not show it when a service refuses kept thinking and is asked again without, so
+that part stays unproven.
 
 ## 2026-12-26: Prices, the cost limit and retries (M3.4)
 
