@@ -7,6 +7,30 @@ import { connect } from './tauri'
 
 vi.mock('./tauri', () => ({ connect: vi.fn() }))
 
+/** Stands in for the 3D room, because there is no graphics card in a test. */
+const room = vi.hoisted(() => ({
+  works: true,
+  shown: [] as unknown[][],
+  did: [] as string[],
+  pick: (_id: string) => {},
+}))
+vi.mock('./stage/stage', () => ({
+  Stage: class {
+    constructor(_canvas: unknown, { onpick }: { onpick: (id: string) => void }) {
+      if (!room.works) throw new Error('no 3D here')
+      room.pick = onpick
+    }
+    show = (...what: unknown[]) => room.shown.push(what)
+    name = (id: string) => {
+      room.did.push(`name ${id}`)
+      return () => {}
+    }
+    focus = (id: string) => room.did.push(`focus ${id}`)
+    reset = () => room.did.push('reset')
+    dispose = () => room.did.push('dispose')
+  },
+}))
+
 const connection = { address: 'http://127.0.0.1:1234', token: 'secret-token' }
 const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://integrate.api.nvidia.com/v1', has_key: true }
 let app: Record<string, unknown>
@@ -58,6 +82,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 beforeEach(() => {
   asked = []
+  Object.assign(room, { works: true, shown: [], did: [] })
   answers = {
     'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
     'GET /api/providers': () => [nvidia],
@@ -551,6 +576,58 @@ test('ui-05 a click shows who said it, and an avatar on the stage its newest mes
   press('Show the newest message of Sam')
   expect(jumped).toHaveBeenCalledWith(expect.stringContaining('Two.'))
   expect(seat()).toBe('Sam')
+})
+
+const canvas = () => document.querySelector('canvas')
+
+test('stg-01 the 3D room shows who is there, and is opened only when it is wanted', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  expect(canvas()).toBeNull()
+  press('3D')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  const people = [{ id: 'a1', avatar: 'dewdrop' }, { id: 'a2', avatar: 'emberling' }]
+  expect(room.shown[0]).toEqual([people, true])
+  expect(room.did).toEqual(['name user', 'name a1', 'name a2'])
+  // What is said changes nothing about who sits there.
+  send(said(2, { agent: 'a1' }, 'One.'))
+  await see('One.')
+  expect(room.shown).toHaveLength(1)
+  press('Flat')
+  expect(canvas()).toBeNull()
+  expect(room.did).toContain('dispose')
+})
+
+test('ui-05 a click in the 3D room jumps to the newest message, and stg-02 a double click looks closer', async () => {
+  const { send } = talking()
+  send(said(2, { agent: 'a1' }, 'One.'))
+  await see('One.')
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = jumped
+  press('3D')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  room.pick('user') // has no messages to jump to
+  expect(jumped).not.toHaveBeenCalled()
+  room.pick('a1')
+  flushSync()
+  expect(jumped).toHaveBeenCalledOnce()
+  const name = document.querySelector('.name.chosen')!
+  expect(name.textContent!.trim()).toBe('Sam')
+  name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  press('Reset view')
+  expect(room.did.slice(-2)).toEqual(['focus a1', 'reset'])
+})
+
+test('stg-08 without 3D the flat stage stays, and says why', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  room.works = false
+  talking()
+  await see('Tea?')
+  press('3D')
+  await see('The 3D room does not work on this computer.')
+  expect(canvas()).toBeNull()
+  expect(document.querySelectorAll('.seat')).toHaveLength(3)
+  vi.mocked(console.error).mockRestore()
 })
 
 test('ui-01 the chat can be made wider with the keyboard', async () => {

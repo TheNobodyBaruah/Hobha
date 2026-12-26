@@ -2,6 +2,40 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: The room, the seats and the camera (M4.1)
+
+**The owner's decisions**
+
+- **A "3D / Flat" switch on the stage, with Flat as the default until M4.2,** because the speech bubbles come only then.
+  Flat stays afterwards, for computers where 3D does not work. If the room cannot be opened, Hobha goes back to it.
+- **A click on a figure jumps to its newest message, and a double click also moves the camera to it.** The chat jumps
+  with the double click too. Preventing that would make every single click slower.
+- **The user's stool stays when they only listen,** without a figure.
+- **UI-07 for the camera is done now:** the arrow keys, `+` and `-`, and no gliding for people who asked their computer
+  for less movement.
+- **Objects in the room** wait until after M4.5, when it is known how much speed is left.
+
+**How it works**
+
+- **The code of the stage is in `ui/src/stage`,** without Svelte. It is loaded only when somebody opens the room.
+- **The room is round.** So there are no corners, and one short calculation (`keepInside`) keeps the camera away from
+  the wall, the floor and the ceiling, whatever moved it.
+- **The names are part of the page and not of the picture.** So they are always sharp, are read out, and can be reached
+  with the keyboard. The one who speaks is marked there until M4.2.
+- **The room is drawn only when something has changed.** A still room costs no work.
+- **The switch is not saved,** like the width of the chat. The next start begins with Flat.
+
+**Tried in the real window on Windows** on 2026-12-26, with ten agents of a pretend model: turning, zooming, moving,
+clicking, the close-up and "Reset view". It ran at 60 frames per second on the integrated graphics, in a picture of
+1072 x 815. The page's security rules (SEC-07) blocked nothing. **Not tried:** a real Mac window, and Linux.
+
+**New packages**
+
+- **`three` 0.188.0** (MIT) draws the room (D8). It is the version that spike S2 measured, and still the newest one.
+- **`@types/three` 0.188.0** (MIT) describes it for the page check. It is not part of the app.
+- **Blender 5.2.6 LTS** is installed on the development computer for M4.4, and is not part of Hobha. It runs from a
+  script without a window, so it needs no connection to Claude Code.
+
 ## 2026-12-26: A free model for the test of Phase 3 (M3.5)
 
 - **GLM 5.3 at OpenRouter is now in `model_capabilities.toml`** (owner's decision). None of OpenRouter's free models was
