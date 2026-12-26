@@ -2,6 +2,23 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: Themes for the room (planned for M4.7)
+
+**The owner's decisions**
+
+- **The room around the table gets themes,** like an operating system: a living room, sci-fi and horror. The room of
+  M4.1 stays as the simple one. STG-10 is no longer left for after v1.0.
+- **They come after M4.6, as M4.7.** Then the creatures are finished, and it is known how much speed is left. M4.2 only
+  puts the colours and the light of the room into one description, so that a theme can replace it.
+- **One choice for the whole app,** which can be changed at any time and is remembered.
+- **This is also where the objects in the room come,** which the owner wished for on 2026-12-24.
+
+**To watch for**
+
+- PRD section 7.8 allows 250,000 triangles for the whole scene. Eleven finished figures may need 165,000 of them.
+- A dark room must not hide dark creatures such as Starlet. Every theme is checked with all ten.
+- The themes are Hobha's own designs (STG-15), because the window may be streamed.
+
 ## 2026-12-26: The room, the seats and the camera (M4.1)
 
 **The owner's decisions**
