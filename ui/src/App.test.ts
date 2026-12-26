@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App.svelte'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
+import { usualLook } from './parts/Stage.svelte'
 import { connect } from './tauri'
 
 vi.mock('./tauri', () => ({ connect: vi.fn() }))
@@ -11,6 +12,7 @@ vi.mock('./tauri', () => ({ connect: vi.fn() }))
 const room = vi.hoisted(() => ({
   works: true,
   shown: [] as unknown[][],
+  played: [] as unknown[],
   did: [] as string[],
   pick: (_id: string) => {},
 }))
@@ -21,6 +23,8 @@ vi.mock('./stage/stage', () => ({
       room.pick = onpick
     }
     show = (...what: unknown[]) => room.shown.push(what)
+    play = (what: unknown) => room.played.push(what)
+    say = () => () => {}
     name = (id: string) => {
       room.did.push(`name ${id}`)
       return () => {}
@@ -82,7 +86,9 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 beforeEach(() => {
   asked = []
-  Object.assign(room, { works: true, shown: [], did: [] })
+  // The first look of the stage depends on the system, but the tests may not.
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
+  Object.assign(room, { works: true, shown: [], played: [], did: [] })
   answers = {
     'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
     'GET /api/providers': () => [nvidia],
@@ -105,6 +111,7 @@ afterEach(async () => {
   await unmount(app)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 function open() {
@@ -616,6 +623,33 @@ test('ui-05 a click in the 3D room jumps to the newest message, and stg-02 a dou
   name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
   press('Reset view')
   expect(room.did.slice(-2)).toEqual(['focus a1', 'reset'])
+})
+
+test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and shows the last words', async () => {
+  const { send, now } = talking()
+  await see('Tea?')
+  press('3D')
+  await vi.waitFor(() => expect(room.played).toHaveLength(1))
+  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, runs: true })
+  expect(document.querySelector('.bubble')).toBeNull()
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
+  expect(document.querySelector('.bubble span')!.textContent).toBe('...')
+  expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
+  await vi.waitFor(() =>
+    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, runs: true }),
+  )
+  expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
+  now({ status: 'paused', clock_runs: false, last_seq: 3 })
+  send(event(3, 'SessionPaused', { interrupted: false, after_failures: false }))
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ runs: false }))
+})
+
+test('stg-08 the stage begins in 3D, but not on Linux, where that can be slow', () => {
+  expect(usualLook('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/143.0')).toBe('3d')
+  expect(usualLook('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15')).toBe('3d')
+  expect(usualLook('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')).toBe('flat')
 })
 
 test('stg-08 without 3D the flat stage stays, and says why', async () => {

@@ -5,8 +5,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { AgentId } from '../generated/AgentId'
+  import { moodOf } from '../stage/moods'
   import type { Person, Stage } from '../stage/stage'
   import type { Talk } from '../talk.svelte'
+  import { bubble } from '../words'
 
   interface Props {
     talk: Talk
@@ -49,9 +51,18 @@
   })
 
   $effect(() => stage?.show(JSON.parse(people), takesPart))
+  $effect(() =>
+    stage?.play({
+      moods: Object.fromEntries(agents.map((agent) => [agent.id, moodOf(agent, talk.turn)])),
+      speaker: talk.turn?.agent ?? null,
+      said: talk.turn?.text.length ?? 0,
+      runs: talk.runs,
+    }),
+  )
 
   /** Lets the room keep a name above its figure. */
   const above = (id: string) => (element: HTMLElement) => stage?.name(id, element)
+  const spoken = (element: HTMLElement) => stage?.say(element)
 </script>
 
 <!-- `application` lets the arrow keys through to the room. Svelte does not count a canvas as something to use. -->
@@ -79,6 +90,13 @@
         {agent.name}
       </button>
     {/each}
+    {#if talk.turn}
+      <!-- The chat already reads it out. -->
+      <div class="bubble" aria-hidden="true" {@attach spoken}>
+        <strong>{talk.name({ agent: talk.turn.agent })}</strong>
+        <span>{bubble(talk.turn.text) || '...'}</span>
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -114,6 +132,44 @@
     background: var(--card);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .bubble {
+    position: absolute;
+    z-index: 1000000; /* above every name */
+    left: 0;
+    top: 0;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(22rem, 90%);
+    padding: 0.6rem 0.8rem;
+    border: 2px solid var(--ink);
+    border-radius: 0.9rem;
+    background: var(--page);
+    overflow-wrap: anywhere;
+  }
+
+  /* Says who speaks, but only while the speaker is not in the picture. */
+  .bubble strong {
+    display: none;
+  }
+
+  .bubble:global(.away) strong {
+    display: block;
+  }
+
+  /* Points down to the speaker. The stage takes it away when the bubble is beside the name. */
+  .bubble:not(:global(.beside))::after {
+    position: absolute;
+    left: var(--tail, 50%);
+    bottom: -0.5rem;
+    width: 0.8rem;
+    height: 0.8rem;
+    border: solid var(--ink);
+    border-width: 0 2px 2px 0;
+    background: inherit;
+    content: '';
+    transform: translateX(-50%) rotate(45deg);
   }
 
   button {

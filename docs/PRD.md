@@ -387,7 +387,7 @@ What each provider allows (check again when building the adapter):
 - STG-07 (P0) Target 60 frames per second at 1080p with 11 characters on a mid-range laptop, and at least 30 on integrated graphics. Quality setting: Low, Medium, High.
 - STG-08 (P1) **Simple view:** a flat 2D version of the stage for machines where 3D is slow, and for reduced motion. It shows the same information. On Linux, offer it on first run.
 - STG-09 (P1) Optional automatic camera that gently frames the current speaker and stops as soon as the user moves the camera.
-- STG-10 (P2) More rooms to choose from.
+- STG-10 (P1) **Themes** for the room around the table: a living room, sci-fi and horror, beside the simple room. One choice for the whole app, which can be changed at any time and is remembered. The seats and the limits of the camera are the same in all of them, and every creature must be easy to see in each (owner's decision).
 - STG-11 (P0) **Proportions.** Small mascot creatures about 2.5 heads tall: big expressive head, round belly, stubby paws.
 - STG-12 (P0) **Three colours per creature:** one bold main colour, one soft neutral (belly or muzzle) and one bright accent (glow, gem or cheek dots). Colour is never the only cue. Several main colours look alike to people with colour blindness (Emberling and Pebblepuff, Dewdrop and Wispling, Petalmoth and Clankcub), so each head must be recognisable as a plain black shape at 40 pixels, and names are always shown.
 - STG-13 (P0) **Toon shading.** `MeshToonMaterial` with a 3-step `gradientMap` (nearest-neighbour filtering), plus a thin dark outline. Three.js ships `OutlineEffect` for this; it needs `WebGLRenderer` and draws each mesh a second time, so measure it in spike S2 and turn it off on Low quality. glTF files do not carry toon materials: the loader assigns them by material name.
@@ -897,6 +897,7 @@ Each phase ends with something the owner can run.
 - M4.4 Blender pipeline and the first two finished creatures: Emberling (basic body) and Petalmoth (wings and antennae, the harder case). Owner approves the style.
 - M4.5 The other eight creatures and the user's avatar.
 - M4.6 Quality settings and simple view.
+- M4.7 Themes for the room (STG-10), with objects in it.
 
 **Done when** a 10-agent conversation plays smoothly within STG-07, and it is always clear who is speaking with the sound off.
 

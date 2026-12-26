@@ -1,6 +1,9 @@
 <!-- The right side of the main screen: the 3D room, or the flat picture of the same table. -->
 <script lang="ts" module>
   export type StageLook = '3d' | 'flat'
+
+  /** 3D can be slow on Linux, so it begins there with the flat picture (STG-08). */
+  export const usualLook = (browser: string): StageLook => (/linux/i.test(browser) ? 'flat' : '3d')
 </script>
 
 <script lang="ts">

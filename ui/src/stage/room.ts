@@ -1,7 +1,6 @@
 // The room with its light and the table (STG-01).
 
 import {
-  BackSide,
   CircleGeometry,
   Color,
   CylinderGeometry,
@@ -9,47 +8,56 @@ import {
   Group,
   HemisphereLight,
   Mesh,
-  MeshBasicMaterial,
+  PlaneGeometry,
   type BufferGeometry,
 } from 'three'
 import type { Place } from './seats'
-import { toon } from './toon'
+import type { Theme } from './theme'
+import { toon, withoutOutline } from './toon'
 import { ROOM } from './view'
 
-const WALL = 0xf3dfc6
-
-export function room(): { group: Group; background: Color } {
+export function room(theme: Theme): { group: Group; background: Color } {
   const group = new Group()
-  const add = (geometry: BufferGeometry, color: number, y: number) => {
-    const mesh = new Mesh(geometry, toon(color))
+  const { width, depth, height } = ROOM
+  const add = (geometry: BufferGeometry, material: ReturnType<typeof toon>, y: number) => {
+    const mesh = new Mesh(geometry, material)
     mesh.position.y = y
     mesh.receiveShadow = true
     group.add(mesh)
     return mesh
   }
 
-  add(new CircleGeometry(ROOM.radius, 64), 0xd9b48f, 0).rotation.x = -Math.PI / 2
-  add(new CircleGeometry(6.4, 64), 0xc98f76, 0.01).rotation.x = -Math.PI / 2 // a carpet
-  // The walls are seen from inside. Light would draw a hard edge on them, which looks like a corner, so they
-  // have none. There is no ceiling: the background has the same colour.
-  const wall = (radius: number, height: number, color: number) => {
-    const shape = new CylinderGeometry(radius, radius, height, 64, 1, true)
-    const mesh = new Mesh(shape, new MeshBasicMaterial({ color, side: BackSide }))
-    mesh.position.y = height / 2
-    group.add(mesh)
+  // A plane is seen only from its front. All of these look into the room.
+  add(new PlaneGeometry(width, depth), withoutOutline(toon(theme.floor)), 0).rotation.x = -Math.PI / 2
+  const carpet = add(new CircleGeometry(1, 64), withoutOutline(toon(theme.carpet)), 0.01)
+  carpet.rotation.x = -Math.PI / 2
+  carpet.scale.set(6.6, 4.8, 1)
+  for (const [turn, long, away] of [
+    [0, width, depth / 2],
+    [Math.PI, width, depth / 2],
+    [Math.PI / 2, depth, width / 2],
+    [-Math.PI / 2, depth, width / 2],
+  ] as const) {
+    for (const [high, colour, nearer] of [
+      [height, theme.wall, 0],
+      [0.7, theme.skirting, 0.03],
+    ] as const) {
+      const wall = add(new PlaneGeometry(long, high), withoutOutline(toon(colour)), high / 2)
+      wall.rotation.y = turn
+      wall.position.x = -Math.sin(turn) * (away - nearer)
+      wall.position.z = -Math.cos(turn) * (away - nearer)
+    }
   }
-  wall(ROOM.radius, ROOM.height, WALL)
-  wall(ROOM.radius - 0.05, 1.1, 0xb98a68)
 
   // Round shapes, pulled into an oval. The seats are 4.2 m and 2.4 m from the middle.
-  const top = add(new CylinderGeometry(1, 1, 0.12, 64), 0x9a6238, 0.78)
+  const top = add(new CylinderGeometry(1, 1, 0.12, 64), toon(theme.table), 0.78)
   top.scale.set(3.2, 1, 1.45)
-  const foot = add(new CylinderGeometry(0.45, 0.75, 0.72, 32), 0x7d4d2a, 0.36)
+  const foot = add(new CylinderGeometry(0.45, 0.75, 0.72, 32), toon(theme.tableFoot), 0.36)
   foot.scale.set(2, 1, 1)
   top.castShadow = foot.castShadow = true
 
-  group.add(new HemisphereLight(0xffffff, 0xc9a98c, 1.6))
-  const sun = new DirectionalLight(0xffffff, 1.9)
+  group.add(new HemisphereLight(theme.sky.above, theme.sky.below, theme.sky.strength))
+  const sun = new DirectionalLight(theme.sun.colour, theme.sun.strength)
   sun.position.set(4, 9, 6)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
@@ -57,16 +65,17 @@ export function room(): { group: Group; background: Color } {
   sun.shadow.normalBias = 0.03
   Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 25 })
   group.add(sun)
-  return { group, background: new Color(WALL) }
+  return { group, background: new Color(theme.wall) }
 }
 
-const stoolShape = new CylinderGeometry(0.36, 0.28, 0.46, 32)
-const stoolColour = toon(0xb5784a)
-
 /** Without a back, so that tails and wings have room (STG-03). */
-export function stool({ x, z }: Place): Mesh {
-  const mesh = new Mesh(stoolShape, stoolColour)
-  mesh.position.set(x, 0.23, z)
-  mesh.castShadow = mesh.receiveShadow = true
-  return mesh
+export function stools(places: Place[], theme: Theme): Mesh[] {
+  const shape = new CylinderGeometry(0.36, 0.28, 0.46, 32)
+  const material = toon(theme.stool)
+  return places.map(({ x, z }) => {
+    const mesh = new Mesh(shape, material)
+    mesh.position.set(x, 0.23, z)
+    mesh.castShadow = mesh.receiveShadow = true
+    return mesh
+  })
 }

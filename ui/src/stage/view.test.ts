@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { expect, test } from 'vitest'
 import { seats, USER_PLACE } from './seats'
-import { closeUp, isInside, keepInside, ROOM, TURN, turned, wholeTable } from './view'
+import { closeUp, isInside, keepInside, TURN, turned, wholeTable } from './view'
 
 test('stg-02 the camera cannot go through the floor or the walls, wherever it is pushed', () => {
   const steps = [-100, -14, -5, 0, 5, 14, 100]
@@ -62,7 +62,7 @@ test('stg-02 a close-up looks at the face of a figure, from inside the room', ()
     // Figures face the middle of the table, so the camera has to be on that side of them.
     const towards = new Vector3(-place.x, 0, -place.z)
     expect(camera.clone().sub(target).dot(towards)).toBeGreaterThan(0)
-    expect(camera.distanceTo(target)).toBeLessThan(ROOM.radius / 3)
+    expect(camera.distanceTo(target)).toBeLessThan(5)
   }
 })
 
@@ -82,4 +82,15 @@ test('ui-07 the keyboard turns the camera, but never over the top or below the t
   expect(top.camera.z).toBeGreaterThan(0)
   expect(bottom.camera.y).toBeGreaterThan(bottom.target.y)
   expect(near.camera.distanceTo(near.target)).toBeCloseTo(TURN.nearest)
+})
+
+test('stg-02 the room is a rectangle: the camera reaches its corners, but not its walls', () => {
+  const at = (x: number, y: number, z: number) => new Vector3(x, y, z)
+  expect(isInside(at(13, 6, 11))).toBe(true) // farther from the middle than any wall
+  expect(isInside(at(-13, 6, -11))).toBe(true)
+  for (const outside of [at(13.5, 6, 0), at(0, 6, 11.5), at(-13.5, 6, 0), at(0, 6, -11.5), at(0, 0.1, 0), at(0, 13, 0)]) {
+    expect(isInside(outside)).toBe(false)
+    const { camera } = keepInside({ camera: outside, target: at(0, 1, 0) })
+    expect(isInside(camera)).toBe(true)
+  }
 })

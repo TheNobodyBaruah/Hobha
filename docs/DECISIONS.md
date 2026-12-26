@@ -2,6 +2,51 @@
 
 Newest first. Each entry says what was decided and why.
 
+## Creatures, faces and speech bubbles (M4.2)
+
+- **The room is a rectangle** of 28 by 24 metres with four walls (owner's decision), not round as in M4.1. The
+  camera is held inside for each direction by itself.
+- **One description holds the colours and the light** (`ui/src/stage/theme.ts`), so that a theme (M4.7) can be
+  another description. The seats and the limits of the camera are not part of it.
+- **The creatures are simple shapes in code** (`cast.ts`). The stage only knows `Creature`, with its height,
+  `live()` and `dispose()`, so a finished model can take its place (M4.4). Shapes that move together are joined into
+  one piece, which keeps the work for the graphics card small.
+- **A test measures the width** of every creature in every state, also with the head turned: less than 1.1 m
+  (STG-03). Another compares the shapes of the heads at 40 pixels. It finds heads that are too alike, but only the
+  owner can judge whether they are recognisable and original (STG-12, STG-15).
+- **One sheet of 16 pictures holds a face**, ten for the eyes and six for the mouth, drawn in code when a creature is
+  made. No picture files are loaded, so the page's content security policy stays as strict as it is.
+- **The user's figure has glasses, a beard and an open jacket** (owner's decision), in 3D and as the small picture in
+  the chat. It is the same for everyone who uses Hobha.
+- **Until there are voices (Phase 7) the mouth moves while words arrive**, not with the loudness.
+- **Four states cannot happen yet**: using a tool (Phase 5), and firing, hit and silenced or eliminated (Phase 6).
+  Their poses and faces are there, and were checked with pictures.
+- **Everything is drawn all the time only while a conversation runs.** Otherwise the stage stops after the last
+  movement. With less movement (UI-07) only faces and light change: no arm and no head moves for a
+  turn, also not to look at the speaker.
+- **The bubble is a part of the page, not of the 3D picture**, like the names. So its text is sharp, always faces the
+  user, and can never be HTML. It is moved inwards at the edges, goes beside the speaker's name where
+  there is no room above it, and may cover a neighbour for a moment. If the speaker is not in the picture, it says
+  the name.
+- **3D is the first look on Windows and macOS, the flat stage on Linux** (owner's decision, STG-08).
+
+## 2026-12-26: Themes for the room (planned for M4.7)
+
+**The owner's decisions**
+
+- **The room around the table gets themes,** like an operating system: a living room, sci-fi and horror. The room of
+  M4.1 stays as the simple one. STG-10 is no longer left for after v1.0.
+- **They come after M4.6, as M4.7.** Then the creatures are finished, and it is known how much speed is left. M4.2 only
+  puts the colours and the light of the room into one description, so that a theme can replace it.
+- **One choice for the whole app,** which can be changed at any time and is remembered.
+- **This is also where the objects in the room come,** which the owner wished for on 2026-12-24.
+
+**To watch for**
+
+- PRD section 7.8 allows 250,000 triangles for the whole scene. Eleven finished figures may need 165,000 of them.
+- A dark room must not hide dark creatures such as Starlet. Every theme is checked with all ten.
+- The themes are Hobha's own designs (STG-15), because the window may be streamed.
+
 ## 2026-12-26: The room, the seats and the camera (M4.1)
 
 **The owner's decisions**

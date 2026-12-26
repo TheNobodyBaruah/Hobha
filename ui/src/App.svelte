@@ -6,7 +6,7 @@
   import type { AppChoices } from './generated/AppChoices'
   import type { SessionStatus } from './generated/SessionStatus'
   import type { SessionView } from './generated/SessionView'
-  import type { StageLook } from './parts/Stage.svelte'
+  import { type StageLook, usualLook } from './parts/Stage.svelte'
   import StopButton from './parts/StopButton.svelte'
   import Agents from './screens/Agents.svelte'
   import Conversation from './screens/Conversation.svelte'
@@ -31,8 +31,7 @@
   let choices = $state<AppChoices>({ user_name: null, confirm_stop: true })
   /** How much of the width the chat has, in percent (UI-01). */
   let share = $state(30)
-  /** Flat until the 3D room has speech bubbles (M4.2). */
-  let look = $state<StageLook>('flat')
+  let look = $state<StageLook>(usualLook(navigator.userAgent))
 
   const tabs = $derived<[Screen, string][]>([
     ...(talk ? [['talk', 'Conversation'] as [Screen, string]] : []),
