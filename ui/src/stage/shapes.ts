@@ -1,10 +1,10 @@
-// A creature made of simple shapes: the user, everyone without a finished model, and everyone whose model
-// cannot be read.
+// A creature made of simple shapes. It is used when the finished model cannot be read.
 
-import { Group, Mesh, type Object3D } from 'three'
-import { CAST, type Alive, type Who } from './cast'
+import { type BufferGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three'
+import { CAST, type Who } from './cast'
 import { ball, Clay } from './clay'
 import { type Face, type Round, sticker } from './faces'
+import { type Alive, LIVES, type Part } from './lives'
 import { painted } from './toon'
 
 /** The height of a stool, and where the neck is above it. The finished models have the same ones. */
@@ -22,6 +22,15 @@ export interface Figure {
   /** Frees what belongs to this one figure alone. */
   dispose: () => void
 }
+
+/** Finds the parts of a figure, whatever it is made of. */
+export const partOf =
+  (group: Object3D): Part =>
+  (name) => {
+    const found = group.getObjectByName(name)
+    if (!found) throw new Error(`there is no part ${name}`)
+    return found
+  }
 
 export function shapes(who: Who, face: Face): Figure {
   const look = CAST[who]
@@ -49,8 +58,13 @@ export function shapes(who: Who, face: Face): Figure {
     return one
   }
   const arms = { left: arm(1), right: arm(-1) }
-  const alive = look.dress({ clay, head, body }, look)
+  look.dress({ clay, head, body }, look)
   clay.finish()
+  const glows: Mesh<BufferGeometry, MeshBasicMaterial>[] = []
+  group.traverse((one) => 'glow' in one.userData && glows.push(one as (typeof glows)[number]))
+  const alive = LIVES[who](partOf(group), (strength) => {
+    for (const { material, userData } of glows) material.color.setHex(userData.glow).multiplyScalar(strength)
+  })
 
   const { apart, high, size } = look.eyes
   // A dark stripe over the eyes is a little larger than the head, and the eyes have to lie on it.

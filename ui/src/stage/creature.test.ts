@@ -37,6 +37,10 @@ test('agt-03 there is a figure for each of the ten avatars, and one for the user
   expect(new Set(everyone)).toEqual(new Set([...AVATARS, 'user']))
 })
 
+test('stg-11 all ten creatures and the user have a finished model', () => {
+  expect(new Set(withModel)).toEqual(new Set(everyone)) // without a file, the simple shapes would be used silently
+})
+
 test('stg-03 no creature is wider than its seat allows, whatever it does', () => {
   const tooWide: string[] = []
   for (const [name, who, model] of all) {
@@ -164,6 +168,18 @@ test('stg-03 a finished model sits, turns its head and moves its arms like the s
   }
 })
 
+test('stg-13 the breath of Frostpip is only there while it is calm', () => {
+  for (const model of [undefined, models.get('frostpip')]) {
+    const one = make('frostpip', model)
+    for (const mood of MOODS) {
+      one.live({ time: 0.7, mood, talking: true, moves: true, blinks: false }, 0, 1)
+      const size = one.group.getObjectByName('breath')!.scale.x
+      if (mood === 'idle' || mood === 'listening') expect(size, mood).toBeGreaterThan(0.9)
+      else expect(size, mood).toBeLessThan(0.02)
+    }
+  }
+})
+
 test('stg-07 two agents can have the same model, and one can leave without breaking the other', () => {
   for (const who of withModel) {
     const model = models.get(who)!
@@ -200,8 +216,7 @@ test('stg-11 a missing or damaged model is replaced by simple shapes, and nobody
   expect(modelOf(broken!)).toBeDefined()
 
   const incomplete = models.get(broken!)!.clone()
-  incomplete.getObjectByName('tail')?.removeFromParent()
-  incomplete.getObjectByName('wing_left')?.removeFromParent()
-  expect(() => finished(broken!, incomplete)).toThrow('has no part')
+  incomplete.getObjectByName('head')!.removeFromParent()
+  expect(() => finished(broken!, incomplete)).toThrow('there is no part')
   complain.mockRestore()
 })

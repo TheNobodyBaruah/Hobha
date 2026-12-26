@@ -331,6 +331,111 @@ def plate(flat, thick, colour, areas, low, high, grain):
     return np.vstack([front, behind]), np.vstack([faces, back[faces][:, ::-1]]), np.concatenate([colours, colours])
 
 
+def solid(corners, edge=0.012):
+    """Stone, ice and bolts: the flat sides around these corners, each a little smaller, with narrow strips between
+    them. So the sides look flat and the edges sharp, but the surface has no gaps. Gives points and triangles."""
+    points, faces = hull(np.array(corners, float))
+    p = points[faces]
+    away = unit(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]))
+    sides = []
+    for one in away:
+        if not any(one @ other > 0.9999 for other in sides):
+            sides.append(one)
+    smaller = []
+    for one in sides:
+        flat = points[np.unique(faces[away @ one > 0.9999])]
+        middle = flat.mean(axis=0)
+        order = np.argsort(np.arctan2((flat - middle) @ np.cross(one, flat[0] - middle), (flat - middle) @ (flat[0] - middle)))
+        flat = flat[order]
+        along = np.roll(flat, -1, 0) - flat
+        near = np.linalg.norm(np.cross(middle - flat, along), axis=1) / np.linalg.norm(along, axis=1)
+        smaller.append(middle + (flat - middle) * (1 - min(edge / near.min(), 0.5)))
+    return hull(np.vstack(smaller))
+
+
+def hull(points):
+    """The smallest shape without dents around some points."""
+    import bmesh
+
+    mesh = bmesh.new()
+    for one in points:
+        mesh.verts.new(one)
+    found = bmesh.ops.convex_hull(mesh, input=mesh.verts)
+    unused = {one for one in found["geom_interior"] + found["geom_unused"] if isinstance(one, bmesh.types.BMVert)}
+    for one in unused:
+        mesh.verts.remove(one)
+    bmesh.ops.triangulate(mesh, faces=mesh.faces)
+    mesh.verts.index_update()
+    points = np.array([one.co[:] for one in mesh.verts])
+    faces = np.array([[one.index for one in face.verts] for face in mesh.faces])
+    mesh.free()
+    p = points[faces]
+    outwards = (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) * (p.mean(axis=1) - points.mean(axis=0))).sum(axis=1)
+    return points, np.where(outwards[:, None] > 0, faces, faces[:, ::-1])
+
+
+def crystal(foot, tip, wide, sides=6, shoulder=0.7, deep=1.0):
+    """The corners of a stone that ends in a point. `shoulder` is where the point begins, and `deep` presses it flat."""
+    foot, tip = np.array(foot, float), np.array(tip, float)
+    up = unit((tip - foot)[None])[0]
+    side = unit(np.cross(up, [0, 0, 1.0])[None])[0]
+    front = np.cross(side, up)
+    around = [(np.cos(a) * side + np.sin(a) * front * deep) * wide for a in (np.arange(sides) + 0.5) / sides * 2 * np.pi]
+    low = [foot + 0.75 * one for one in around]
+    return low + [foot + shoulder * (tip - foot) + one for one in around] + [tip]
+
+
+def bar(back, front, wide, sides=6):
+    """The corners of a bolt or a coin."""
+    back, front = np.array(back, float), np.array(front, float)
+    way = unit((front - back)[None])[0]
+    side = unit(np.cross(way, [0, 1.0, 0] if abs(way[1]) < 0.9 else [0, 0, 1.0])[None])[0]
+    other = np.cross(way, side)
+    around = [(np.cos(a) * side + np.sin(a) * other) * wide for a in np.arange(sides) / sides * 2 * np.pi]
+    return [end + one for end in (back, front) for one in around]
+
+
+def tube(points, thick, closed=False, around=8, steps=6):
+    """A wire. `surface` would need far more triangles for one so thin. Gives points, directions and triangles."""
+    line = smooth_line(points, steps, closed)
+    way = unit(np.roll(line, -1, 0) - np.roll(line, 1, 0) if closed else np.gradient(line, axis=0))
+    side = np.cross(way[0], [0.0, 0, 1] if abs(way[0][2]) < 0.9 else [0, 1.0, 0])
+    sides = []
+    for one in way:  # carried along, so that the wire is not twisted
+        side = side - (side @ one) * one
+        side = side / np.linalg.norm(side)
+        sides.append(side)
+    sides = np.array(sides)
+    if closed:  # what is missing for a full turn is spread over the whole line
+        last = sides[-1] - (sides[-1] @ way[0]) * way[0]
+        missing = np.arctan2(np.cross(last, sides[0]) @ way[0], last @ sides[0])
+        turn = (np.arange(len(line)) / len(line) * missing)[:, None]
+        sides = np.cos(turn) * sides + np.sin(turn) * np.cross(way, sides)
+    # Each ring: its place on the line, how far it moved towards an end, and how wide it is.
+    rings = [(i, 0.0, 1.0) for i in range(len(line))]
+    if not closed:  # round ends
+        cap = [(np.sin(a), np.cos(a)) for a in (1.35, 0.75)]
+        rings = [(0, -up, much) for up, much in cap] + rings + [(len(line) - 1, up, much) for up, much in cap[::-1]]
+    angle = np.arange(around) / around * 2 * np.pi
+    result, normals = [], []
+    for i, up, much in rings:
+        out = np.cos(angle)[:, None] * sides[i] + np.sin(angle)[:, None] * np.cross(way[i], sides[i])
+        result.append(line[i] + (out * much + way[i] * up) * thick)
+        normals.append(out * much + way[i] * up)
+    count = len(rings)
+    faces = []
+    for i in range(count if closed else count - 1):
+        j = (i + 1) % count
+        for k in range(around):
+            m = (k + 1) % around
+            a, b, c, d = i * around + k, i * around + m, j * around + m, j * around + k
+            faces += [[a, b, c], [a, c, d]]
+    if not closed:
+        end = (count - 1) * around
+        faces += [[0, k + 1, k] for k in range(1, around - 1)] + [[end, end + k, end + k + 1] for k in range(1, around - 1)]
+    return np.vstack(result), unit(np.vstack(normals)), np.array(faces)
+
+
 def round_normals(points, faces):
     """For each point, the middle of the directions of its triangles."""
     p = points[faces]
