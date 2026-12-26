@@ -18,6 +18,7 @@ use hobha_domain::{
 };
 use hobha_llm::{ChatRequest, StopReason, Usage};
 use hobha_store::{NewAgent, StoreError};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -98,6 +99,8 @@ struct Reply {
     thought: String,
     /// The provider showed only a summary of the thinking (THK-01).
     is_summary: bool,
+    /// What the model needs back with this reply (THK-04).
+    data: Option<Value>,
     usage: Vec<Usage>,
 }
 
@@ -271,11 +274,13 @@ impl Actor {
                 reply.thought.push_str(&text);
                 self.log.send(Live::Thought { agent, turn, text });
             }
+            TurnItem::Data(data) => reply.data = Some(data),
             TurnItem::Usage(usage) => reply.usage.push(usage),
             TurnItem::Retrying { wait, why } => {
                 reply.text.clear();
                 reply.thought.clear();
                 reply.is_summary = false;
+                reply.data = None;
                 self.log.send(Live::Retrying {
                     agent,
                     turn,
@@ -325,6 +330,18 @@ impl Actor {
             turn,
             reason: Some(reason),
         };
+        // Data of half a reply would be refused.
+        let is_whole = matches!(end, TurnEnd::Finished(StopReason::Finished));
+        if let Some(data) = reply.data.filter(|_| is_whole) {
+            let thought = Thought::ProviderData(data);
+            self.log
+                .record(EventPayload::ThoughtRecorded {
+                    agent,
+                    turn,
+                    thought,
+                })
+                .await?;
+        }
         let last = match end {
             TurnEnd::Failed(why) => cancelled(CancelReason::Failed(why)),
             TurnEnd::CutOff if nothing_said => cancelled(CancelReason::Stopped),
@@ -582,7 +599,7 @@ impl Actor {
         let own = self.setup_of(agent).map(|agent| agent.thinking);
         ChatRequest {
             model: self.model(agent),
-            messages: build_prompt(&log.setup, settings, &log.session, &log.events, agent),
+            messages: build_prompt(&log.setup, &log.session, &log.events, agent),
             // Read again for each turn, so a change counts from the next one on (THK-05).
             thinking: match own.unwrap_or_default() {
                 _ if settings.thinking_off_all => hobha_llm::Thinking::Off,

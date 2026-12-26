@@ -8,6 +8,7 @@ use futures::{StreamExt, future};
 use hobha_llm::{
     ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage,
 };
+use serde_json::Value;
 
 /// A pretend model that says what it is told to, in order, so that every run is the same. When its
 /// script runs out it says "Mock reply 1", "Mock reply 2" and so on, counting every request.
@@ -44,6 +45,8 @@ pub struct MockReply {
     /// The thought is only a summary, as with some real providers.
     pub summary: bool,
     pub text: String,
+    /// What the model needs back with this reply.
+    pub reasoning: Option<Value>,
     /// How long it takes to say each word.
     pub word_time: Duration,
     /// It never finishes, and has to be cancelled.
@@ -143,6 +146,9 @@ impl ChatProvider for MockProvider {
                 input_tokens: input as u64,
                 output_tokens: output as u64,
             }));
+            if let Some(data) = reply.reasoning {
+                yield Ok(StreamItem::ReasoningData(data));
+            }
             yield Ok(StreamItem::Done(StopReason::Finished));
         };
         items.boxed()

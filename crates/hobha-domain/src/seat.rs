@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AgentId, Event, EventPayload, Seq, Visibility};
+use crate::{AgentId, Event, EventPayload, Seq, Setting, Thought, Visibility};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -66,14 +66,15 @@ impl Seat {
         self.role == Role::Speaker && self.state == AgentState::Active
     }
 
-    /// What this agent reads of `event` as part of the thread.
+    /// What this agent, and the model that speaks for it, may be given of `event`. Everything in a prompt
+    /// comes from here, so no other agent can ever be given a thought (THK-03).
     #[must_use]
     pub fn read<'a>(&self, event: &'a Event) -> Reading<'a> {
         let still_listening = match self.state {
             AgentState::Active | AgentState::Silenced => true,
             AgentState::Eliminated => self.state_seq.is_some_and(|shot| event.seq <= shot),
         };
-        if !still_listening || event.payload.visibility() != Visibility::Public {
+        if !still_listening {
             return Reading::Nothing;
         }
         match &event.payload {
@@ -83,7 +84,20 @@ impl Seat {
                 shooter: *shooter,
                 target: *target,
             },
-            payload => Reading::All(payload),
+            // Its own turns, and the data that its own model needs back unchanged (THK-04).
+            payload @ (EventPayload::TurnStarted { agent }
+            | EventPayload::TurnCancelled { agent, .. }
+            | EventPayload::ThoughtRecorded {
+                agent,
+                thought: Thought::ProviderData(_),
+                ..
+            }) if *agent == self.id => Reading::All(payload),
+            // Every agent is told about these two.
+            payload @ EventPayload::SettingChanged(
+                Setting::TimeLimit(_) | Setting::UserTakesPart(_),
+            ) => Reading::All(payload),
+            payload if payload.visibility() == Visibility::Public => Reading::All(payload),
+            _ => Reading::Nothing,
         }
     }
 }

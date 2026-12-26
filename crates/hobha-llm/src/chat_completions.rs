@@ -3,11 +3,12 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, kept, parse, problem};
+use crate::reader::{End, Reader, parse, problem, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
-/// The field in which a service needs its thinking back. Today that matters only after a tool call (M5.1).
+/// The field in which a service needs its thinking back. DeepSeek's is kept, but not sent before
+/// there are tools (M5.1).
 fn field_to_keep(service: Service) -> Option<&'static str> {
     match service {
         Service::DeepSeek | Service::MiniMax => Some("reasoning_content"),
@@ -24,8 +25,9 @@ fn shows_only_summaries(service: Service, model: &str) -> bool {
 }
 
 pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Value {
-    let messages = request.messages.iter().map(|message| {
-        if let Some(reply) = kept(message, service, &request.model) {
+    let messages = with_kept(request, service, plan).into_iter();
+    let messages = messages.map(|(message, kept)| {
+        if let Some(reply) = kept {
             return reply.clone();
         }
         let role = match message.role {

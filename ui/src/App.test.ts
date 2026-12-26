@@ -771,6 +771,77 @@ test('thk-05 thinking can be switched off for all while they talk', async () => 
   await see('Thinking is now off for all agents')
 })
 
+const thoughts = () => document.querySelector('aside')
+const thought = (seq: number, agent: string, turn: number, thought: unknown) =>
+  event(seq, 'ThoughtRecorded', { agent, turn, thought })
+
+test('thk-02 thoughts are shown while an agent thinks, and labelled once they are saved', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  press('Agent thoughts')
+  expect(thoughts()!.textContent).toContain('No agent has thought yet.')
+  expect(document.activeElement!.textContent, 'the keyboard goes where the thoughts are').toBe('Close')
+  const live = (text: string) => ({ type: 'thought', agent: 'a1', turn: 2, text })
+
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  send(live('Wrong '))
+  await vi.waitFor(() => expect(thoughts()!.textContent).toContain('Wrong'))
+  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, why: 'It was busy' })
+  send(live('<b>Hot</b> '))
+  send(live('or cold?'))
+  await vi.waitFor(() => expect(thoughts()!.textContent).toContain('<b>Hot</b> or cold?'))
+  expect(thoughts()!.textContent, 'a failed attempt does not count').not.toContain('Wrong')
+  expect(thoughts()!.querySelector('b'), 'SEC-06').toBeNull()
+  const entry = () => thoughts()!.querySelector('li')!.textContent
+  expect(entry(), 'nobody knows yet what kind it is').not.toContain('Raw')
+  expect(document.querySelector('[role=log]')!.textContent, 'THK-03').not.toContain('or cold?')
+
+  send(thought(3, 'a1', 2, { raw: '<b>Hot</b> or cold?' }))
+  send(said(4, { agent: 'a1' }, 'Hot tea.'))
+  await vi.waitFor(() => expect(entry()).toContain('Raw'))
+  expect(thoughts()!.textContent!.match(/or cold/g), 'only once').toHaveLength(1)
+
+  thoughts()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  flushSync()
+  expect(thoughts()).toBeNull()
+  expect(document.activeElement!.textContent).toBe('Agent thoughts')
+})
+
+test('thk-01 thk-02 an ended conversation shows each kind of thought, also for one agent', async () => {
+  const one = session({ status: 'ended', clock_runs: false, last_seq: 12 })
+  answers['GET /api/sessions?'] = () => library(one)
+  answers['GET /api/sessions/s1'] = () => one
+  answers['GET /api/sessions/s1/events?after=0'] = () =>
+    events(
+      event(2, 'TurnStarted', { agent: 'a1' }),
+      thought(3, 'a1', 2, { summary: 'Sam weighs it.' }),
+      said(4, { agent: 'a1' }, 'Tea.'),
+      event(5, 'TurnStarted', { agent: 'a2' }),
+      said(6, { agent: 'a2' }, 'Coffee.'),
+      event(7, 'TurnStarted', { agent: 'a1' }),
+      event(8, 'TurnCancelled', { agent: 'a1', turn: 7, reason: 'stopped' }),
+      event(12, 'SessionEnded', {}),
+    )
+  open()
+  await see('New conversation')
+  press('Library')
+  await see('Tea?')
+  press('Tea?')
+  await see('This conversation is over, and can only be read.')
+  press('Agent thoughts')
+  const entries = () => [...thoughts()!.querySelectorAll('li')].map((one) => one.textContent!.replace(/\s+/g, ' ').trim())
+  expect(entries(), 'a turn without a message and without a thought is not listed').toHaveLength(2)
+  expect(entries()[0]).toMatch(/Sam.*Turn 1.*Summary.*Sam weighs it\./)
+  expect(entries()[1]).toMatch(/Riya.*Turn 2.*Not available/)
+
+  const select = thoughts()!.querySelector('select')!
+  select.selectedIndex = 2
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  expect(entries()).toHaveLength(1)
+  expect(entries()[0]).toContain('Riya')
+})
+
 test('agt-05 the user can read what each agent is told', async () => {
   answers['POST /api/prompt-preview'] = () => [{ agent: 'Agent 1', prompt: 'You are <b>Agent 1</b>.' }]
   await fillIn()

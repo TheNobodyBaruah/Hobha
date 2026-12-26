@@ -295,7 +295,8 @@ async fn thk_01_openrouter_summaries_are_not_called_raw() {
     }
 }
 
-/// Each of these wants its thinking back in another field, and the rest do not want it at all.
+/// Each of these wants its thinking back in another field, and the rest do not want it at all. DeepSeek
+/// ignores it as long as there are no tools, so it is only kept (the owner's decision).
 #[tokio::test]
 async fn thk_04_each_service_gets_its_thinking_back_as_it_was() {
     let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"H\",\"reasoning_details\":[{\"id\":1}]}}]}\n\n\
@@ -303,8 +304,9 @@ async fn thk_04_each_service_gets_its_thinking_back_as_it_was() {
         data: {\"choices\":[{\"delta\":{\"content\":\"Tea\"},\"finish_reason\":\"stop\"}]}\n\n";
     let thought = json!({ "role": "assistant", "content": "Tea", "reasoning_content": "Hm" });
     let details = json!({ "role": "assistant", "content": "Tea", "reasoning_details": [{ "id": 1 }, { "id": 2 }] });
+    let plain = json!({ "role": "assistant", "content": "Good morning." });
     for (service, expected) in [
-        (Service::DeepSeek, Some(&thought)),
+        (Service::DeepSeek, Some(&plain)),
         (Service::MiniMax, Some(&thought)),
         (Service::OpenRouter, Some(&details)),
         (Service::Nvidia, None),

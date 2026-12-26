@@ -3,7 +3,8 @@
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{ChatMessage, ProviderError, Service, StopReason, StreamItem, Usage};
+use crate::thinking::Plan;
+use crate::{ChatMessage, ChatRequest, ProviderError, Service, StopReason, StreamItem, Usage};
 
 /// Understands the events of one format. It remembers what it needs until the reply is complete.
 pub(crate) trait Reader: Send {
@@ -52,18 +53,45 @@ pub(crate) fn take(event: &mut Value, path: &str) -> Value {
     event.pointer_mut(path).map(Value::take).unwrap_or_default()
 }
 
-/// Marks a reply with where it came from, because no other model can use it.
-pub(crate) fn keep(service: Service, model: &str, reply: Value) -> Value {
-    json!({ "service": service, "model": model, "reply": reply })
-}
-
-/// The reply that was kept with this message, if it came from the same model.
-pub(crate) fn kept<'a>(
-    message: &'a ChatMessage,
+/// Marks a reply with where it came from, because no other model can use it. `without_earlier` says that the
+/// service refused what was kept before.
+pub(crate) fn keep(
     service: Service,
     model: &str,
-) -> Option<&'a Value> {
-    let data = message.reasoning.as_ref()?;
-    let same = data["service"] == json!(service) && data["model"] == model;
-    same.then(|| data.get("reply")).flatten()
+    reply: Option<Value>,
+    without_earlier: bool,
+) -> Value {
+    let mut data = json!({ "service": service, "model": model, "reply": reply });
+    if without_earlier {
+        data["without_earlier"] = json!(true);
+    }
+    data
+}
+
+/// Every message to send, and the reply that was kept with it if this model needs that back (THK-04).
+///
+/// Thinking that was refused once is never sent again, although newer thinking is. Claude checks that no
+/// piece in the middle is missing, so the newest mark counts for everything before it.
+pub(crate) fn with_kept<'a>(
+    request: &'a ChatRequest,
+    service: Service,
+    plan: &Plan,
+) -> Vec<(&'a ChatMessage, Option<&'a Value>)> {
+    let own = |message: &'a ChatMessage| {
+        let data = message.reasoning.as_ref()?;
+        let same = data["service"] == json!(service) && data["model"] == request.model;
+        same.then_some(data)
+    };
+    let marked = |message| own(message).is_some_and(|data| data["without_earlier"] == true);
+    let first = request.messages.iter().rposition(marked).unwrap_or(0);
+    // DeepSeek ignores it as long as there are no tools. With tools it must have all of it.
+    let sends = service != Service::DeepSeek && !plan.without_kept;
+    let messages = request.messages.iter().enumerate();
+    messages
+        .map(|(position, message)| {
+            let data = own(message).filter(|_| sends && position >= first);
+            let reply = data.and_then(|data| data.get("reply"));
+            (message, reply.filter(|reply| !reply.is_null()))
+        })
+        .collect()
 }

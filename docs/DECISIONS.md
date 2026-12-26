@@ -2,6 +2,57 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: Thoughts, and prompts that only grow (M3.3)
+
+**The owner's decisions**
+
+- **A model gets its own thinking back already now,** not only once there are tools. Its agent can then build on what it
+  thought before. Most Claude models count it as input in every later turn, so long conversations cost more.
+- **DeepSeek's is kept, but not sent.** It ignores it as long as there are no tools. With tools it must have all of it, so
+  M5.1 has to send it (`with_kept` in `hobha-llm`).
+- **Thoughts are shown while an agent is still thinking.** Their label comes with the end of the turn, because only then
+  Hobha knows whether they are the thinking itself or a summary.
+
+**How a prompt only grows**
+
+- **"It is your turn" stays where it was,** before each of the agent's own messages.
+- **What happens while a model answers comes after its answer in the prompt.** It is saved before the answer, but the
+  model had not been sent it. Otherwise a time warning in the middle of a turn would change what came before.
+- **The first message is made from the settings that the conversation began with.** That the user joins or leaves is
+  told where it happens. So is a new time limit, but only if the agents have been warned about the time before.
+- **Lines depend on the saved events alone,** never on the clock. The same conversation gives the same prompt after a
+  restart.
+- **A turn that failed leaves nothing behind.** No kept thinking depends on it.
+- **`Seat::read` decides about all of it,** also about the data for the model. So no other agent can be given it, and an
+  eliminated agent gets nothing after the shot (THK-03, ELM-04).
+
+**How thinking is returned**
+
+- **It is saved only with a whole reply.** Data of half a reply would be refused.
+- **If a service refuses a request that has kept thinking in it, Hobha asks once more without.** This should not happen,
+  but a new version of Hobha that words the first message differently would cause it in old conversations. If the second
+  request succeeds, the new data is marked `without_earlier`, and nothing older is sent again, also after a restart. Claude
+  accepts thinking only without a gap, so older thinking cannot come back later.
+- **OpenAI decides by itself whether to use it.** GPT-5.6 does, and older models leave it out. Hobha sends no setting for
+  this.
+
+**The drawer**
+
+- **"Not available" is worked out, not saved:** it is every message without a thought. So it is right for older
+  conversations as well.
+- **There is no `GET /api/sessions/{id}/thoughts`.** The stream of events already has every thought, so a second way
+  would only be more to protect. The PRD is changed.
+
+**Checked** against the documentation of Anthropic, OpenAI, Google and DeepSeek on 2026-12-26. **Not tried for real:**
+returning thinking, with any service. That needs their keys. The replies in the tests were written by hand.
+
+**Left for later**
+
+- M5.2: a summary of older turns changes what comes before later thinking. That thinking must then be left out.
+- LIV-06: while recording, the drawer stays closed unless the user wants it.
+- Claude reuses its work on a prompt only if a request asks for it, which Hobha does not do yet. It belongs to the prices
+  (M3.4).
+
 ## 2026-12-26: Switching thinking off (M3.2)
 
 **The owner's decisions**
@@ -78,9 +129,7 @@ DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were wri
 
 **Left for later**
 
-- M3.3: prompts that only ever grow. This is needed for THK-04, and should also make OpenAI's cache useful: it
-  ends with the newest message of the user, which today is different the next time. Since GPT-5.6, writing
-  to that cache costs 1.25 times the usual price.
+- M3.4: since GPT-5.6, writing to OpenAI's prompt cache costs 1.25 times the usual price.
 - M3.4: OpenAI answers an empty account like a rate limit, so Hobha tries again for nothing.
 - MiniMax does not say where its older model `MiniMax-M3` puts its thinking. If that is in the answer itself,
   the other agents would read it (THK-03). Try it before using that model.

@@ -248,6 +248,77 @@ async fn thk_04_no_other_model_or_service_gets_the_data() {
     }
 }
 
+/// This must not happen, but a new version of Hobha could change what an old conversation is sent. Then the
+/// conversation has to go on without the old thinking.
+#[tokio::test]
+async fn thk_04_after_a_refusal_older_thinking_is_never_sent_again() {
+    for (service, reply) in replies() {
+        let old = kept(&talk(service, reply.clone(), request("m")).await.0).unwrap();
+        let has_thinking = |sent: &str| ["SIG", "ENC"].iter().any(|data| sent.contains(data));
+        let refusal = error("400 Bad Request", "", "bound to a different conversation");
+        let (address, server) = serve_each(vec![refusal, reply.clone(), reply]).await;
+        let provider = Provider::new(service, &address, Some(ApiKey::new(KEY))).unwrap();
+
+        let items = ask(&provider, request_with("m", old.clone())).await;
+        assert_eq!(text_of(&items), "Tea 🍵, please.", "{service:?}");
+        let new = kept(&items).unwrap();
+        let mut next = request_with("m", old);
+        next.messages.push(ChatMessage {
+            reasoning: Some(new),
+            ..ChatMessage::new(ChatRole::Assistant, "Tea 🍵, please.")
+        });
+        next.messages.push(ChatMessage::new(ChatRole::User, "Why?"));
+        ask(&provider, next).await;
+
+        let sent = server.await.unwrap();
+        assert!(has_thinking(&sent[0]), "{service:?}");
+        assert!(!has_thinking(&sent[1]), "{service:?}");
+        // The third has the new thinking, and in place of the old one only the words.
+        assert!(has_thinking(&sent[2]), "{service:?}");
+        assert!(sent[2].contains("Good morning."), "{service:?}");
+    }
+}
+
+/// The mark must not get lost when the new reply has no thinking of its own.
+#[tokio::test]
+async fn thk_04_a_refusal_is_remembered_without_new_thinking() {
+    let block = json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "Tea" } });
+    let plain = events(&[
+        block,
+        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" } }),
+    ]);
+    let [_, (_, reply), _] = replies();
+    let old = kept(&talk(Service::Anthropic, reply, request("m")).await.0).unwrap();
+    let refusal = error("400 Bad Request", "", "no");
+    let (address, server) = serve_each(vec![refusal, plain.clone(), plain]).await;
+    let provider = Provider::new(Service::Anthropic, &address, None).unwrap();
+    let mark = kept(&ask(&provider, request_with("m", old.clone())).await).unwrap();
+    let mut next = request_with("m", old);
+    next.messages.push(ChatMessage {
+        reasoning: Some(mark),
+        ..ChatMessage::new(ChatRole::Assistant, "Tea")
+    });
+    next.messages.push(ChatMessage::new(ChatRole::User, "Why?"));
+    ask(&provider, next).await;
+    let sent = body_of(&server.await.unwrap()[2]);
+    assert_eq!(sent["messages"][1]["content"], "Good morning.");
+    assert_eq!(sent["messages"][3]["content"], "Tea");
+}
+
+/// If it is refused without the thinking as well, something else is wrong, and the user is told.
+#[tokio::test]
+async fn thk_04_another_refusal_is_not_blamed_on_the_thinking() {
+    let [_, (service, reply), _] = replies();
+    let old = kept(&talk(service, reply, request("m")).await.0).unwrap();
+    let refusal = error("400 Bad Request", "", "too long");
+    let (address, server) = serve_each(vec![refusal.clone(), refusal]).await;
+    let provider = Provider::new(service, &address, None).unwrap();
+    let items = ask(&provider, request_with("m", old)).await;
+    let refused = matches!(items[..], [Err(ProviderError::Refused { status: 400, .. })]);
+    assert!(refused, "{items:?}");
+    assert_eq!(server.await.unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn thk_04_a_reply_without_thinking_needs_nothing_back() {
     let plain = [

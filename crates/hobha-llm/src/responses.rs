@@ -2,14 +2,14 @@
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, kept, parse, problem};
+use crate::reader::{End, Reader, parse, problem, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut instructions = Vec::new();
     let mut input = Vec::new();
-    for message in &request.messages {
+    for (message, kept) in with_kept(request, Service::OpenAi, plan) {
         let role = match message.role {
             ChatRole::System => {
                 instructions.push(message.text.as_str());
@@ -19,7 +19,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
             ChatRole::Assistant => "assistant",
         };
         // One reply can be several things here, such as its thinking and its message.
-        match kept(message, Service::OpenAi, &request.model) {
+        match kept {
             Some(Value::Array(output)) => input.extend(output.iter().cloned()),
             _ => input.push(json!({ "role": role, "content": message.text })),
         }

@@ -11,7 +11,7 @@ use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use crate::reader::{End, Reader, keep};
+use crate::reader::{End, Reader, keep, with_kept};
 use crate::service::Format;
 use crate::sse::SseReader;
 use crate::thinking::{Known, Plan, from_ollama, listed};
@@ -262,14 +262,21 @@ impl Provider {
         // `yield` hands one item to whoever reads the stream, and waits until the next one is wanted.
         let items = try_stream! {
             let mut plan = self.plan(&request).await;
-            let (url, body, mut reader) = self.prepare(&request, &plan);
-            let mut response = self.send(url.clone(), &body).await;
-            if plan.summary && self.refuses_summaries(&response) {
-                self.no_summaries.store(true, Ordering::Relaxed);
-                plan.summary = false;
-                let (_, body, _) = self.prepare(&request, &plan);
-                response = self.send(url, &body).await;
-            }
+            // What a service refuses is left out, one thing at a time, and then it is asked again.
+            let (response, mut reader) = loop {
+                let (url, body, reader) = self.prepare(&request, &plan);
+                let response = self.send(url, &body).await;
+                if plan.summary && self.refuses_summaries(&response) {
+                    self.no_summaries.store(true, Ordering::Relaxed);
+                    plan.summary = false;
+                } else if matches!(response, Err(ProviderError::Refused { .. }))
+                    && sends_kept(&request, self.service, &plan)
+                {
+                    plan.without_kept = true;
+                } else {
+                    break (response, reader);
+                }
+            };
             let mut pieces = response?.bytes_stream();
             let mut lines = SseReader::default();
             let mut end = End::default();
@@ -305,8 +312,10 @@ impl Provider {
             let reason = end
                 .stopped
                 .ok_or_else(|| ProviderError::Broken("it ended without a reason".into()))?;
-            if let Some(reply) = reader.reply_to_keep().filter(can_be_saved) {
-                yield StreamItem::ReasoningData(keep(self.service, &request.model, reply));
+            let reply = reader.reply_to_keep().filter(can_be_saved);
+            if reply.is_some() || plan.without_kept {
+                let data = keep(self.service, &request.model, reply, plan.without_kept);
+                yield StreamItem::ReasoningData(data);
             }
             yield StreamItem::Done(reason);
         };
@@ -340,6 +349,11 @@ fn clean(item: StreamItem) -> Option<StreamItem> {
 /// without the data is better than a conversation that cannot be saved.
 fn can_be_saved(reply: &Value) -> bool {
     !reply.to_string().contains("\\u0000")
+}
+
+fn sends_kept(request: &ChatRequest, service: Service, plan: &Plan) -> bool {
+    let messages = with_kept(request, service, plan);
+    messages.iter().any(|(_, kept)| kept.is_some())
 }
 
 fn retry_after(response: &Response) -> Option<Duration> {

@@ -77,6 +77,15 @@ export const STATES: Record<SessionStatus, string> = {
   draft: 'Not started',
 }
 
+/** What a provider gave of an agent's thinking (THK-01). */
+export type ThoughtKind = 'raw' | 'summary' | 'not_available'
+
+export const THOUGHTS: Record<ThoughtKind, string> = {
+  raw: 'Raw',
+  summary: 'Summary',
+  not_available: 'Not available',
+}
+
 export const ENDINGS: Record<EndReason, string> = {
   user_stopped: 'You stopped the conversation.',
   time_limit: 'The time is up.',

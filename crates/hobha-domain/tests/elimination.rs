@@ -134,6 +134,25 @@ fn elm_04_eliminated_agent_reads_only_up_to_the_shot() {
     assert_eq!(eliminated.read(&after), Reading::Nothing);
 }
 
+/// Not even what its own model needs back, or what every other agent is told.
+#[test]
+fn elm_04_eliminated_agent_reads_nothing_at_all_after_the_shot() {
+    let mut seat = Seat::new(agent(2), Role::Speaker);
+    seat.state = AgentState::Eliminated;
+    seat.state_seq = Some(Seq(5));
+    let data = EventPayload::ThoughtRecorded {
+        agent: agent(2),
+        turn: Seq(3),
+        thought: Thought::ProviderData(serde_json::json!("SIG")),
+    };
+    let told = EventPayload::SettingChanged(Setting::UserTakesPart(true));
+    let started = EventPayload::TurnStarted { agent: agent(2) };
+    for payload in [data, told, started] {
+        assert_ne!(seat.read(&event(4, payload.clone())), Reading::Nothing);
+        assert_eq!(seat.read(&event(6, payload)), Reading::Nothing);
+    }
+}
+
 #[test]
 fn elm_04_silenced_agent_reads_to_the_end() {
     let mut log = Log::running(4);

@@ -6,6 +6,7 @@
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
   import Stage from '../parts/Stage.svelte'
+  import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
 
@@ -21,6 +22,8 @@
   let { api, talk, choices = $bindable(), share = $bindable(), onleave, reading = null }: Props = $props()
 
   let changing = $state(false)
+  let thoughts = $state(false)
+  let bar = $state<TopBar>()
   let focus = $state<AgentId | null>(null)
   let chat = $state<Chat>()
   let body = $state<HTMLElement>()
@@ -29,6 +32,11 @@
 
   const status = $derived(talk.session?.status)
   const canChange = $derived(status === 'running' || status === 'paused')
+
+  function closeThoughts() {
+    thoughts = false
+    bar?.focusThoughts() // so that the keyboard is not lost with the drawer
+  }
 
   const toggle = (agent: AgentId) => (focus = focus === agent ? null : agent)
   function fromStage(agent: AgentId) {
@@ -52,7 +60,7 @@
 </script>
 
 <div class="talk">
-  <TopBar {api} {talk} bind:choices bind:changing {onleave} onback={reading?.onback} />
+  <TopBar bind:this={bar} {api} {talk} bind:choices bind:changing bind:thoughts {onleave} onback={reading?.onback} />
   {#if changing && canChange && talk.session}
     <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}
@@ -80,6 +88,7 @@
       onkeydown={key}
     ></div>
     <Stage {talk} {focus} onfocus={fromStage} />
+    {#if thoughts}<Thoughts {talk} onclose={closeThoughts} />{/if}
   </div>
 </div>
 
@@ -91,6 +100,7 @@
   }
 
   .body {
+    position: relative; /* The thoughts lie over it. */
     flex: 1;
     display: grid;
     grid-template-columns: var(--share) 0.9rem minmax(0, 1fr);

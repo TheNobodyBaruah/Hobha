@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, kept, parse, problem, take};
+use crate::reader::{End, Reader, parse, problem, take, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
@@ -11,7 +11,7 @@ const SIGNATURE: &str = "thoughtSignature";
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut contents = Vec::new();
-    for message in &request.messages {
+    for (message, kept) in with_kept(request, Service::Gemini, plan) {
         let own = json!([{ "text": message.text }]);
         let role = match message.role {
             ChatRole::System => {
@@ -21,8 +21,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
             ChatRole::User => "user",
             ChatRole::Assistant => "model",
         };
-        let parts = kept(message, Service::Gemini, &request.model);
-        let parts = parts.cloned().unwrap_or(own);
+        let parts = kept.cloned().unwrap_or(own);
         contents.push(json!({ "role": role, "parts": parts }));
     }
     let mut body = json!({ "contents": contents });
