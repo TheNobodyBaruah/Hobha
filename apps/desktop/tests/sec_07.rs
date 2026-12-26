@@ -36,7 +36,8 @@ fn sec_07_the_window_loads_only_what_is_in_the_app() {
         "script-src 'self'",
         "style-src 'self'",
         "img-src 'self'",
-        "connect-src ipc: http://ipc.localhost http://127.0.0.1:*",
+        // 'self' is for the models of the creatures, which are files of the app (section 7.8).
+        "connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*",
         "base-uri 'none'",
         "form-action 'none'",
     ];

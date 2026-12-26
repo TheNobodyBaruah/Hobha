@@ -5,7 +5,8 @@
   "scripts": {
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test": "vitest run"
+    "test": "vitest run",
+    "heads": "node heads/make.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

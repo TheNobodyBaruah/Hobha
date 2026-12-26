@@ -12,6 +12,9 @@ export const toon = (color: ColorRepresentation) => new MeshToonMaterial({ color
 /** For shapes that carry a colour of their own at every corner. */
 export const painted = new MeshToonMaterial({ vertexColors: true, gradientMap: steps })
 
+/** The same for finished models. three.js prepares a material for things with bones or without, not for both. */
+export const skin = new MeshToonMaterial({ vertexColors: true, gradientMap: steps })
+
 /** three.js draws the lines, and looks here for what to leave out. */
 export function withoutOutline<M extends Material>(material: M): M {
   material.userData.outlineParameters = { visible: false }

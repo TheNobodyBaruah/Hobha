@@ -7,7 +7,7 @@
     "security": {
       "capabilities": ["main"],
       "freezePrototype": true,
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }

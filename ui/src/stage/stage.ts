@@ -19,6 +19,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
 import { towards, type Who } from './cast'
 import { Creature } from './creature'
+import { loadModels } from './model'
 import type { Mood } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { room, stools } from './room'
@@ -88,8 +89,14 @@ export class Stage {
   private untouched = true
   private pressed: { x: number; y: number } | null = null
 
-  /** Fails if this computer cannot show 3D. */
-  constructor(
+  /** Reads the models first, so that nobody changes their shape while the user looks. Fails if this computer cannot
+   * show 3D. */
+  static async open(canvas: HTMLCanvasElement, options: Options): Promise<Stage> {
+    await loadModels()
+    return new Stage(canvas, options)
+  }
+
+  private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly options: Options,
   ) {

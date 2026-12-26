@@ -1,5 +1,5 @@
 // The ten creatures of PRD section 7.8, and the user, made of simple shapes (STG-11, STG-12, STG-15).
-// Finished models will replace them one at a time. Everything here was made up for Hobha.
+// Finished models replace them one at a time (`model.ts`), and these stay for when a model cannot be read. Everything here was made up for Hobha.
 //
 // All measures are in metres. +x is the creature's left side, +y is up, and +z is where it looks.
 
@@ -31,9 +31,12 @@ export interface Look {
   /** The soft part around the mouth. */
   muzzle: Round
   mouth: { high: number; size: [number, number] }
-  /** Adds what makes it unlike all others. What it returns is called for every picture that is drawn. */
-  dress: (parts: Parts, look: Look) => (moment: Moment, seconds: number) => void
+  /** Adds what makes it unlike all others. */
+  dress: (parts: Parts, look: Look) => Alive
 }
+
+/** Moves what a creature has beside its head and arms. It is called for every picture that is drawn. */
+export type Alive = (moment: Moment, seconds: number) => void
 
 const SIDES = [-1, 1] as const
 
@@ -60,6 +63,22 @@ const wave = ({ time, moves }: Moment, speed: number, late = 0) => (moves ? Math
 /** Goes a part of the way to a value, so that nothing jumps. */
 export const towards = (now: number, wanted: number, seconds: number, speed = 8) =>
   now + (wanted - now) * (1 - Math.exp(-seconds * speed))
+
+/** The movements of creatures that also have a finished model. What comes in pairs has its right side first. */
+export const emberlingLives =
+  (ears: Object3D[], shine: (strength: number) => void, tail?: Object3D): Alive =>
+  (moment) => {
+    shine(moment.mood === 'speaking' ? 1.05 + 0.25 * Math.sin(moment.time * 9) : 0.8)
+    ears.forEach((ear, i) => (ear.rotation.z = 0.08 * wave(moment, 2.1, i * 2)))
+    if (tail) tail.rotation.z = moment.mood === 'speaking' ? 0.3 * wave(moment, 8) : 0.08 * wave(moment, 1.7)
+  }
+export const petalmothLives =
+  (wings: Object3D[], antennae: Object3D[]): Alive =>
+  (moment) => {
+    const [speed, far] = moment.mood === 'speaking' ? [13, 0.35] : [1.2, 0.08]
+    wings.forEach((wing, i) => (wing.rotation.y = SIDES[i]! * (0.3 + far * wave(moment, speed))))
+    antennae.forEach((one, i) => (one.rotation.z = 0.07 * wave(moment, 1.8, i * 1.5)))
+  }
 
 const usualMuzzle: Round = { at: [0, 0.19, 0.2], size: [0.2, 0.13, 0.2] }
 const usualMouth: Look['mouth'] = { high: -0.02, size: [0.17, 0.17] }
@@ -91,12 +110,7 @@ export const CAST: Record<Who, Look> = {
       clay.add(body, ring(0.16), dark, [0, 0.33, 0.32], [0.17, 0.17, 0.17], [-0.05, 0, 0])
       const fire = glow(body, ball(), accent, [0, 0.33, 0.3], [0.16, 0.16, 0.045])
       clay.add(body, ball(), main, [0, 0.2, -0.36], [0.07, 0.07, 0.1])
-      return (moment) => {
-        const strong = moment.mood === 'speaking' ? 1.05 + 0.25 * Math.sin(moment.time * 9) : 0.8
-        fire.shine(strong)
-        for (const tip of tips) tip.shine(strong)
-        ears.forEach((ear, i) => (ear.rotation.z = 0.08 * wave(moment, 2.1, i * 2)))
-      }
+      return emberlingLives(ears, (strength) => [fire, ...tips].forEach((one) => one.shine(strength)))
     },
   },
 
@@ -336,11 +350,7 @@ export const CAST: Record<Who, Look> = {
         return wing
       })
       clay.add(body, ball(true), accent, [0, 0.27, 0.08], [0.2, 0.23, 0.23])
-      return (moment) => {
-        const [speed, far] = moment.mood === 'speaking' ? [13, 0.35] : [1.2, 0.08]
-        wings.forEach((wing, i) => (wing.rotation.y = SIDES[i]! * (0.3 + far * wave(moment, speed))))
-        antennae.forEach((one, i) => (one.rotation.z = 0.07 * wave(moment, 1.8, i * 1.5)))
-      }
+      return petalmothLives(wings, antennae)
     },
   },
 

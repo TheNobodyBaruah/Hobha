@@ -1,7 +1,12 @@
 <!--
-  A flat placeholder for each creature of PRD section 7.8, until the 3D models exist. Every one has a
-  shape of its own, so that it can be recognised without its colours (STG-12). Drawn for Hobha (STG-15).
+  The head of a creature of PRD section 7.8. Those with a finished 3D model have a picture of it, made by
+  `ui/heads/make.mjs`, and the others a drawing. Every one has a shape of its own, so that it can be recognised
+  without its colours (STG-12). Drawn for Hobha (STG-15).
 -->
+<script lang="ts" module>
+  const pictures = import.meta.glob<string>('../../../assets/heads/*.png', { query: '?url', import: 'default', eager: true })
+</script>
+
 <script lang="ts">
   import { avatarName } from '../draft'
   import type { Avatar } from '../generated/Avatar'
@@ -9,8 +14,12 @@
   let { avatar, size = 48 }: { avatar: Avatar; size?: number } = $props()
 
   const ink = '#2b2420'
+  const picture = $derived(pictures[`../../../assets/heads/${avatar}.png`])
 </script>
 
+{#if picture}
+<img src={picture} width={size} height={size} alt={avatarName(avatar)} />
+{:else}
 <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={avatarName(avatar)}>
   <g stroke={ink} stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
     {#if avatar === 'emberling'}
@@ -81,6 +90,7 @@
     <path d="M28 {avatar === 'starlet' ? 49 : 46}q4 4 8 0" fill="none" stroke={ink} stroke-width="2" stroke-linecap="round" />
   {/if}
 </svg>
+{/if}
 
 <style>
   svg {

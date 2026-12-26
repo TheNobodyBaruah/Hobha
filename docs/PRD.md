@@ -165,8 +165,9 @@ hobha/
 ├─ ui/                    Svelte + TypeScript
 │  └─ src/stage/          Three.js only; no Svelte imports
 └─ assets/
-   ├─ blender/            Python scripts and .blend sources
+   ├─ blender/            Python scripts
    ├─ models/             exported .glb files
+   ├─ heads/              pictures for the chat, drawn from the models
    └─ audio/              sound effects, with licences
 ```
 
@@ -424,7 +425,7 @@ What each provider allows (check again when building the adapter):
 
 The user's avatar is a simple smiling human figure in the same toon style. Chat avatars are head shots rendered from the same models, so both sides match.
 
-**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px colour texture, one 512 px face texture, 1.5 MB. Whole scene: 250,000 triangles, not counting outlines. Animation clips use the state names in STG-05.
+**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px face texture, 1.5 MB. The colours are in the model itself, without a texture. Whole scene: 250,000 triangles, not counting outlines. The movements for the states in STG-05 are in the code of the stage and not in the files, so that they are the same for all creatures (owner's decision).
 
 Build the stage with **placeholder characters made of simple shapes in code first**. Final models replace them one at a time without changing stage code. Toon shading and outlines hide a lot of the simplicity of scripted models, but faces, fur tufts and wings will probably still need hand polishing by the owner or an artist.
 
