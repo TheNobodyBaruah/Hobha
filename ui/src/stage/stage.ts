@@ -1,0 +1,244 @@
+// The 3D stage. It only shows what it is given, and changes nothing in the conversation (STG-06).
+// Nothing here knows Svelte (PRD section 4.1).
+
+import { Group, MOUSE, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { Avatar } from '../generated/Avatar'
+import { figure, NAME_HEIGHT } from './figure'
+import { room, stool } from './room'
+import { seats, USER_PLACE, type Place } from './seats'
+import { closeUp, keepInside, TURN, turned, wholeTable, type View } from './view'
+
+export interface Person {
+  id: string
+  avatar: Avatar | 'user'
+}
+
+export interface Options {
+  /** Someone was clicked. */
+  onpick: (id: string) => void
+  /** For people who asked their computer for less movement (UI-07). */
+  calm: () => boolean
+}
+
+const GLIDE_MS = 600
+
+export class Stage {
+  private readonly renderer: WebGLRenderer
+  private readonly scene = new Scene()
+  private readonly camera = new PerspectiveCamera(42, 1, 0.1, 60)
+  private readonly controls: OrbitControls
+  private readonly people = new Group()
+  private readonly places = new Map<string, Place>()
+  private readonly names = new Map<string, HTMLElement>()
+  private readonly resized: ResizeObserver
+  /** The next picture, if one was asked for. A still room is not drawn again and again. */
+  private frame = 0
+  private glide: { from: View; to: View; start: number | null } | null = null
+  /** Nobody has moved the camera, so it goes on showing the whole table when the window changes. */
+  private untouched = true
+  private pressed: { x: number; y: number } | null = null
+
+  /** Fails if this computer cannot show 3D. */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly options: Options,
+  ) {
+    this.renderer = new WebGLRenderer({ canvas, antialias: true })
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = PCFSoftShadowMap
+    const { group, background } = room()
+    this.scene.background = background
+    this.scene.add(group, this.people)
+
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
+    this.controls.minDistance = TURN.nearest
+    this.controls.maxDistance = TURN.farthest
+    this.controls.minPolarAngle = TURN.highest
+    this.controls.maxPolarAngle = TURN.lowest
+    this.controls.addEventListener('start', this.stopGliding)
+    this.controls.addEventListener('change', this.moved)
+
+    canvas.addEventListener('pointerdown', this.down)
+    canvas.addEventListener('click', this.click)
+    canvas.addEventListener('dblclick', this.doubleClick)
+    canvas.addEventListener('keydown', this.key)
+    canvas.addEventListener('webglcontextrestored', this.draw)
+    this.resized = new ResizeObserver(this.resize)
+    this.resized.observe(canvas.parentElement ?? canvas)
+    this.resize()
+  }
+
+  /** Who sits at the table. The user's stool stays when they only listen. */
+  show(agents: Person[], userTakesPart: boolean): void {
+    this.people.clear()
+    this.places.clear()
+    this.people.add(stool(USER_PLACE))
+    if (userTakesPart) this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
+    for (const [i, place] of seats(agents.length).entries()) {
+      this.people.add(stool(place))
+      this.seat(agents[i]!, place)
+    }
+    this.draw()
+  }
+
+  /** The page writes the names, so that they are read out and can be reached with the keyboard. */
+  name(id: string, element: HTMLElement): () => void {
+    this.names.set(id, element)
+    this.draw()
+    return () => this.names.delete(id)
+  }
+
+  focus(id: string): void {
+    const place = this.places.get(id)
+    if (!place) return
+    this.untouched = false
+    this.goTo(closeUp(place))
+  }
+
+  reset(): void {
+    this.untouched = true
+    this.goTo(this.whole())
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.frame)
+    this.resized.disconnect()
+    this.controls.dispose()
+    this.canvas.removeEventListener('pointerdown', this.down)
+    this.canvas.removeEventListener('click', this.click)
+    this.canvas.removeEventListener('dblclick', this.doubleClick)
+    this.canvas.removeEventListener('keydown', this.key)
+    this.canvas.removeEventListener('webglcontextrestored', this.draw)
+    this.renderer.dispose()
+    this.renderer.forceContextLoss() // a window can have only a few of them
+  }
+
+  private seat({ id, avatar }: Person, place: Place): void {
+    const one = figure(avatar, place)
+    one.userData.id = id
+    this.people.add(one)
+    this.places.set(id, place)
+  }
+
+  private whole(): View {
+    const { fov, ...view } = wholeTable(this.camera.aspect)
+    this.camera.fov = fov
+    this.camera.updateProjectionMatrix()
+    return view
+  }
+
+  private put(view: View): void {
+    const { camera, target } = keepInside(view)
+    this.camera.position.copy(camera)
+    this.controls.target.copy(target)
+    this.camera.lookAt(target)
+    this.draw()
+  }
+
+  private goTo(to: View): void {
+    if (this.options.calm()) {
+      this.glide = null
+      this.put(to)
+      return
+    }
+    const from = { camera: this.camera.position.clone(), target: this.controls.target.clone() }
+    this.glide = { from, to, start: null }
+    this.draw()
+  }
+
+  private readonly draw = (): void => {
+    this.frame ||= requestAnimationFrame(this.render)
+  }
+
+  private readonly render = (now: number): void => {
+    this.frame = 0
+    if (this.glide) this.step(now)
+    this.renderer.render(this.scene, this.camera)
+    this.placeNames()
+  }
+
+  private step(now: number): void {
+    const { from, to } = this.glide!
+    const start = (this.glide!.start ??= now)
+    const part = Math.min(1, (now - start) / GLIDE_MS)
+    const soft = part * part * (3 - 2 * part) // begins and ends slowly
+    if (part === 1) this.glide = null
+    this.put({ camera: from.camera.clone().lerp(to.camera, soft), target: from.target.clone().lerp(to.target, soft) })
+  }
+
+  private placeNames(): void {
+    const { clientWidth: width, clientHeight: height } = this.canvas
+    for (const [id, element] of this.names) {
+      const place = this.places.get(id)
+      if (!place) continue
+      const point = new Vector3(place.x, NAME_HEIGHT, place.z).project(this.camera)
+      element.style.visibility = point.z < 1 ? 'visible' : 'hidden' // not if it is behind the camera
+      element.style.zIndex = String(Math.round((1 - point.z) * 10_000)) // the nearest is on top
+      const [x, y] = [((point.x + 1) / 2) * width, ((1 - point.y) / 2) * height]
+      element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
+    }
+  }
+
+  private readonly resize = (): void => {
+    const { clientWidth: width, clientHeight: height } = this.canvas.parentElement ?? this.canvas
+    if (!width || !height) return // a narrow window can hide the stage
+    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio))
+    this.renderer.setSize(width, height, false)
+    this.camera.aspect = width / height
+    this.camera.updateProjectionMatrix()
+    if (this.untouched) {
+      this.glide = null
+      this.put(this.whole())
+    }
+    this.draw()
+  }
+
+  private readonly stopGliding = (): void => {
+    this.glide = null
+  }
+
+  /** The user moved the camera. The controls know nothing about the walls. */
+  private readonly moved = (): void => {
+    this.untouched = false
+    this.put({ camera: this.camera.position, target: this.controls.target })
+  }
+
+  private at(event: MouseEvent): string | null {
+    const { left, top, width, height } = this.canvas.getBoundingClientRect()
+    const point = new Vector2(((event.clientX - left) / width) * 2 - 1, 1 - ((event.clientY - top) / height) * 2)
+    const ray = new Raycaster()
+    ray.setFromCamera(point, this.camera)
+    const hit = ray.intersectObjects(this.people.children)[0]
+    return hit?.object.parent?.userData.id ?? null
+  }
+
+  private readonly down = ({ clientX: x, clientY: y }: PointerEvent): void => {
+    this.pressed = { x, y }
+  }
+
+  private readonly click = (event: MouseEvent): void => {
+    const { x, y } = this.pressed ?? { x: event.clientX, y: event.clientY }
+    if (Math.hypot(event.clientX - x, event.clientY - y) > 5) return // the end of a drag
+    const id = this.at(event)
+    if (id) this.options.onpick(id)
+  }
+
+  private readonly doubleClick = (event: MouseEvent): void => {
+    const id = this.at(event)
+    if (id) this.focus(id)
+  }
+
+  private readonly key = (event: KeyboardEvent): void => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return
+    const around = { ArrowLeft: -0.1, ArrowRight: 0.1 }[event.key] ?? 0
+    const up = { ArrowUp: 0.08, ArrowDown: -0.08 }[event.key] ?? 0
+    const nearer = { '+': 0.9, '=': 0.9, '-': 1 / 0.9 }[event.key] ?? 1
+    if (!around && !up && nearer === 1) return
+    event.preventDefault()
+    this.untouched = false
+    this.stopGliding()
+    this.put(turned({ camera: this.camera.position, target: this.controls.target }, { around, up, nearer }))
+  }
+}

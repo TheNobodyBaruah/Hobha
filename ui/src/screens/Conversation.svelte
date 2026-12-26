@@ -5,7 +5,7 @@
   import type { AppChoices } from '../generated/AppChoices'
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
-  import Stage from '../parts/Stage.svelte'
+  import Stage, { type StageLook } from '../parts/Stage.svelte'
   import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
@@ -16,10 +16,11 @@
     choices: AppChoices
     /** How much of the width the chat has, in percent. */
     share: number
+    look: StageLook
     onleave: () => void
     reading?: Reading | null
   }
-  let { api, talk, choices = $bindable(), share = $bindable(), onleave, reading = null }: Props = $props()
+  let { api, talk, choices = $bindable(), share = $bindable(), look = $bindable(), onleave, reading = null }: Props = $props()
 
   let changing = $state(false)
   let thoughts = $state(false)
@@ -87,7 +88,7 @@
       onpointermove={drag}
       onkeydown={key}
     ></div>
-    <Stage {talk} {focus} onfocus={fromStage} />
+    <Stage {talk} {focus} onfocus={fromStage} bind:look />
     {#if thoughts}<Thoughts {talk} onclose={closeThoughts} />{/if}
   </div>
 </div>
