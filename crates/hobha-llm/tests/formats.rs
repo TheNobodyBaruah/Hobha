@@ -252,10 +252,14 @@ async fn thk_04_no_other_model_or_service_gets_the_data() {
 /// conversation has to go on without the old thinking.
 #[tokio::test]
 async fn thk_04_after_a_refusal_older_thinking_is_never_sent_again() {
-    for (service, reply) in replies() {
+    for ((service, reply), status) in
+        replies()
+            .into_iter()
+            .zip(["404 Not Found", "400 Bad Request", "400 Bad Request"])
+    {
         let old = kept(&talk(service, reply.clone(), request("m")).await.0).unwrap();
         let has_thinking = |sent: &str| ["SIG", "ENC"].iter().any(|data| sent.contains(data));
-        let refusal = error("400 Bad Request", "", "bound to a different conversation");
+        let refusal = error(status, "", "bound to a different conversation");
         let (address, server) = serve_each(vec![refusal, reply.clone(), reply]).await;
         let provider = Provider::new(service, &address, Some(ApiKey::new(KEY))).unwrap();
 
@@ -351,6 +355,19 @@ async fn thk_04_a_reply_without_thinking_needs_nothing_back() {
             Some(&Ok(StreamItem::Done(StopReason::Finished)))
         );
     }
+}
+
+/// OpenAI does not keep the reply, so an item that does not carry its thinking with it is of no use.
+#[tokio::test]
+async fn thk_04_openai_items_without_their_content_are_not_kept() {
+    let item = |item: Value| json!({ "type": "response.output_item.done", "item": item });
+    let reply = events(&[
+        item(json!({ "type": "reasoning", "id": "rs_1", "summary": [] })),
+        item(json!({ "type": "message", "id": "msg_1", "phase": "final_answer" })),
+        json!({ "type": "response.completed", "response": {} }),
+    ]);
+    let (items, _) = talk(Service::OpenAi, reply, request("m")).await;
+    assert_eq!(kept(&items), None);
 }
 
 /// Postgres refuses this character, and data that is sent back must not be changed.

@@ -98,7 +98,11 @@ impl Reader for Reply {
         // `phase` says whether a message was the answer or only an announcement. It must not get lost.
         let needed = |item: &Value| item["type"] == "reasoning" || item["phase"].is_string();
         let needed = self.output.iter().any(needed);
-        needed.then(|| Value::Array(std::mem::take(&mut self.output)))
+        // OpenAI does not keep the reply, so its thinking has to come with it, encrypted.
+        let lost =
+            |item: &Value| item["type"] == "reasoning" && !item["encrypted_content"].is_string();
+        let usable = !self.output.iter().any(lost);
+        (needed && usable).then(|| Value::Array(std::mem::take(&mut self.output)))
     }
 }
 

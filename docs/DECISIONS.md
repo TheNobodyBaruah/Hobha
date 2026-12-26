@@ -33,8 +33,10 @@ Newest first. Each entry says what was decided and why.
   but a new version of Hobha that words the first message differently would cause it in old conversations. If the second
   request succeeds, the new data is marked `without_earlier`, and nothing older is sent again, also after a restart. Claude
   accepts thinking only without a gap, so older thinking cannot come back later.
-- **OpenAI decides by itself whether to use it.** GPT-5.6 does, and older models leave it out. Hobha sends no setting for
-  this.
+- **OpenAI decides by itself whether to use it.** By its guide GPT-5.6 does, and older models leave it out. GPT-6.1 Sol
+  can, but the guide does not say whether it does so by itself. Hobha sends no setting for this.
+- **`serde_json` is now used by `hobha-context`, `hobha-orchestrator` and `hobha-testkit` themselves,** for the data that
+  is passed on unchanged. The project had it already.
 
 **The drawer**
 

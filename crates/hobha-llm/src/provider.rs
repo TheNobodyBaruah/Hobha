@@ -269,8 +269,11 @@ impl Provider {
                 if plan.summary && self.refuses_summaries(&response) {
                     self.no_summaries.store(true, Ordering::Relaxed);
                     plan.summary = false;
-                } else if matches!(response, Err(ProviderError::Refused { .. }))
-                    && sends_kept(&request, self.service, &plan)
+                } else if matches!(
+                    response,
+                    // Old data that a service no longer knows can also count as "not found".
+                    Err(ProviderError::Refused { .. } | ProviderError::NotFound(_))
+                ) && sends_kept(&request, self.service, &plan)
                 {
                     plan.without_kept = true;
                 } else {
