@@ -33,7 +33,21 @@ impl Home {
     }
 
     async fn start(&self) -> Result<ManagedPostgres, ManagedError> {
-        ManagedPostgres::start(&programs(), PostgresHome::lock(&self.0)?, PASSWORD).await
+        ManagedPostgres::start(&programs(), self.lock().await, PASSWORD).await
+    }
+
+    /// Another test may be starting a program at this moment. Until that program runs, it holds a copy of
+    /// every open file of this process, and so also a lock that was just given back.
+    async fn lock(&self) -> PostgresHome {
+        let started = Instant::now();
+        loop {
+            match PostgresHome::lock(&self.0) {
+                Err(ManagedError::AlreadyOpen) if started.elapsed() < Duration::from_secs(5) => {
+                    sleep(Duration::from_millis(10)).await;
+                }
+                other => return other.unwrap(),
+            }
+        }
     }
 
     fn data(&self) -> PathBuf {
@@ -174,7 +188,7 @@ async fn managed_app_that_is_killed() {
 #[ignore = "needs HOBHA_POSTGRES_DIR"]
 async fn managed_postgres_keeps_everything_between_two_starts() {
     let home = Home::new();
-    assert!(!PostgresHome::lock(&home.0).unwrap().has_database());
+    assert!(!home.lock().await.has_database());
     let postgres = home.start().await.unwrap();
     assert!(home.data().exists());
     assert!(!home.0.join("password.tmp").exists());
@@ -298,7 +312,8 @@ async fn managed_postgres_starts_again_after_a_first_start_that_was_cut_off() {
 async fn managed_postgres_refuses_a_second_app_and_leaves_the_first_alone() {
     let home = Home::new();
     let postgres = home.start().await.unwrap();
-    assert!(matches!(home.start().await, Err(ManagedError::AlreadyOpen)));
+    let second = PostgresHome::lock(&home.0);
+    assert!(matches!(second, Err(ManagedError::AlreadyOpen)));
 
     let store = PgStore::open(&postgres.url()).await.unwrap();
     save(&store).await;
@@ -312,8 +327,7 @@ async fn managed_postgres_with_the_wrong_password_stays_as_it_is() {
     let home = Home::new();
     home.start().await.unwrap().stop().await.unwrap();
 
-    let refused =
-        ManagedPostgres::start(&programs(), PostgresHome::lock(&home.0).unwrap(), "wrong1").await;
+    let refused = ManagedPostgres::start(&programs(), home.lock().await, "wrong1").await;
     assert!(matches!(refused, Err(ManagedError::WrongPassword)));
     assert!(home.postgres().is_none(), "it must not stay behind");
     home.start().await.unwrap().stop().await.unwrap();
