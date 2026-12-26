@@ -54,7 +54,7 @@
 <div class="talk">
   <TopBar {api} {talk} bind:choices bind:changing {onleave} onback={reading?.onback} />
   {#if changing && canChange && talk.session}
-    <div class="over"><ChangePanel {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
+    <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}
   <div class="halves row" role="group" aria-label="What to show">
     <button aria-pressed={half === 'chat'} onclick={() => (half = 'chat')}>Chat</button>

@@ -157,9 +157,11 @@
     <fieldset class="card">
       <legend class="hidden">{agent.name.trim() || `Agent ${place + 1}`}</legend>
       <AgentFields
+        {api}
         bind:agent={draft.agents[place]!}
         providers={providers ?? []}
         taken={draft.agents.filter((other) => other !== agent).map((other) => other.avatar)}
+        offForAll={draft.thinkingOffAll}
       />
       <div class="row">
         <button type="button" disabled={busy} onclick={() => keep(place)}>Save for later</button>
@@ -200,6 +202,10 @@
       <legend>Who speaks next</legend>
       <label><input type="radio" bind:group={draft.floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={draft.floor} value="user_picks" /> I pick each speaker</label>
+    </fieldset>
+    <fieldset>
+      <legend>Thinking</legend>
+      <label><input type="checkbox" bind:checked={draft.thinkingOffAll} /> Off for all agents. This is faster and costs less.</label>
     </fieldset>
   </section>
 

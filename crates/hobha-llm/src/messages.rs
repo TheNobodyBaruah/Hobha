@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::reader::{End, Reader, kept, parse, problem, take};
+use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
 /// The version of the format that this file was written for.
@@ -13,7 +14,7 @@ pub(crate) const VERSION: &str = "2026-10-21";
 /// allows at least twice as much as this, and a spoken turn needs far less.
 const USUAL_LIMIT: u32 = 32_000;
 
-pub(crate) fn body(request: &ChatRequest) -> Value {
+pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut messages = Vec::new();
     for message in &request.messages {
@@ -40,10 +41,14 @@ pub(crate) fn body(request: &ChatRequest) -> Value {
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
     }
-    match request.reasoning_effort.as_deref() {
-        None => {}
-        Some("none") => body["thinking"] = json!({ "type": "disabled" }),
-        Some(effort) => body["output_config"] = json!({ "effort": effort }),
+    // Asking for a summary where there will be no thinking is an error here.
+    if plan.summary {
+        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+    }
+    match &plan.setting {
+        Some(Setting::Effort(effort)) => body["output_config"] = json!({ "effort": effort }),
+        Some(Setting::Type(kind)) => body["thinking"] = json!({ "type": kind }),
+        Some(Setting::EnableThinking(_)) | None => {}
     }
     body
 }

@@ -2,6 +2,42 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: Switching thinking off (M3.2)
+
+**The owner's decisions**
+
+- **An agent has five choices:** as the model usually does, off, low, medium and high. The form offers only those that
+  make a difference for its model.
+- **Hobha asks Ollama what a model can do.** Models on this computer have any name, so the file cannot list them. No
+  other service is asked.
+- **Summaries are asked for when the model will think.** Anthropic says that they cost nothing extra. Google offers
+  them in its free tier as well and names no price for them. OpenAI's guide says nothing about their price.
+
+**How it works**
+
+- **Only one function turns a choice into a setting,** just before the request is sent (`Plan::new` in `hobha-llm`). So
+  no other code can send something that a model refuses (THK-06). The rest of Hobha only says "off" or "low".
+- **`model_capabilities.toml` is part of the program** (THK-07). A name must match exactly, apart from a date at its
+  end: GPT-5 and GPT-5.1 accept different values. A model that is not in the file is sent nothing, not even a wish for a
+  summary, and the page says so.
+- **"Off" for a model that always thinks is its lowest level.** A level that a model does not have changes nothing.
+- **"Off for all" is a setting of the conversation.** The agents' own settings are never changed, so they come back by
+  themselves (THK-05). It is read when a turn begins.
+- **OpenAI may refuse summaries to organizations that it has not verified.** Hobha then asks again without one, and
+  remembers that until the conversation is opened again. Otherwise no turn would succeed.
+- **`inkling-2-small` counts as a model that always thinks.** NVIDIA lists `none` for it, but it went on thinking, and
+  OpenRouter says that its thinking cannot be turned off.
+- **`toml` and `tokio` are now used by `hobha-llm` itself.** The project had both already.
+
+**Checked** against the documentation of each service on 2026-12-26. **Tried with real models:** Ollama, where the
+switch stopped a model that thinks. **Not tried for real:** every other service.
+
+**Good to know**
+
+- A provider for Ollama that was added before M3.1 is saved as "another service", so Hobha does not ask it. Changing its
+  service to Ollama in Settings is enough. Its agents stay with it.
+- OpenRouter tells for each of its models what it accepts. Hobha could ask it as it asks Ollama, if the owner wants that.
+
 ## 2026-12-26: All model providers (M3.1)
 
 **The owner's decisions**
@@ -33,14 +69,12 @@ Newest first. Each entry says what was decided and why.
   cannot be sent elsewhere. Providers saved before stay as they are.
 
 **Checked** against the official documentation on 2026-12-26. **Tried with real models:** Ollama in three formats (its
-own, OpenAI's and Anthropic's), also with a model that thinks. **Not tried for real:** NVIDIA since this
-change, which the owner can do with `try_model`, and OpenAI, Anthropic, Gemini, DeepSeek, MiniMax and OpenRouter
-themselves. Their replies in the tests were written by hand.
+own, OpenAI's and Anthropic's), also with a model that thinks. NVIDIA by the owner, with `inkling-2-mini` and Nemotron
+3.5 Lightning; `inkling-2-small` stayed silent for 120 seconds. **Not tried for real:** OpenAI, Anthropic, Gemini,
+DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were written by hand.
 
 **Left for later**
 
-- M3.2: asking for summaries. Until then OpenAI, Gemini and most Claude models show no thoughts, because Hobha
-  sends no thinking setting to a model it knows nothing about (THK-07).
 - M3.3: prompts that only ever grow. This is needed for THK-04, and should also make OpenAI's cache useful: it
   ends with the newest message of the user, which today is different the next time. Since GPT-5.6, writing
   to that cache costs 1.25 times the usual price.

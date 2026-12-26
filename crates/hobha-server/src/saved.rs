@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use hobha_domain::{check_agent_name, model_name, one_line};
-use hobha_llm::{ProviderError, base_address};
+use hobha_domain::{Thinking, check_agent_name, model_name, one_line};
+use hobha_llm::{Provider, ProviderError, Thinking as Choice, base_address};
 use hobha_store::{SavedAgent, SavedProvider, Secrets, StoreError};
+use serde::Deserialize;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
@@ -16,7 +18,9 @@ use crate::api::{App, Body, Done, ItemId};
 use crate::models::{address, check_address, service};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
-use crate::wire::{ProviderRequest, ProviderView, SavedAgentRequest};
+use crate::wire::{
+    ProviderRequest, ProviderView, SavedAgentRequest, ThinkingSupport, ThinkingView,
+};
 
 type Created<T> = Result<(StatusCode, Json<T>), Problem>;
 
@@ -71,6 +75,43 @@ pub async fn delete_provider(State(rooms): App, ItemId(id): ItemId) -> Done {
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct WhichModel {
+    model: String,
+}
+
+/// What a model can do about its thinking (THK-06). The key is neither read nor needed for this.
+pub async fn thinking(
+    State(rooms): App,
+    ItemId(id): ItemId,
+    query: Result<Query<WhichModel>, QueryRejection>,
+) -> Result<Json<ThinkingView>, Problem> {
+    let Ok(Query(WhichModel { model })) = query else {
+        return Err(Problem::invalid());
+    };
+    let saved = find(&rooms, id).await?;
+    let provider = Provider::new(service(saved.kind), address(&saved), None);
+    let provider = provider.map_err(|_| Problem::invalid())?;
+    let abilities = provider.abilities(&model_name(&model)).await;
+    let choices = abilities.choices.into_iter().map(|choice| match choice {
+        Choice::Usual => Thinking::Usual,
+        Choice::Off => Thinking::Off,
+        Choice::Low => Thinking::Low,
+        Choice::Medium => Thinking::Medium,
+        Choice::High => Thinking::High,
+    });
+    Ok(Json(ThinkingView {
+        choices: choices.collect(),
+        support: match abilities.support {
+            hobha_llm::ThinkingSupport::CanTurnOff => ThinkingSupport::CanTurnOff,
+            hobha_llm::ThinkingSupport::LowestIs(_) => ThinkingSupport::HasLowest,
+            hobha_llm::ThinkingSupport::AlwaysOn => ThinkingSupport::AlwaysOn,
+            hobha_llm::ThinkingSupport::NeverThinks => ThinkingSupport::NeverThinks,
+            hobha_llm::ThinkingSupport::Unknown => ThinkingSupport::Unknown,
+        },
+    }))
+}
+
 pub async fn list_agents(State(rooms): App) -> Result<Json<Vec<SavedAgent>>, Problem> {
     Ok(Json(rooms.saved.agents().await?))
 }
@@ -109,6 +150,7 @@ fn read_agent(id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Proble
         system_prompt: request.system_prompt.replace('\0', ""),
         provider: request.provider,
         model: model_name(&request.model),
+        thinking: request.thinking,
     })
 }
 

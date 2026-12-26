@@ -379,16 +379,54 @@ async fn sec_01_nothing_is_sent_when_the_key_is_missing() {
 }
 
 #[tokio::test]
+async fn thk_06_the_page_learns_what_a_model_can_do() {
+    let desk = Desk::new().await;
+    let new = json!({ "kind": "anthropic", "label": "A", "address": null, "key": null });
+    let claude: ProviderView = answer(desk.api.post("/api/providers", new).await).await;
+    // Nothing is known about models behind an address of the user's own.
+    let other = desk.add("http://127.0.0.1:1/v1", None).await;
+    for (provider, model, expected) in [
+        (
+            &claude,
+            "claude-opus-5-6",
+            json!({ "support": "has_lowest", "choices": ["default", "low", "medium", "high"] }),
+        ),
+        (
+            &claude,
+            "%20claude-haiku-4-5",
+            json!({ "support": "can_turn_off", "choices": ["default", "off"] }),
+        ),
+        (
+            &other,
+            "any%2Fmodel:4b",
+            json!({ "support": "unknown", "choices": ["default"] }),
+        ),
+    ] {
+        let path = format!("/api/providers/{}/thinking?model={model}", provider.id);
+        let given: Value = answer(desk.api.get(&path).await).await;
+        assert_eq!(given, expected, "{model}");
+    }
+    let no_model = format!("/api/providers/{}/thinking", claude.id);
+    assert_eq!(
+        desk.api.get(&no_model).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let nobody = format!("/api/providers/{}/thinking?model=m", uuid::Uuid::new_v4());
+    assert_eq!(desk.api.get(&nobody).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn agt_01_saved_agents_can_be_used_again() {
     let desk = Desk::new().await;
     let provider = desk.add("http://127.0.0.1:1/v1", None).await;
     let mut agent = json!({ "name": " Sam\n", "avatar": "voltkit", "system_prompt": "You are Sam.\n",
-        "provider": provider.id, "model": " \"some/model\" " });
+        "provider": provider.id, "model": " \"some/model\" ", "thinking": "off" });
     let response = desk.api.post("/api/agents", agent.clone()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let saved: Value = response.json().await.unwrap();
     assert_eq!(saved["name"], "Sam");
     assert_eq!(saved["model"], "some/model");
+    assert_eq!(saved["thinking"], "off");
     assert_eq!(
         saved["system_prompt"], "You are Sam.\n",
         "AGT-05: never rewritten"

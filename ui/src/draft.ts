@@ -90,6 +90,7 @@ export interface Draft extends Limits {
   agents: (SavedAgentRequest & { form: number })[]
   takesPart: boolean
   floor: FloorPolicy
+  thinkingOffAll: boolean
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
   saved: { id: string; request: string } | null
 }
@@ -105,6 +106,7 @@ export function newDraft(): Draft {
     agents: [],
     takesPart: false,
     floor: template.floor,
+    thinkingOffAll: false,
     limit: 'none',
     minutes: 60,
     clock: '',
@@ -128,14 +130,16 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     system_prompt: '',
     provider: last?.provider ?? null,
     model: last?.model ?? '',
+    thinking: 'default' as const,
   }
-  const { name, system_prompt, provider, model, avatar } = saved ?? blank
+  const { name, system_prompt, provider, model, thinking, avatar } = saved ?? blank
   draft.agents.push({
     form: ++forms,
     name,
     system_prompt,
     provider,
     model,
+    thinking,
     avatar: free.includes(avatar) ? avatar : free[0]!, // AGT-03
   })
 }
@@ -233,6 +237,7 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
     settings: {
       user_takes_part: draft.takesPart,
       floor_policy: draft.floor,
+      thinking_off_all: draft.thinkingOffAll,
       ...limits,
     },
     agents: draft.agents.map(({ form: _, ...agent }) => ({ role: 'speaker', ...agent })),

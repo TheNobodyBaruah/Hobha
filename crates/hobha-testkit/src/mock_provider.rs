@@ -162,7 +162,7 @@ fn words(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use hobha_llm::{ChatMessage, ChatRole};
+    use hobha_llm::{ChatMessage, ChatRole, Thinking};
 
     use super::*;
 
@@ -170,7 +170,7 @@ mod tests {
         ChatRequest {
             model: "mock".into(),
             messages: vec![ChatMessage::new(ChatRole::User, "Tea or coffee?")],
-            reasoning_effort: None,
+            thinking: Thinking::Usual,
             max_output_tokens: None,
         }
     }

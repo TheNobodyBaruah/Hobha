@@ -17,6 +17,7 @@ let asked: { what: string; body: any; headers: Record<string, string> }[]
 
 const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
+  thinking_off_all: false,
 }
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active' })
 const session = (more = {}) => ({
@@ -714,7 +715,7 @@ test('hist-02 an empty library and an empty search say different things', async 
 })
 
 test('agt-01 agents are saved for later and added again', async () => {
-  const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: null, model: 'm' }
+  const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: null, model: 'm', thinking: 'off' }
   answers['GET /api/agents'] = () => [sam]
   open()
   await see('Add a saved agent…')
@@ -728,6 +729,46 @@ test('agt-01 agents are saved for later and added again', async () => {
   // The second card had this avatar already, and keeps it.
   const chosen = [...document.querySelectorAll<HTMLInputElement>('input[type=radio]:checked')].slice(0, 2)
   expect(chosen.map((one) => one.value)).toEqual(['emberling', 'dewdrop'])
+})
+
+test('thk-05 thinking is set for one agent and switched off for all', async () => {
+  answers['GET /api/providers/p1/thinking?model=some%2Fmodel'] = () =>
+    ({ support: 'has_lowest', choices: ['default', 'low', 'medium', 'high'] })
+  await fillIn()
+  const select = [...document.querySelectorAll('label')].find((one) => one.textContent!.trim().startsWith('Thinking'))!
+    .querySelector('select')!
+  await vi.waitFor(() => expect(select.options.length).toBe(4), 2000)
+  expect(times('GET /api/providers/p1/thinking?model=some%2Fmodel'), 'once for each of the two agents').toBe(2)
+  expect(shown()).not.toContain('always thinks')
+  select.value = 'high'
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  flushSync()
+  expect(shown()).toContain('This model always thinks; set to its lowest level.')
+
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  answers['POST /api/sessions/s1/start'] = () => refuse('no_provider', 'No.')
+  press('Start')
+  await see('No.')
+  const { body } = asked.find((one) => one.what === 'POST /api/sessions')!
+  expect(body.settings.thinking_off_all).toBe(true)
+  expect(body.agents.map((agent: any) => agent.thinking), 'its own setting is kept').toEqual(['high', 'default'])
+})
+
+test('thk-05 thinking can be switched off for all while they talk', async () => {
+  const agents = [{ ...person('a1', 'Sam', 'dewdrop'), provider: 'p1', model: 'm', thinking: 'high' }]
+  answers['GET /api/providers/p1/thinking?model=m'] = () => ({ support: 'has_lowest', choices: ['default', 'low', 'high'] })
+  const { send, now } = talking(session({ agents }))
+  await see('Sam')
+  press('Change…')
+  document.querySelector<HTMLInputElement>('form input[type=checkbox]')!.click()
+  await see('Sam: This model always thinks; set to its lowest level.')
+  press('Save changes')
+  await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(1))
+  expect(asked.find((one) => one.what.startsWith('PATCH'))!.body).toEqual({ name: 'thinking_off_all', value: true })
+  now({ agents, last_seq: 2, settings: { ...settings, thinking_off_all: true } })
+  send(event(2, 'SettingChanged', { name: 'thinking_off_all', value: true }))
+  await see('Thinking is now off for all agents')
 })
 
 test('agt-05 the user can read what each agent is told', async () => {

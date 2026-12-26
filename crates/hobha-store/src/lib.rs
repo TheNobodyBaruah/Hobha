@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, Avatar, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
-    SessionKind, SessionStatus, Settings,
+    SessionKind, SessionStatus, Settings, Thinking,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -131,6 +131,7 @@ pub struct NewAgent {
     pub system_prompt: String,
     pub provider: Option<Uuid>,
     pub model: String,
+    pub thinking: Thinking,
 }
 
 impl NewSession {

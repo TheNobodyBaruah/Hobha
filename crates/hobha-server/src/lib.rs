@@ -30,7 +30,7 @@ pub use problem::{Problem, Reason};
 pub use wire::{
     AgentView, AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewAgentRequest,
     NewSessionRequest, PickRequest, PromptPreview, ProviderRequest, ProviderView,
-    SavedAgentRequest, SayRequest, SessionView, Update,
+    SavedAgentRequest, SayRequest, SessionView, ThinkingSupport, ThinkingView, Update,
 };
 
 use guard::Guard;

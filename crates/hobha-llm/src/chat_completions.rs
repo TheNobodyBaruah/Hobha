@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::reader::{End, Reader, kept, parse, problem};
+use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
 /// The field in which a service needs its thinking back. Today that matters only after a tool call (M5.1).
@@ -22,7 +23,7 @@ fn shows_only_summaries(service: Service, model: &str) -> bool {
     service == Service::OpenRouter && company
 }
 
-pub(crate) fn body(request: &ChatRequest, service: Service) -> Value {
+pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Value {
     let messages = request.messages.iter().map(|message| {
         if let Some(reply) = kept(message, service, &request.model) {
             return reply.clone();
@@ -40,8 +41,16 @@ pub(crate) fn body(request: &ChatRequest, service: Service) -> Value {
         "stream": true,
         "stream_options": { "include_usage": true },
     });
-    if let Some(effort) = &request.reasoning_effort {
-        body["reasoning_effort"] = json!(effort);
+    match &plan.setting {
+        Some(Setting::Effort(effort)) if service == Service::OpenRouter => {
+            body["reasoning"] = json!({ "effort": effort });
+        }
+        Some(Setting::Effort(effort)) => body["reasoning_effort"] = json!(effort),
+        Some(Setting::Type(kind)) => body["thinking"] = json!({ "type": kind }),
+        Some(Setting::EnableThinking(on)) => {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": on });
+        }
+        None => {}
     }
     if let Some(limit) = request.max_output_tokens {
         body["max_tokens"] = json!(limit);

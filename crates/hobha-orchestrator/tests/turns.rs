@@ -7,7 +7,7 @@ use hobha_domain::*;
 use hobha_llm::ProviderError;
 use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, checked, create};
 use hobha_store::{EventStore, NewSession};
-use hobha_testkit::{MemoryStore, MockReply};
+use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use std::sync::Arc;
 
 fn turn_limit(turns: u32) -> Settings {
@@ -102,7 +102,49 @@ async fn llm_03_each_model_is_shown_what_the_others_said() {
     table.ended().await;
     let riya = &table.mocks[1].requests()[0];
     assert!(riya.messages[1].text.contains("Sam:\n> Tea."));
-    assert_eq!(riya.reasoning_effort, None); // THK-07
+    assert_eq!(riya.thinking, hobha_llm::Thinking::Usual); // THK-07
+}
+
+/// Each agent keeps its own setting while the switch is on, and gets it back afterwards.
+#[tokio::test(start_paused = true)]
+async fn thk_05_thinking_off_for_all_counts_from_the_next_turn() {
+    use hobha_llm::Thinking::{High, Off, Usual};
+    let store = Arc::new(MemoryStore::default());
+    let mut new = setup(1, 2, turn_limit(6));
+    new.agents[0].thinking = Thinking::High;
+    create(&*store, &new).await.unwrap();
+    let mocks = [(); 2].map(|()| MockProvider::new(always(&slowly("Tea it is."))));
+    let clock = Arc::new(TestClock::new());
+    let talk = Conversation::open(store, clock, Arc::new(providers(&mocks)), new.id);
+    let talk = talk.await.unwrap();
+    let mut watcher = talk.watch();
+    talk.start().await.unwrap();
+    // It is pressed during the first turn, and released during the fourth.
+    let mut turns = 0;
+    loop {
+        let live = tokio::time::timeout(seconds(1000), watcher.recv()).await;
+        let Live::Event(event) = live.expect("it should end").unwrap() else {
+            continue;
+        };
+        match event.payload {
+            EventPayload::TurnStarted { .. } => turns += 1,
+            EventPayload::SessionEnded { .. } => break,
+            _ => continue,
+        }
+        match turns {
+            1 => talk.change(Setting::ThinkingOffAll(true)).await.unwrap(),
+            4 => talk.change(Setting::ThinkingOffAll(false)).await.unwrap(),
+            _ => {}
+        }
+    }
+    let asked = |mock: &MockProvider| {
+        mock.requests()
+            .iter()
+            .map(|r| r.thinking)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(asked(&mocks[0]), [High, Off, High]);
+    assert_eq!(asked(&mocks[1]), [Off, Off, Usual]);
 }
 
 #[tokio::test(start_paused = true)]

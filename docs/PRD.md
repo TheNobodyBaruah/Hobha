@@ -791,6 +791,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | Method and path | Purpose |
 |---|---|
 | `GET/POST/PATCH/DELETE /api/agents`, `/api/providers`, `/api/mcp-servers` | Manage saved items. Keys can be set, never read |
+| `GET /api/providers/{id}/thinking?model=` | What a model can do about its thinking (THK-06) |
 | `GET/PUT /api/settings` | The user's choices for the whole app, such as their name |
 | `GET /api/tools` | Tool list |
 | `POST /api/sessions` · `GET /api/sessions?query=&state=` | Create a draft · list and search |

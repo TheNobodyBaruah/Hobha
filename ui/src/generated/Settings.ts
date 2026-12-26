@@ -10,4 +10,8 @@ last_speaker_seconds: number, floor_policy: FloorPolicy,
 /**
  * Does the time spent waiting for the user count towards a duration?
  */
-waiting_counts: boolean, };
+waiting_counts: boolean, 
+/**
+ * No agent thinks, or only as little as its model can. Each keeps its own setting for later (THK-05).
+ */
+thinking_off_all: boolean, };

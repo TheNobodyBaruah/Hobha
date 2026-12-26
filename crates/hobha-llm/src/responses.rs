@@ -3,9 +3,10 @@
 use serde_json::{Value, json};
 
 use crate::reader::{End, Reader, kept, parse, problem};
+use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
-pub(crate) fn body(request: &ChatRequest) -> Value {
+pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut instructions = Vec::new();
     let mut input = Vec::new();
     for message in &request.messages {
@@ -32,8 +33,11 @@ pub(crate) fn body(request: &ChatRequest) -> Value {
         // nor the price.
         "store": false,
     });
-    if let Some(effort) = &request.reasoning_effort {
-        body["reasoning"] = json!({ "effort": effort });
+    if let Some(Setting::Effort(effort)) = &plan.setting {
+        body["reasoning"]["effort"] = json!(effort);
+    }
+    if plan.summary {
+        body["reasoning"]["summary"] = json!("auto");
     }
     if let Some(limit) = request.max_output_tokens {
         body["max_output_tokens"] = json!(limit);

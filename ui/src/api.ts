@@ -16,6 +16,7 @@ import type { SayRequest } from './generated/SayRequest'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
+import type { ThinkingView } from './generated/ThinkingView'
 import type { Update } from './generated/Update'
 
 /** A request that Hobha refused. The message is for the user. */
@@ -45,6 +46,9 @@ export class Api {
     this.#ask('POST', '/api/providers', provider)
   changeProvider = (id: string, provider: ProviderRequest): Promise<ProviderView> =>
     this.#ask('PATCH', `/api/providers/${id}`, provider)
+  /** What this model can do about its thinking. */
+  thinking = (provider: string, model: string): Promise<ThinkingView | undefined> =>
+    this.#ask('GET', `/api/providers/${provider}/thinking?${new URLSearchParams({ model })}`)
   deleteProvider = (id: string): Promise<void> => this.#ask('DELETE', `/api/providers/${id}`)
 
   agents = (): Promise<SavedAgent[]> => this.#ask('GET', '/api/agents')

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
-    SessionKind, SessionStatus, Settings,
+    SessionKind, SessionStatus, Settings, Thinking,
 };
 use hobha_store::{NewSession, ProviderKind};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ pub struct NewAgentRequest {
     /// One of the saved ones. Without it the conversation can be saved, but not started.
     pub provider: Option<Uuid>,
     pub model: String,
+    pub thinking: Thinking,
 }
 
 /// What an agent's model is told before anything else (AGT-05).
@@ -63,6 +64,26 @@ pub struct ProviderView {
     pub has_key: bool,
 }
 
+/// What the user can choose about a model's thinking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ThinkingView {
+    pub support: ThinkingSupport,
+    /// Those that make a difference for this model.
+    pub choices: Vec<Thinking>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingSupport {
+    CanTurnOff,
+    /// It always thinks, but can be set to a lowest level (THK-06).
+    HasLowest,
+    AlwaysOn,
+    NeverThinks,
+    /// Hobha does not know this model, and sends it no setting (THK-07).
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SavedAgentRequest {
@@ -71,6 +92,7 @@ pub struct SavedAgentRequest {
     pub system_prompt: String,
     pub provider: Option<Uuid>,
     pub model: String,
+    pub thinking: Thinking,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -131,6 +153,8 @@ pub struct AgentView {
     pub system_prompt: String,
     pub provider: Option<Uuid>,
     pub model: String,
+    /// Its own setting, which "off for all" does not change.
+    pub thinking: Thinking,
     pub state: AgentState,
 }
 
@@ -152,6 +176,7 @@ impl SessionView {
             provider: agent.provider,
             system_prompt: agent.system_prompt,
             model: agent.model,
+            thinking: agent.thinking,
         });
         SessionView {
             id: setup.id,

@@ -30,6 +30,8 @@ name = "Sam"
 prompt = "You are Sam, a calm tea farmer from Assam who loves small rituals."
 provider = "nvidia"
 model = "thinkingmachines/inkling-2-small"
+# How much to think: "off", "low", "medium" or "high". Without this line, as the model usually does.
+# thinking = "low"
 
 [[agents]]
 name = "Riya"

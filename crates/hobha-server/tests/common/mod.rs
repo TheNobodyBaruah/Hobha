@@ -147,7 +147,8 @@ pub fn path(id: SessionId, rest: &str) -> String {
 
 pub fn new_session(names: &[&str]) -> Value {
     let agents = names.iter().zip(Avatar::ALL.into_iter().cycle()).map(|(name, avatar)| {
-        json!({ "role": "speaker", "name": name, "avatar": avatar, "provider": null, "system_prompt": "", "model": "mock" })
+        json!({ "role": "speaker", "name": name, "avatar": avatar, "provider": null, "system_prompt": "", "model": "mock",
+            "thinking": "default" })
     });
     let settings = Settings {
         user_takes_part: true,

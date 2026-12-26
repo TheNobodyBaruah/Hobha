@@ -11,6 +11,7 @@ mod reader;
 mod responses;
 mod service;
 mod sse;
+mod thinking;
 
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ use serde_json::Value;
 pub use key::ApiKey;
 pub use provider::{Provider, base_address};
 pub use service::Service;
+pub use thinking::{ModelAbilities, Thinking, ThinkingSupport};
 
 /// A service that runs chat models.
 pub trait ChatProvider: Send + Sync {
@@ -34,9 +36,8 @@ pub type ReplyStream = BoxStream<'static, Result<StreamItem, ProviderError>>;
 pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
-    /// How hard to think, in the provider's own words, such as `none` or `high`. `None` sends no
-    /// setting at all, which is the only safe choice for a model we know nothing about (THK-07).
-    pub reasoning_effort: Option<String>,
+    /// How much to think. A model that cannot do this is not told about it, so any choice is safe (THK-06).
+    pub thinking: Thinking,
     /// The longest reply allowed. Many providers count the thinking as part of it.
     pub max_output_tokens: Option<u32>,
 }

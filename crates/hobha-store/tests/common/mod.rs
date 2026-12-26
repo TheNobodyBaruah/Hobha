@@ -21,6 +21,7 @@ pub fn draft(speakers: usize) -> NewSession {
         system_prompt: "You like tea.".into(),
         provider: None,
         model: "mock".into(),
+        thinking: Thinking::Usual,
     });
     NewSession {
         id: SessionId(Uuid::new_v4()),

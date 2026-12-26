@@ -22,6 +22,23 @@ pub struct Settings {
     pub floor_policy: FloorPolicy,
     /// Does the time spent waiting for the user count towards a duration?
     pub waiting_counts: bool,
+    /// No agent thinks, or only as little as its model can. Each keeps its own setting for later (THK-05).
+    pub thinking_off_all: bool,
+}
+
+/// How much an agent's model should think before it answers (THK-05).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Thinking {
+    /// As the model does it by itself.
+    #[default]
+    #[serde(rename = "default")]
+    Usual,
+    /// Not at all, or as little as the model can.
+    Off,
+    Low,
+    Medium,
+    High,
 }
 
 /// How the next speaker is chosen (RUN-02).
@@ -43,6 +60,7 @@ impl Default for Settings {
             last_speaker_seconds: 60,
             floor_policy: FloorPolicy::RoundRobin,
             waiting_counts: true,
+            thinking_off_all: false,
         }
     }
 }
@@ -67,6 +85,7 @@ pub enum Setting {
     LastSpeakerSeconds(u32),
     FloorPolicy(FloorPolicy),
     WaitingCounts(bool),
+    ThinkingOffAll(bool),
 }
 
 impl Settings {
@@ -89,6 +108,7 @@ impl Settings {
             Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
             Setting::FloorPolicy(policy) => self.floor_policy = policy,
             Setting::WaitingCounts(counts) => self.waiting_counts = counts,
+            Setting::ThinkingOffAll(off) => self.thinking_off_all = off,
         }
     }
 }
