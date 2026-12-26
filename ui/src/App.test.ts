@@ -86,6 +86,8 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 beforeEach(() => {
   asked = []
+  // The first look of the stage depends on the system, but the tests may not.
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
   Object.assign(room, { works: true, shown: [], played: [], did: [] })
   answers = {
     'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
@@ -109,6 +111,7 @@ afterEach(async () => {
   await unmount(app)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 function open() {
@@ -631,12 +634,13 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   expect(document.querySelector('.bubble')).toBeNull()
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
-  expect(document.querySelector('.bubble')!.textContent).toBe('...')
+  expect(document.querySelector('.bubble span')!.textContent).toBe('...')
+  expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
   await vi.waitFor(() =>
     expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, runs: true }),
   )
-  expect(document.querySelector('.bubble')!.textContent).toBe('...' + 'x'.repeat(140))
+  expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
   now({ status: 'paused', clock_runs: false, last_seq: 3 })
   send(event(3, 'SessionPaused', { interrupted: false, after_failures: false }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ runs: false }))

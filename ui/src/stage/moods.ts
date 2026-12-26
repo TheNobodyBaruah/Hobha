@@ -60,6 +60,8 @@ export interface Pose {
 export function pose({ mood, time, moves }: Moment): Pose {
   const wave = (speed: number, late = 0) => (moves ? Math.sin(time * speed + late) : 0)
   const rest: Pose = { up: 0, lean: 0, tilt: 0, nod: 0, roll: 0, left: 0.25, right: 0.25 }
+  // With less movement only the face shows what happens in a turn. Who is out of the talk stays bowed.
+  if (!moves && mood !== 'eliminated' && mood !== 'silenced') return rest
   switch (mood) {
     case 'idle':
       return { ...rest, up: 0.008 * wave(1.6), roll: 0.03 * wave(0.7) }

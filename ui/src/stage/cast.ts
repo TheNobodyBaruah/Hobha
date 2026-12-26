@@ -164,7 +164,7 @@ export const CAST: Record<Who, Look> = {
       clay.add(body, ball(true), soft, [0, 0.28, 0.09], [0.21, 0.25, 0.23])
       let open = 0.26
       return (moment, seconds) => {
-        open = towards(open, moment.mood === 'listening' ? 0 : 0.26, moment.moves ? seconds : 1)
+        open = towards(open, moment.mood === 'listening' && moment.moves ? 0 : 0.26, moment.moves ? seconds : 1)
         leaves.forEach((leaf, i) => (leaf.rotation.z = -SIDES[i]! * (open + 0.05 * wave(moment, 1.9, i))))
       }
     },
@@ -369,7 +369,7 @@ export const CAST: Record<Who, Look> = {
       clay.add(key, post(), 0x5d6d7e, [0, 0, -0.07], [0.03, 0.16, 0.03], [Math.PI / 2, 0, 0])
       for (const side of SIDES) clay.add(key, ring(0.28), accent, [side * 0.1, 0, -0.19], [0.085, 0.085, 0.085])
       return (moment, seconds) => {
-        const thinks = moment.mood === 'thinking'
+        const thinks = moment.mood === 'thinking' && moment.moves
         if (moment.moves) key.rotation.z += seconds * (thinks ? 5 : 0.25)
         brow.rotation.x = towards(brow.rotation.x, thinks ? -0.12 : 0, moment.moves ? seconds : 1)
       }

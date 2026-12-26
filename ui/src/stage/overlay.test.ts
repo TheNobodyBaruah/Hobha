@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { bubbleSpot, turnTo } from './overlay'
+import { bubbleSpot, isAway, turnTo } from './overlay'
 import { seats, USER_PLACE } from './seats'
 
 test('stg-04 everyone turns the head to the speaker, as far as a neck allows', () => {
@@ -34,6 +34,15 @@ test('stg-04 the bubble is never cut off, and points to its speaker', () => {
       if (tail !== null) expect(tail).toBeGreaterThan(0)
       if (tail !== null) expect(tail).toBeLessThan(bubble.width)
     }
+  }
+})
+
+test('stg-04 a bubble whose speaker is not in the picture points at nobody', () => {
+  const stage = { width: 1000, height: 700 }
+  const bubble = { width: 280, height: 120 }
+  for (const name of [null, { x: -40, y: 300, width: 90 }, { x: 1100, y: 300, width: 90 }, { x: 500, y: 900, width: 90 }]) {
+    expect(isAway(name, stage)).toBe(true)
+    expect(bubbleSpot(name, bubble, stage).tail).toBeNull()
   }
 })
 

@@ -24,7 +24,7 @@ test('stg-05 the mood of an agent follows from its state and from the turn', () 
 })
 
 test('stg-05 every state can be told apart by its face or its body', () => {
-  const looks = MOODS.map((mood) => JSON.stringify([face(at(mood, 1), 0), pose(at(mood, 1, { moves: false }))]))
+  const looks = MOODS.map((mood) => JSON.stringify([face(at(mood, 1), 0), pose(at(mood, 1))]))
   expect(new Set(looks).size).toBe(MOODS.length)
 })
 
@@ -49,6 +49,13 @@ test('stg-14 in a still picture nobody has their eyes shut by chance', () => {
       for (const time of seconds) expect(face(at(mood, time, { blinks: false }), late).eyes).not.toBe('closed')
     }
   }
+})
+
+test('ui-07 with less movement a new turn changes the faces, but no arm and no head', () => {
+  const passing = MOODS.filter((mood) => mood !== 'eliminated' && mood !== 'silenced')
+  const still = passing.map((mood) => JSON.stringify(pose(at(mood, 1, { moves: false }))))
+  expect(new Set(still).size).toBe(1)
+  expect(face(at('thinking', 1, { moves: false }), 0)).not.toEqual(face(at('speaking', 1, { moves: false }), 0))
 })
 
 test('ui-07 nobody moves if the user wants less movement, but faces still change', () => {

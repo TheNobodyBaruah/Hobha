@@ -92,7 +92,10 @@
     {/each}
     {#if talk.turn}
       <!-- The chat already reads it out. -->
-      <div class="bubble" aria-hidden="true" {@attach spoken}>{bubble(talk.turn.text) || '...'}</div>
+      <div class="bubble" aria-hidden="true" {@attach spoken}>
+        <strong>{talk.name({ agent: talk.turn.agent })}</strong>
+        <span>{bubble(talk.turn.text) || '...'}</span>
+      </div>
     {/if}
   </div>
 {/if}
@@ -144,6 +147,15 @@
     border-radius: 0.9rem;
     background: var(--page);
     overflow-wrap: anywhere;
+  }
+
+  /* Says who speaks, but only while the speaker is not in the picture. */
+  .bubble strong {
+    display: none;
+  }
+
+  .bubble:global(.away) strong {
+    display: block;
   }
 
   /* Points down to the speaker. The stage takes it away when the bubble is beside the name. */

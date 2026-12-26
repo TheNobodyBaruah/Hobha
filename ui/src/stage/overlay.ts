@@ -32,16 +32,22 @@ export interface Label {
   width: number
 }
 
+/** Is the speaker not in the picture? Then the bubble has to say who it is. `null`: behind the camera. */
+export const isAway = (name: Label | null, stage: Size): boolean =>
+  name === null || name.x < 0 || name.y < 0 || name.x > stage.width || name.y > stage.height
+
 /** Above the speaker's name, or beside it if there is too little room. It is always whole. */
-export function bubbleSpot(name: Label, bubble: Size, stage: Size): Spot {
+export function bubbleSpot(name: Label | null, bubble: Size, stage: Size): Spot {
   const margin = 8
+  if (!name) return { left: margin, top: margin, tail: null }
   const above = 26
   const inside = (value: number, size: number, all: number) => Math.max(margin, Math.min(all - size - margin, value))
   const left = inside(name.x - bubble.width / 2, bubble.width, stage.width)
   const top = name.y - above - bubble.height
+  if (isAway(name, stage)) return { left, top: inside(top, bubble.height, stage.height), tail: null }
   if (top >= margin) {
     const tail = Math.max(20, Math.min(bubble.width - 20, name.x - left))
-    return { left, top: inside(top, bubble.height, stage.height), tail }
+    return { left, top, tail }
   }
   const away = name.width / 2 + 10
   const beside = name.x < stage.width / 2 ? name.x + away : name.x - away - bubble.width

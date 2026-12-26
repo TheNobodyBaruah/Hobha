@@ -20,7 +20,7 @@ import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
 import { towards, type Who } from './cast'
 import { Creature } from './creature'
 import type { Mood } from './moods'
-import { bubbleSpot, type Label, turnTo } from './overlay'
+import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { room, stools } from './room'
 import { seats, USER_PLACE, type Place } from './seats'
 import { SIMPLE } from './theme'
@@ -280,20 +280,20 @@ export class Stage {
       element.style.zIndex = String(Math.round((1 - point.z) * 10_000)) // the nearest is on top
       const [x, y] = [((point.x + 1) / 2) * width, ((1 - point.y) / 2) * height]
       element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
-      if (id === this.scenery.speaker) this.placeBubble(point.z < 1, { x, y, width: element.offsetWidth })
+      if (id === this.scenery.speaker) this.placeBubble(point.z < 1 ? { x, y, width: element.offsetWidth } : null)
     }
   }
 
-  private placeBubble(seen: boolean, name: Label): void {
+  private placeBubble(name: Label | null): void {
     if (!this.bubble) return
-    const { offsetWidth, offsetHeight, style } = this.bubble
-    const { clientWidth, clientHeight } = this.canvas
-    const bubble = { width: offsetWidth, height: offsetHeight }
-    const { left, top, tail } = bubbleSpot(name, bubble, { width: clientWidth, height: clientHeight })
-    style.visibility = seen ? 'visible' : 'hidden'
+    const { classList, style } = this.bubble
+    const stage = { width: this.canvas.clientWidth, height: this.canvas.clientHeight }
+    classList.toggle('away', isAway(name, stage)) // first, because it makes the bubble higher
+    const bubble = { width: this.bubble.offsetWidth, height: this.bubble.offsetHeight }
+    const { left, top, tail } = bubbleSpot(name, bubble, stage)
     style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`
     style.setProperty('--tail', `${(tail ?? 0).toFixed(1)}px`)
-    this.bubble.classList.toggle('beside', tail === null)
+    classList.toggle('beside', tail === null)
   }
 
   private readonly resize = (): void => {

@@ -20,10 +20,12 @@ Newest first. Each entry says what was decided and why.
 - **Four states cannot happen yet**: using a tool (Phase 5), and firing, hit and silenced or eliminated (Phase 6).
   Their poses and faces are there, and were checked with pictures.
 - **Everything is drawn all the time only while a conversation runs.** Otherwise the stage stops after the last
-  movement. With less movement (UI-07) only faces and light change, and heads do not turn.
+  movement. With less movement (UI-07) only faces and light change: no arm and no head moves for a
+  turn, also not to look at the speaker.
 - **The bubble is a part of the page, not of the 3D picture**, like the names. So its text is sharp, always faces the
-  user, and can never be HTML. It is moved inwards at the edges, goes beside the
-  speaker's name where there is no room above it, and may cover a neighbour for a moment.
+  user, and can never be HTML. It is moved inwards at the edges, goes beside the speaker's name where
+  there is no room above it, and may cover a neighbour for a moment. If the speaker is not in the picture, it says
+  the name.
 - **3D is the first look on Windows and macOS, the flat stage on Linux** (owner's decision, STG-08).
 
 ## 2026-12-26: Themes for the room (planned for M4.7)
