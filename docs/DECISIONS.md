@@ -10,6 +10,7 @@ Newest first. Each entry says what was decided and why.
   only the outline was visible (STG-12).
 - **The user's picture in the chat comes from the model,** like everyone else's. So all drawings of heads are gone, and
   one component shows them all. The model was made from the figure of M4.2. No photo is in the repository.
+- **All nine new designs are approved** (STG-15).
 
 **How it works**
 
@@ -21,6 +22,10 @@ Newest first. Each entry says what was decided and why.
 - **To stay unlike well-known characters** (STG-15): Voltkit has a badger's stripe and a loop of wire, and neither red
   cheeks nor lightning. Dewdrop has an otter's throat and tail, and neither a frill nor the tail of a fish.
 - **A test checks that all eleven have a model.** Without a file, the simple shapes would be used without a word.
+
+**Measured in the real window on Windows** with integrated graphics: 60 frames per second with all eleven figures, at
+1072 x 815 and at 1642 x 1012. The room opened 0.4 seconds after "Start", with all models read. The content security
+policy blocked nothing, and nothing was drawn during a pause. **Not tried:** the 3D room on a Mac, and on Linux.
 
 **No new packages.** 9,850 to 14,882 triangles each, of 15,000 allowed, and 137,642 together. All files: 5.0 MB.
 
