@@ -169,6 +169,32 @@ async fn ui_03_openrouter_says_itself_what_a_reply_cost() {
     }
 }
 
+/// Otherwise a cost limit would go on without noticing that a reply is missing.
+#[tokio::test]
+async fn run_09_a_reply_without_a_count_has_an_unknown_cost() {
+    let nothing = || event(&json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+    let start = json!({ "type": "message_start", "message": {} });
+    let end = json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" } });
+    let claude = ok(&format!("data: {start}\n\ndata: {end}\n\n"));
+    let google = event(&json!({ "candidates": [{ "finishReason": "STOP" }] }));
+    let gemini_model = "gemini-3.5-flash-lite";
+    for (service, model, response, cost) in [
+        (Service::DeepSeek, "deepseek-flash", nothing(), None),
+        (Service::DeepSeek, "deepseek-flash", chat(json!({})), None),
+        (Service::OpenRouter, "any/model", nothing(), None),
+        (Service::OpenAi, "gpt-6.2-sol", openai(json!(null)), None),
+        (Service::Anthropic, "claude-sonnet-5-6", claude, None),
+        (Service::Gemini, gemini_model, google, None),
+        (Service::Gemini, gemini_model, gemini(json!({})), None),
+        // What is free is free, however long it was.
+        (Service::Nvidia, "any/model", nothing(), Some(0)),
+        (Service::Ollama, "llama3.2:3b", chat(json!({})), Some(0)),
+    ] {
+        let usage = usage_of(service, model, response).await;
+        assert_eq!(usage.cost_micros, cost, "{service:?} {model}");
+    }
+}
+
 /// Any service can add fields of its own under the same names. That must not spoil the reply.
 #[tokio::test]
 async fn llm_02_strange_numbers_do_not_spoil_a_reply() {

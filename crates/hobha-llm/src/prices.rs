@@ -64,9 +64,13 @@ pub(crate) fn is_known(service: Service, model: &str) -> bool {
     service == Service::OpenRouter || price(service, model, 0).is_some()
 }
 
-/// In millionths of a dollar.
+/// In millionths of a dollar. `None` if it is not known.
 pub(crate) fn cost(service: Service, model: &str, usage: &Usage) -> Option<u64> {
     let price = price(service, model, usage.input_tokens)?;
+    // Every model reads something, so the service did not count.
+    if usage.input_tokens == 0 && price.input > 0.0 {
+        return None;
+    }
     let special = usage.cached_input_tokens + usage.stored_input_tokens;
     let rest = usage.input_tokens.saturating_sub(special);
     let parts = [

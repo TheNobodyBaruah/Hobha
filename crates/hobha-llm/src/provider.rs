@@ -18,7 +18,7 @@ use crate::sse::SseReader;
 use crate::thinking::{Known, Plan, from_ollama, listed};
 use crate::{
     ApiKey, ChatProvider, ChatRequest, ModelAbilities, ProviderError, ReplyStream, Service,
-    StreamItem, Thinking, chat_completions, generate_content, messages, responses,
+    StreamItem, Thinking, Usage, chat_completions, generate_content, messages, responses,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -318,7 +318,9 @@ impl Provider {
                     }
                 }
             }
-            if let Some(mut usage) = end.usage {
+            // A whole reply without a count still has a cost, even if it is not known (RUN-09).
+            let usage = end.usage.or(end.stopped.as_ref().map(|_| Usage::default()));
+            if let Some(mut usage) = usage {
                 let listed = || prices::cost(self.service, &request.model, &usage);
                 usage.cost_micros = usage.cost_micros.or_else(listed);
                 yield StreamItem::Usage(usage);

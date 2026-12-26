@@ -84,6 +84,7 @@ pub enum StreamItem {
     /// Part of a summary of its thinking, which is all that some providers show (THK-01). Never add
     /// this to a reply's text either.
     SummaryDelta(String),
+    /// Comes with every whole reply, also if the service did not count. Then its cost is `None`.
     Usage(Usage),
     /// Comes before `Done` if the provider needs this reply back as it was. Save it, show it to nobody,
     /// and send it back unchanged in `ChatMessage::reasoning` (THK-04).

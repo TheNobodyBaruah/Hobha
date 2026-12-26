@@ -103,7 +103,6 @@ const exactly = (micros: number): string =>
 /** What the replies have cost. `unknown` names those whose price Hobha does not know (UI-03). */
 export function costSoFar(tokens: number, micros: number, unknown: string[], limit: number | null): string {
   const end = limit === null ? '' : ` (limit ${exactly(limit)})`
-  if (tokens === 0) return `no cost yet${end}`
   const small = micros < 5_000
   const amount = `$${(micros / 1_000_000).toFixed(2)}`
   if (unknown.length > 0) {
@@ -111,6 +110,7 @@ export function costSoFar(tokens: number, micros: number, unknown: string[], lim
     const whose = unknown.length === 1 ? `${unknown[0]}'s price is` : `${unknown.length} prices are`
     return `at least ${amount} (${whose} not known)`
   }
+  if (tokens === 0) return `no cost yet${end}`
   if (micros === 0) return `free so far${end}`
   return (small ? 'less than $0.01' : `about ${amount}`) + end
 }

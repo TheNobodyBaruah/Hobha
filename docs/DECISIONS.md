@@ -28,6 +28,10 @@ Newest first. Each entry says what was decided and why.
   conversations. Those from before M3.4 stay "price not known".
 - **Input that was reused, and input that was stored, are counted apart.** Anthropic leaves both out of its number for
   the input, and the others do not. The adapters turn both into the same.
+- **A whole reply without a count has an unknown cost,** unless its model is free. Otherwise a cost limit would go on
+  without noticing.
+- **The cost limit is checked before each turn, but not again before a new attempt after a failure.** The PRD says "before
+  each model call". The difference is small, because a failed attempt rarely says what it cost.
 - **The amount is an estimate.** A reply that is cancelled or breaks off may be charged for, but Hobha does not learn its
   size.
 
