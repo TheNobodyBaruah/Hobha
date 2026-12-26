@@ -27,7 +27,7 @@ use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
 use crate::saved::{
     add_agent, add_provider, change_agent, change_provider, delete_agent, delete_provider,
-    list_agents, list_providers,
+    list_agents, list_providers, thinking,
 };
 use crate::stream::follow;
 use crate::wire::{
@@ -46,6 +46,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
             "/api/providers/{id}",
             patch(change_provider).delete(delete_provider),
         )
+        .route("/api/providers/{id}/thinking", get(thinking))
         .route("/api/agents", get(list_agents).post(add_agent))
         .route("/api/agents/{id}", patch(change_agent).delete(delete_agent))
         .route("/api/prompt-preview", post(preview))
@@ -112,6 +113,7 @@ async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSess
         system_prompt: agent.system_prompt,
         provider: agent.provider,
         model: agent.model,
+        thinking: agent.thinking,
     });
     Ok(NewSession {
         id: SessionId(Uuid::new_v4()),

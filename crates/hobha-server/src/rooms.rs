@@ -229,6 +229,7 @@ mod tests {
                 system_prompt: String::new(),
                 provider: None,
                 model: "mock".into(),
+                thinking: hobha_domain::Thinking::Usual,
             };
             let new = NewSession {
                 id: SessionId(Uuid::new_v4()),

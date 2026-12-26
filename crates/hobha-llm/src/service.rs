@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Whose models they are. Each service has its own address, and expects requests in one of four formats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Service {
     OpenAi,

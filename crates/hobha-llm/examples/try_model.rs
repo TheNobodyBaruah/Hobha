@@ -10,6 +10,10 @@
 //!     cargo run -p hobha-llm --example try_model anthropic llama3.2:3b http://localhost:11434/v1
 //!
 //! A number after the address is the longest reply allowed, thinking included.
+//!
+//! `--off`, `--low`, `--medium` or `--high` sets how much it should think:
+//!
+//!     cargo run -p hobha-llm --example try_model nvidia nvidia/nemotron-3.5-lightning-30b-a3b --off
 
 use std::env;
 use std::io::{Write, stdout};
@@ -23,7 +27,20 @@ const KEY_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
 
 #[tokio::main]
 async fn main() -> Result<(), ProviderError> {
-    let mut words = env::args().skip(1);
+    let (settings, words): (Vec<_>, Vec<_>) =
+        env::args().skip(1).partition(|word| word.starts_with("--"));
+    let mut words = words.into_iter();
+    let thinking = match settings.first().map(String::as_str) {
+        None => Thinking::Usual,
+        Some("--off") => Thinking::Off,
+        Some("--low") => Thinking::Low,
+        Some("--medium") => Thinking::Medium,
+        Some("--high") => Thinking::High,
+        Some(other) => {
+            println!("There is no {other}. Use --off, --low, --medium or --high.");
+            return Ok(());
+        }
+    };
     let name = words.next().unwrap_or_else(|| "nvidia".into());
     let model = words.next().unwrap_or_else(|| MODEL.into());
     let Ok(service) = serde_json::from_value::<Service>(name.clone().into()) else {
@@ -43,13 +60,14 @@ async fn main() -> Result<(), ProviderError> {
         ChatMessage::new(ChatRole::System, "You love tea. Answer in two sentences."),
         ChatMessage::new(ChatRole::User, "Sam: I think coffee is better than tea."),
     ];
-    let answer = ask(&provider, &model, &messages, limit).await?;
+    println!("What it can do: {:?}", provider.abilities(&model).await);
+    let answer = ask(&provider, &model, &messages, limit, thinking).await?;
     messages.push(answer);
     messages.push(ChatMessage::new(
         ChatRole::User,
         "Sam: Which tea do you mean?",
     ));
-    ask(&provider, &model, &messages, limit).await?;
+    ask(&provider, &model, &messages, limit, thinking).await?;
     Ok(())
 }
 
@@ -78,11 +96,12 @@ async fn ask(
     model: &str,
     messages: &[ChatMessage],
     limit: Option<u32>,
+    thinking: Thinking,
 ) -> Result<ChatMessage, ProviderError> {
     let mut reply = provider.stream(ChatRequest {
         model: model.into(),
         messages: messages.to_vec(),
-        reasoning_effort: None,
+        thinking,
         max_output_tokens: limit.or(Some(4000)),
     });
     let start = Instant::now();

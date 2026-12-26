@@ -13,11 +13,11 @@ use futures::StreamExt;
 use hobha_context::build_prompt;
 use hobha_domain::{
     AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seq,
-    SessionStatus, Setting, Settings, SetupRefused, Thought, TimeLimit, control, enough_speakers,
-    interruption,
+    SessionStatus, Setting, Settings, SetupRefused, Thinking, Thought, TimeLimit, control,
+    enough_speakers, interruption,
 };
 use hobha_llm::{ChatRequest, StopReason, Usage};
-use hobha_store::StoreError;
+use hobha_store::{NewAgent, StoreError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -465,7 +465,8 @@ impl Actor {
             | Setting::TurnLimit(None)
             | Setting::LastSpeakerSeconds(_)
             | Setting::FloorPolicy(_)
-            | Setting::WaitingCounts(_) => {}
+            | Setting::WaitingCounts(_)
+            | Setting::ThinkingOffAll(_) => {}
         }
         self.log
             .record(EventPayload::SettingChanged(setting))
@@ -578,11 +579,19 @@ impl Actor {
     fn request(&self, agent: AgentId) -> ChatRequest {
         let log = &self.log;
         let settings: &Settings = &log.progress.settings;
+        let own = self.setup_of(agent).map(|agent| agent.thinking);
         ChatRequest {
             model: self.model(agent),
             messages: build_prompt(&log.setup, settings, &log.session, &log.events, agent),
-            // Until M3.2 no model's abilities are known, so nothing is sent (THK-07).
-            reasoning_effort: None,
+            // Read again for each turn, so a change counts from the next one on (THK-05).
+            thinking: match own.unwrap_or_default() {
+                _ if settings.thinking_off_all => hobha_llm::Thinking::Off,
+                Thinking::Usual => hobha_llm::Thinking::Usual,
+                Thinking::Off => hobha_llm::Thinking::Off,
+                Thinking::Low => hobha_llm::Thinking::Low,
+                Thinking::Medium => hobha_llm::Thinking::Medium,
+                Thinking::High => hobha_llm::Thinking::High,
+            },
             // Thinking would count towards it, so a short limit could leave no answer. The prompt
             // asks for short turns instead.
             max_output_tokens: None,
@@ -590,9 +599,13 @@ impl Actor {
     }
 
     fn model(&self, agent: AgentId) -> String {
+        let setup = self.setup_of(agent);
+        setup.map_or_else(String::new, |agent| agent.model.clone())
+    }
+
+    fn setup_of(&self, agent: AgentId) -> Option<&NewAgent> {
         let mut agents = self.log.setup.agents.iter();
-        let found = agents.find(|other| other.id == agent);
-        found.map_or_else(String::new, |agent| agent.model.clone())
+        agents.find(|other| other.id == agent)
     }
 }
 

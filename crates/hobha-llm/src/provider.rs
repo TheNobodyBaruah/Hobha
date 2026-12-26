@@ -1,4 +1,6 @@
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_stream::try_stream;
@@ -6,19 +8,23 @@ use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url};
-use serde_json::Value;
+use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use crate::reader::{End, Reader, keep};
 use crate::service::Format;
 use crate::sse::SseReader;
+use crate::thinking::{Known, Plan, from_ollama, listed};
 use crate::{
-    ApiKey, ChatProvider, ChatRequest, ProviderError, ReplyStream, Service, StreamItem,
-    chat_completions, generate_content, messages, responses,
+    ApiKey, ChatProvider, ChatRequest, ModelAbilities, ProviderError, ReplyStream, Service,
+    StreamItem, Thinking, chat_completions, generate_content, messages, responses,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest silence allowed. A busy provider may take a while before the first word.
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long Ollama may take to say what a model can do. It only has to read a file.
+const ABOUT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Enough of a provider's error message to understand it.
 const ERROR_LENGTH: usize = 500;
 
@@ -31,6 +37,8 @@ pub struct Provider {
     address: Url,
     key: Option<ApiKey>,
     silence_limit: Duration,
+    /// OpenAI refused to show summaries to this user. Every copy of this provider knows it.
+    no_summaries: Arc<AtomicBool>,
 }
 
 /// The part of a provider's address that stays the same. Its documentation often shows the whole address,
@@ -90,32 +98,64 @@ impl Provider {
             address,
             key,
             silence_limit,
+            no_summaries: Arc::default(),
         })
     }
 
+    /// What this model can do about its thinking. Only Ollama is asked. For all others it is in a file, so
+    /// no key is needed for this.
+    pub async fn abilities(&self, model: &str) -> ModelAbilities {
+        ModelAbilities::new(self.known(model).await.as_ref())
+    }
+
+    async fn known(&self, model: &str) -> Option<Known> {
+        if self.service != Service::Ollama {
+            return listed(self.service, model).cloned();
+        }
+        let mut url = self.address.clone();
+        url.path_segments_mut().ok()?.pop().extend(["api", "show"]);
+        let ask = async {
+            let answer = self.send(url, &json!({ "model": model })).await.ok()?;
+            from_ollama(&answer.json().await.ok()?)
+        };
+        timeout(ABOUT_TIMEOUT, ask).await.ok()?
+    }
+
+    async fn plan(&self, request: &ChatRequest) -> Plan {
+        if self.service == Service::Ollama && request.thinking == Thinking::Usual {
+            return Plan::default(); // no need to ask
+        }
+        let known = self.known(&request.model).await;
+        let mut plan = Plan::new(known.as_ref(), request.thinking);
+        if self.no_summaries.load(Ordering::Relaxed) {
+            plan.summary = false;
+        }
+        plan
+    }
+
     /// Where to send a request, what to send, and who can read the answer.
-    fn prepare(&self, request: &ChatRequest) -> (Url, Value, Box<dyn Reader>) {
+    fn prepare(&self, request: &ChatRequest, plan: &Plan) -> (Url, Value, Box<dyn Reader>) {
         match self.service.format() {
             Format::Responses => (
                 self.url(&["responses"]),
-                responses::body(request),
+                responses::body(request, plan),
                 Box::new(responses::Reply::default()),
             ),
             Format::Messages => (
                 self.url(&["messages"]),
-                messages::body(request),
+                messages::body(request, plan),
                 Box::new(messages::Reply::default()),
             ),
             Format::GenerateContent => {
                 let model = request.model.trim_start_matches("models/");
                 let mut url = self.url(&["models", &format!("{model}:streamGenerateContent")]);
                 url.set_query(Some("alt=sse"));
-                let body = generate_content::body(request);
+                let body = generate_content::body(request, plan);
                 (url, body, Box::new(generate_content::Reply::default()))
             }
             Format::ChatCompletions => (
                 self.url(&["chat", "completions"]),
-                chat_completions::body(request, self.service),
+                chat_completions::body(request, self.service, plan),
                 Box::new(chat_completions::Reply::new(self.service, &request.model)),
             ),
         }
@@ -186,6 +226,15 @@ impl Provider {
         })
     }
 
+    /// OpenAI shows summaries of some models only to organizations that it has verified. The answer itself is
+    /// not affected, so it is worth asking again without one.
+    fn refuses_summaries(&self, response: &Result<Response, ProviderError>) -> bool {
+        let Err(ProviderError::Refused { message, .. }) = response else {
+            return false;
+        };
+        self.service == Service::OpenAi && message.contains("summar")
+    }
+
     /// Makes text from the provider safe to show: without the key, and not too long.
     fn readable(&self, error: ProviderError) -> ProviderError {
         let tidy = |text: String| -> String {
@@ -212,8 +261,16 @@ impl Provider {
     fn receive(self, request: ChatRequest) -> ReplyStream {
         // `yield` hands one item to whoever reads the stream, and waits until the next one is wanted.
         let items = try_stream! {
-            let (url, body, mut reader) = self.prepare(&request);
-            let mut pieces = self.send(url, &body).await?.bytes_stream();
+            let mut plan = self.plan(&request).await;
+            let (url, body, mut reader) = self.prepare(&request, &plan);
+            let mut response = self.send(url.clone(), &body).await;
+            if plan.summary && self.refuses_summaries(&response) {
+                self.no_summaries.store(true, Ordering::Relaxed);
+                plan.summary = false;
+                let (_, body, _) = self.prepare(&request, &plan);
+                response = self.send(url, &body).await;
+            }
+            let mut pieces = response?.bytes_stream();
             let mut lines = SseReader::default();
             let mut end = End::default();
             'reply: while let Some(piece) = pieces.next().await {

@@ -1,20 +1,45 @@
 <!-- What an agent is: used for new conversations and for saved agents (AGT-01). -->
 <script lang="ts">
+  import type { Api } from '../api'
   import { AVATARS, avatarName } from '../draft'
   import type { Avatar } from '../generated/Avatar'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgentRequest } from '../generated/SavedAgentRequest'
+  import type { ThinkingView } from '../generated/ThinkingView'
+  import { thinkingChoices, thinkingNote } from '../thinking'
   import Creature from './Creature.svelte'
 
   interface Props {
+    api: Api
     agent: SavedAgentRequest
     providers: ProviderView[]
     /** Avatars of the other agents in the same conversation (AGT-03). */
     taken?: Avatar[]
+    /** Is thinking off for everyone in this conversation (THK-05)? */
+    offForAll?: boolean
   }
-  let { agent = $bindable(), providers, taken = [] }: Props = $props()
+  let { api, agent = $bindable(), providers, taken = [], offForAll = false }: Props = $props()
 
   const group = $props.id()
+
+  let model = $state<ThinkingView | null>(null)
+  const which = $derived({ provider: agent.provider, name: agent.model.trim() })
+  $effect(() => {
+    const { provider, name } = which
+    model = null
+    if (!provider || !name) return
+    let current = true
+    // Not after every letter. Without an answer the form works as well, only without the notice.
+    const timer = setTimeout(async () => {
+      const answer = await api.thinking(provider, name).catch(() => null)
+      if (current) model = answer ?? null
+    }, 400)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  })
+  const note = $derived(thinkingNote(model, agent.thinking, offForAll))
 </script>
 
 <fieldset>
@@ -54,6 +79,17 @@
     <input bind:value={agent.model} placeholder="thinkingmachines/inkling-2-small" spellcheck="false" />
   </label>
 </div>
+<div class="thinking">
+  <label class="field">
+    Thinking
+    <select bind:value={agent.thinking}>
+      {#each thinkingChoices(model, agent.thinking) as { value, label } (value)}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+  </label>
+  <p class="soft" role="status">{note}</p>
+</div>
 <label class="field">
   Who it is
   <textarea bind:value={agent.system_prompt} placeholder="You are Sam, a calm tea farmer who loves small rituals."></textarea>
@@ -63,6 +99,11 @@
   .creatures {
     display: flex;
     flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .thinking {
+    display: grid;
     gap: 0.25rem;
   }
 

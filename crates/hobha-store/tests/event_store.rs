@@ -280,6 +280,8 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
     let mut new = draft(3);
     new.agents[1].role = Role::Moderator;
     new.agents[2].name = "Riya 🍵".into();
+    new.agents[1].thinking = Thinking::Off;
+    new.agents[2].thinking = Thinking::High;
     new.user_name = Some("Asha 🍵".into());
     let limits = [
         None,
@@ -298,6 +300,7 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
             last_speaker_seconds: 90,
             floor_policy: FloorPolicy::UserPicks,
             waiting_counts: false,
+            thinking_off_all: time_limit.is_some(),
         };
         store.create(&new).await.unwrap();
         // A later change is an event. The setup keeps what the conversation began with.
@@ -534,6 +537,7 @@ fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
         system_prompt: "You like tea.\n".into(),
         provider,
         model: "some/model".into(),
+        thinking: Thinking::Low,
     }
 }
 
@@ -591,6 +595,7 @@ async fn prd_8_saved_agents_can_be_changed_and_deleted(store: Store) {
         system_prompt: String::new(),
         provider: Some(ollama.id),
         model: "other".into(),
+        thinking: Thinking::Usual,
     };
     store.change_agent(&sam).await.unwrap();
     assert_eq!(store.agents().await.unwrap(), [sam.clone(), riya.clone()]);

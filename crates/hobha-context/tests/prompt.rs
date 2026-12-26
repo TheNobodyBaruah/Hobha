@@ -36,6 +36,7 @@ impl Table {
             system_prompt: format!("  You are {name}'s biggest fan.\n"),
             provider: None,
             model: "mock".into(),
+            thinking: Thinking::Usual,
         });
         let setup = NewSession {
             id: SessionId(Uuid::from_u128(100)),

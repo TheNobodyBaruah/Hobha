@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::{
-    AgentId, Avatar, FloorPolicy, Role, SessionId, SessionKind, Settings, TimeLimit, one_line,
+    AgentId, Avatar, FloorPolicy, Role, SessionId, SessionKind, Settings, Thinking, TimeLimit,
+    one_line,
 };
 use hobha_llm::{ApiKey, ChatProvider, Provider as Model, Service};
 use hobha_orchestrator::{Clock, Providers, SystemClock};
@@ -33,6 +34,8 @@ pub struct Plan {
     user_picks: bool,
     minutes: Option<f64>,
     waiting_counts: Option<bool>,
+    #[serde(default)]
+    thinking_off_all: bool,
     turns: Option<u32>,
     last_speaker_seconds: Option<u32>,
     #[serde(default)]
@@ -59,6 +62,9 @@ struct Agent {
     provider: String,
     #[serde(default)]
     model: String,
+    /// `off`, `low`, `medium` or `high`. Without it, the model does what it usually does.
+    #[serde(default)]
+    thinking: Thinking,
 }
 
 impl Plan {
@@ -102,6 +108,7 @@ impl Plan {
                 system_prompt: agent.prompt.clone(),
                 provider: None, // the file says how to reach it
                 model: agent.model.clone(),
+                thinking: agent.thinking,
             }
         });
         let usual = Settings::default();
@@ -126,6 +133,7 @@ impl Plan {
                     FloorPolicy::RoundRobin
                 },
                 waiting_counts: self.waiting_counts.unwrap_or(usual.waiting_counts),
+                thinking_off_all: self.thinking_off_all,
             },
             agents: agents.collect(),
             at: SystemClock.now(),

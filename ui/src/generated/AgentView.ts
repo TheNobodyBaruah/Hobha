@@ -3,5 +3,10 @@ import type { AgentId } from "./AgentId";
 import type { AgentState } from "./AgentState";
 import type { Avatar } from "./Avatar";
 import type { Role } from "./Role";
+import type { Thinking } from "./Thinking";
 
-export type AgentView = { id: AgentId, role: Role, name: string, avatar: Avatar, system_prompt: string, provider: string | null, model: string, state: AgentState, };
+export type AgentView = { id: AgentId, role: Role, name: string, avatar: Avatar, system_prompt: string, provider: string | null, model: string, 
+/**
+ * Its own setting, which "off for all" does not change.
+ */
+thinking: Thinking, state: AgentState, };

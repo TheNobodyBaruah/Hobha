@@ -19,6 +19,7 @@ fn prd_10_the_typescript_types_are_written() {
     ProviderView::export_all(&config).unwrap();
     SavedAgentRequest::export_all(&config).unwrap();
     SavedAgent::export_all(&config).unwrap();
+    ThinkingView::export_all(&config).unwrap();
     PromptPreview::export_all(&config).unwrap();
     SayRequest::export_all(&config).unwrap();
     PickRequest::export_all(&config).unwrap();

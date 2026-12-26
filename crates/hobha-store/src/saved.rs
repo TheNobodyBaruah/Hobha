@@ -1,7 +1,7 @@
 //! What the user saves to use again: providers and agents.
 
 use async_trait::async_trait;
-use hobha_domain::Avatar;
+use hobha_domain::{Avatar, Thinking};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -63,4 +63,5 @@ pub struct SavedAgent {
     pub system_prompt: String,
     pub provider: Option<Uuid>,
     pub model: String,
+    pub thinking: Thinking,
 }

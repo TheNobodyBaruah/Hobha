@@ -32,6 +32,22 @@ pub async fn serve(response: String, size: usize) -> (String, JoinHandle<String>
     (address, server)
 }
 
+/// Answers one request after another, each with the next of these. Gives back what it was sent.
+pub async fn serve_each(responses: Vec<String>) -> (String, JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for response in responses {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            requests.push(read_request(&mut connection).await);
+            connection.write_all(response.as_bytes()).await.unwrap();
+        }
+        requests
+    });
+    (address, server)
+}
+
 pub async fn read_request(connection: &mut TcpStream) -> String {
     let mut request = Vec::new();
     loop {
@@ -109,7 +125,7 @@ pub fn request(model: &str) -> ChatRequest {
             ChatMessage::new(ChatRole::Assistant, "Good morning."),
             ChatMessage::new(ChatRole::User, "Tea or coffee?"),
         ],
-        reasoning_effort: None,
+        thinking: Thinking::Usual,
         max_output_tokens: None,
     }
 }

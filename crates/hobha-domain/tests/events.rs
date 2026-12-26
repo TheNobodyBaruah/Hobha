@@ -298,6 +298,10 @@ fn run_07_settings_are_stored_by_name() {
             json!({ "name": "waiting_counts", "value": false }),
         ),
         (
+            Setting::ThinkingOffAll(true),
+            json!({ "name": "thinking_off_all", "value": true }),
+        ),
+        (
             Setting::UserTakesPart(true),
             json!({ "name": "user_takes_part", "value": true }),
         ),

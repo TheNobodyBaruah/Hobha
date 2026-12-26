@@ -3,11 +3,12 @@
 use serde_json::{Value, json};
 
 use crate::reader::{End, Reader, kept, parse, problem, take};
+use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
 const SIGNATURE: &str = "thoughtSignature";
 
-pub(crate) fn body(request: &ChatRequest) -> Value {
+pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut contents = Vec::new();
     for message in &request.messages {
@@ -28,8 +29,11 @@ pub(crate) fn body(request: &ChatRequest) -> Value {
     if !system.is_empty() {
         body["systemInstruction"] = json!({ "parts": system });
     }
-    if let Some(effort) = &request.reasoning_effort {
-        body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": effort });
+    if let Some(Setting::Effort(level)) = &plan.setting {
+        body["generationConfig"]["thinkingConfig"]["thinkingLevel"] = json!(level);
+    }
+    if plan.summary {
+        body["generationConfig"]["thinkingConfig"]["includeThoughts"] = json!(true);
     }
     if let Some(limit) = request.max_output_tokens {
         body["generationConfig"]["maxOutputTokens"] = json!(limit);

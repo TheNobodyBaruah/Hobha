@@ -23,7 +23,7 @@ fn request() -> ChatRequest {
             ChatMessage::new(ChatRole::Assistant, "Hello."),
             ChatMessage::new(ChatRole::User, "Tea or coffee?"),
         ],
-        reasoning_effort: None,
+        thinking: Thinking::Usual,
         max_output_tokens: None,
     }
 }
@@ -92,17 +92,14 @@ async fn llm_02_the_request_has_the_right_shape() {
 }
 
 #[tokio::test]
-async fn thk_05_a_thinking_setting_is_sent_when_asked_for() {
+async fn llm_02_the_longest_reply_is_sent_when_asked_for() {
     let (address, server) = serve(ok(REPLY), 4096).await;
     let request = ChatRequest {
-        reasoning_effort: Some("none".into()),
         max_output_tokens: Some(500),
         ..request()
     };
     ask(&address, request).await;
-    let sent = server.await.unwrap();
-    assert!(sent.contains(r#""reasoning_effort":"none""#));
-    assert!(sent.contains(r#""max_tokens":500"#));
+    assert!(server.await.unwrap().contains(r#""max_tokens":500"#));
 }
 
 /// It was reached, so the user should not go looking for a wrong address or a broken network.

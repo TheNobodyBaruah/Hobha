@@ -28,7 +28,7 @@
   }
 
   const add = () =>
-    (form = { name: '', avatar: 'emberling', system_prompt: '', provider: providers[0]?.id ?? null, model: '' })
+    (form = { name: '', avatar: 'emberling', system_prompt: '', provider: providers[0]?.id ?? null, model: '', thinking: 'default' })
 
   function save(event: SubmitEvent) {
     event.preventDefault()
@@ -58,7 +58,7 @@
 
   {#if form}
     <form class="card" onsubmit={save}>
-      <AgentFields bind:agent={form} {providers} />
+      <AgentFields {api} bind:agent={form} {providers} />
       <div class="row">
         <button class="main">Save agent</button>
         <button type="button" onclick={() => (form = null)}>Cancel</button>

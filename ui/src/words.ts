@@ -103,6 +103,10 @@ export function settingChanged(setting: Setting): string {
       return setting.value === 'user_picks' ? 'You now pick each speaker.' : 'Everyone now speaks in turn.'
     case 'waiting_counts':
       return `Time spent waiting for you ${setting.value ? 'now counts' : 'no longer counts'}.`
+    case 'thinking_off_all':
+      return setting.value
+        ? 'Thinking is now off for all agents, from their next turn on.'
+        : 'Each agent now thinks as it was set up to, from its next turn on.'
   }
 }
 

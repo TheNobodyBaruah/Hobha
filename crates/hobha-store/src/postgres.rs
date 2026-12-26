@@ -58,8 +58,9 @@ impl EventStore for PgStore {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO sessions
-               (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+               (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
+                thinking_off_all)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
@@ -76,6 +77,7 @@ impl EventStore for PgStore {
             "waiting_counts": new.settings.waiting_counts,
             "user_name": new.user_name,
         }))
+        .bind(new.settings.thinking_off_all)
         .execute(&mut *tx)
         .await
         .map_err(|error| match constraint(&error) {
@@ -85,8 +87,9 @@ impl EventStore for PgStore {
         for (seat, agent) in (0_i16..).zip(&new.agents) {
             sqlx::query(
                 "INSERT INTO session_agents
-                   (id, session_id, seat, role, name, avatar_id, system_prompt, provider_id, model)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                   (id, session_id, seat, role, name, avatar_id, system_prompt, provider_id, model,
+                    thinking)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(agent.id.0)
             .bind(new.id.0)
@@ -97,6 +100,7 @@ impl EventStore for PgStore {
             .bind(&agent.system_prompt)
             .bind(agent.provider)
             .bind(&agent.model)
+            .bind(to_text(&agent.thinking)?)
             .execute(&mut *tx)
             .await
             .map_err(no_provider)?;
@@ -174,7 +178,8 @@ impl EventStore for PgStore {
     async fn setup(&self, id: SessionId) -> Result<NewSession, StoreError> {
         // None of this changes after the conversation is created, so two separate reads agree.
         let row = sqlx::query(
-            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings
+            "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
+                    thinking_off_all
              FROM sessions WHERE id = $1",
         )
         .bind(id.0)
@@ -190,12 +195,13 @@ impl EventStore for PgStore {
         let settings = Settings {
             user_takes_part: row.try_get("user_takes_part")?,
             floor_policy: from_text(row.try_get("floor_policy")?)?,
+            thinking_off_all: row.try_get("thinking_off_all")?,
             ..serde_json::from_value(saved)?
         };
 
         let mut agents = Vec::new();
         let rows = sqlx::query(
-            "SELECT id, role, name, avatar_id, system_prompt, provider_id, model
+            "SELECT id, role, name, avatar_id, system_prompt, provider_id, model, thinking
              FROM session_agents WHERE session_id = $1 ORDER BY seat",
         )
         .bind(id.0)
@@ -210,6 +216,7 @@ impl EventStore for PgStore {
                 system_prompt: agent.try_get("system_prompt")?,
                 provider: agent.try_get("provider_id")?,
                 model: agent.try_get("model")?,
+                thinking: from_text(agent.try_get("thinking")?)?,
             });
         }
         Ok(NewSession {
@@ -361,7 +368,7 @@ impl SavedItems for PgStore {
 
     async fn agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, name, avatar_id, system_prompt, provider_id, model
+            "SELECT id, name, avatar_id, system_prompt, provider_id, model, thinking
              FROM agents ORDER BY lower(name), id",
         )
         .fetch_all(&self.pool)
@@ -375,6 +382,7 @@ impl SavedItems for PgStore {
                 system_prompt: row.try_get("system_prompt")?,
                 provider: row.try_get("provider_id")?,
                 model: row.try_get("model")?,
+                thinking: from_text(row.try_get("thinking")?)?,
             });
         }
         Ok(agents)
@@ -382,8 +390,8 @@ impl SavedItems for PgStore {
 
     async fn add_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model, thinking)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(agent.id)
         .bind(&agent.name)
@@ -391,6 +399,7 @@ impl SavedItems for PgStore {
         .bind(&agent.system_prompt)
         .bind(agent.provider)
         .bind(&agent.model)
+        .bind(to_text(&agent.thinking)?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -400,7 +409,7 @@ impl SavedItems for PgStore {
     async fn change_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         let result = sqlx::query(
             "UPDATE agents SET name = $2, avatar_id = $3, system_prompt = $4, provider_id = $5,
-               model = $6, updated_at = now()
+               model = $6, thinking = $7, updated_at = now()
              WHERE id = $1",
         )
         .bind(agent.id)
@@ -409,6 +418,7 @@ impl SavedItems for PgStore {
         .bind(&agent.system_prompt)
         .bind(agent.provider)
         .bind(&agent.model)
+        .bind(to_text(&agent.thinking)?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;

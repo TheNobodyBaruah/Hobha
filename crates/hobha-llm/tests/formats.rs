@@ -174,24 +174,22 @@ async fn llm_02_gemini_is_asked_in_its_own_format() {
 }
 
 #[tokio::test]
-async fn thk_05_settings_are_sent_when_asked_for() {
-    let request = |effort: &str| ChatRequest {
-        reasoning_effort: Some(effort.into()),
+async fn llm_02_the_longest_reply_is_sent_when_asked_for() {
+    let request = || ChatRequest {
         max_output_tokens: Some(500),
         ..request("m")
     };
-    let openai = sent_to(Service::OpenAi, request("low")).await;
-    assert_eq!(openai["reasoning"], json!({ "effort": "low" }));
+    let openai = sent_to(Service::OpenAi, request()).await;
     assert_eq!(openai["max_output_tokens"], 500);
-    let anthropic = sent_to(Service::Anthropic, request("low")).await;
-    assert_eq!(anthropic["output_config"], json!({ "effort": "low" }));
-    assert_eq!(anthropic["max_tokens"], 500);
-    let off = sent_to(Service::Anthropic, request("none")).await;
-    assert_eq!(off["thinking"], json!({ "type": "disabled" }));
-    assert_eq!(off["output_config"], Value::Null);
-    let gemini = sent_to(Service::Gemini, request("low")).await;
-    let expected = json!({ "thinkingConfig": { "thinkingLevel": "low" }, "maxOutputTokens": 500 });
-    assert_eq!(gemini["generationConfig"], expected);
+    assert_eq!(
+        sent_to(Service::Anthropic, request()).await["max_tokens"],
+        500
+    );
+    let gemini = sent_to(Service::Gemini, request()).await;
+    assert_eq!(
+        gemini["generationConfig"],
+        json!({ "maxOutputTokens": 500 })
+    );
 }
 
 /// Exactly as it was received, because these services check it.

@@ -69,6 +69,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         system_prompt: format!("You are {}.", NAMES[n]),
         provider: None,
         model: "mock".into(),
+        thinking: Thinking::Usual,
     });
     NewSession {
         id: SessionId(Uuid::from_u128(1000 + number)),

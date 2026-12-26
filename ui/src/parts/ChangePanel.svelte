@@ -1,13 +1,23 @@
 <!-- What can be changed while a conversation runs or is paused (CONV-05, RUN-02, RUN-07, RUN-09). -->
 <script lang="ts">
+  import type { Api } from '../api'
   import { toForm, toLimits } from '../draft'
+  import type { AgentView } from '../generated/AgentView'
   import type { Setting } from '../generated/Setting'
   import type { Settings } from '../generated/Settings'
+  import type { ThinkingView } from '../generated/ThinkingView'
   import type { Talk } from '../talk.svelte'
+  import { thinkingNote } from '../thinking'
   import { clock } from '../words'
   import LimitFields from './LimitFields.svelte'
 
-  let { talk, settings, onclose }: { talk: Talk; settings: Settings; onclose: () => void } = $props()
+  interface Props {
+    api: Api
+    talk: Talk
+    settings: Settings
+    onclose: () => void
+  }
+  let { api, talk, settings, onclose }: Props = $props()
 
   // The form starts with what is true now. Later changes must not overwrite what the user fills in.
   // svelte-ignore state_referenced_locally
@@ -16,10 +26,27 @@
   let limits = $state(toForm(before))
   let takesPart = $state(before.user_takes_part)
   let floor = $state(before.floor_policy)
+  let thinkingOff = $state(before.thinking_off_all)
   let wrong = $state('')
   let busy = $state(false)
   // svelte-ignore state_referenced_locally
   const soFar = `In all. It has been running for ${clock(talk.elapsed(Date.now()))}.`
+
+  /** What each agent's model can do about its thinking, as soon as Hobha has said so. */
+  const models = $state<Record<string, ThinkingView>>({})
+  async function askAbout({ id, provider, model }: AgentView) {
+    if (!provider) return
+    // Without an answer there is only no notice.
+    const answer = await api.thinking(provider, model).catch(() => null)
+    if (answer) models[id] = answer
+  }
+  const askAboutAll = () => talk.session?.agents.forEach((agent) => void askAbout(agent))
+  askAboutAll()
+  const notes = $derived(
+    (talk.session?.agents ?? [])
+      .map(({ id, name, thinking }) => ({ id, name, note: thinkingNote(models[id] ?? null, thinking, thinkingOff) }))
+      .filter(({ note }) => note),
+  )
 
   async function save(event: SubmitEvent) {
     event.preventDefault()
@@ -39,6 +66,7 @@
     }
     if (floor !== before.floor_policy) changes.push({ name: 'floor_policy', value: floor })
     if (takesPart !== before.user_takes_part) changes.push({ name: 'user_takes_part', value: takesPart })
+    if (thinkingOff !== before.thinking_off_all) changes.push({ name: 'thinking_off_all', value: thinkingOff })
     busy = true
     for (const change of changes) {
       if (!(await talk.change(change))) {
@@ -63,6 +91,11 @@
       <legend>Who speaks next</legend>
       <label><input type="radio" bind:group={floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={floor} value="user_picks" /> I pick each speaker</label>
+    </fieldset>
+    <fieldset>
+      <legend>Thinking</legend>
+      <label><input type="checkbox" bind:checked={thinkingOff} /> Off for all agents, from their next turn on</label>
+      {#each notes as { id, name, note } (id)}<p class="soft">{name}: {note}</p>{/each}
     </fieldset>
   </div>
   <LimitFields bind:limits hint={soFar} />
