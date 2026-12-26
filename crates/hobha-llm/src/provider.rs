@@ -116,7 +116,7 @@ impl Provider {
             Format::ChatCompletions => (
                 self.url(&["chat", "completions"]),
                 chat_completions::body(request, self.service),
-                Box::new(chat_completions::Reply::new(self.service)),
+                Box::new(chat_completions::Reply::new(self.service, &request.model)),
             ),
         }
     }

@@ -267,6 +267,37 @@ async fn thk_01_thoughts_are_found_under_either_name() {
     }
 }
 
+/// OpenRouter passes on what other companies show, and some of them show only summaries.
+#[tokio::test]
+async fn thk_01_openrouter_summaries_are_not_called_raw() {
+    let body = |kind: &str| {
+        let details = json!([{ "type": kind, "text": "Hmm." }]);
+        let delta = json!({ "reasoning": "Hmm.", "reasoning_details": details });
+        let thinks = json!({ "choices": [{ "delta": delta }] });
+        let answers =
+            json!({ "choices": [{ "delta": { "content": "Tea" }, "finish_reason": "stop" }] });
+        ok(&format!("data: {thinks}\n\ndata: {answers}\n\n"))
+    };
+    for (model, kind, summary) in [
+        ("deepseek/some-model", "reasoning.text", false),
+        ("openai/some-model", "reasoning.summary", true),
+        // These companies never show the thinking itself, whatever it is called here.
+        ("anthropic/claude-x", "reasoning.text", true),
+        ("~anthropic/claude-latest", "reasoning.text", true),
+        ("google/gemini-x", "reasoning.text", true),
+        ("google/gemma-x", "reasoning.text", false),
+    ] {
+        let request = common::request(model);
+        let (items, _) = common::talk(Service::OpenRouter, body(kind), request).await;
+        let expected = if summary {
+            StreamItem::SummaryDelta("Hmm.".into())
+        } else {
+            StreamItem::ThoughtDelta("Hmm.".into())
+        };
+        assert_eq!(items[0], Ok(expected), "{model}");
+    }
+}
+
 /// Each of these wants its thinking back in another field, and the rest do not want it at all.
 #[tokio::test]
 async fn thk_04_each_service_gets_its_thinking_back_as_it_was() {

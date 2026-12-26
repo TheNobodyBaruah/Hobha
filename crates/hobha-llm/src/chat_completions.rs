@@ -15,6 +15,13 @@ fn field_to_keep(service: Service) -> Option<&'static str> {
     }
 }
 
+/// OpenRouter offers the models of many companies. These never show the thinking itself, only summaries.
+fn shows_only_summaries(service: Service, model: &str) -> bool {
+    let model = model.trim_start_matches('~');
+    let company = model.starts_with("anthropic/") || model.starts_with("google/gemini");
+    service == Service::OpenRouter && company
+}
+
 pub(crate) fn body(request: &ChatRequest, service: Service) -> Value {
     let messages = request.messages.iter().map(|message| {
         if let Some(reply) = kept(message, service, &request.model) {
@@ -44,15 +51,17 @@ pub(crate) fn body(request: &ChatRequest, service: Service) -> Value {
 
 pub(crate) struct Reply {
     to_keep: Option<&'static str>,
+    only_summaries: bool,
     text: String,
     thought: String,
     details: Vec<Value>,
 }
 
 impl Reply {
-    pub fn new(service: Service) -> Reply {
+    pub fn new(service: Service, model: &str) -> Reply {
         Reply {
             to_keep: field_to_keep(service),
+            only_summaries: shows_only_summaries(service, model),
             text: String::new(),
             thought: String::new(),
             details: Vec::new(),
@@ -104,17 +113,23 @@ impl Reader for Reply {
         let mut items = Vec::new();
         for choice in chunk.choices {
             let delta = choice.delta;
+            let details = delta.reasoning_details.unwrap_or_default();
+            let marked = |detail: &Value| detail["type"] == "reasoning.summary";
+            let is_summary = self.only_summaries || details.iter().any(marked);
             let thought = delta.reasoning_content.filter(|text| !text.is_empty());
             if let Some(thought) = thought.or(delta.reasoning) {
                 self.thought.push_str(&thought);
-                items.push(StreamItem::ThoughtDelta(thought));
+                items.push(if is_summary {
+                    StreamItem::SummaryDelta(thought)
+                } else {
+                    StreamItem::ThoughtDelta(thought)
+                });
             }
             if let Some(text) = delta.content {
                 self.text.push_str(&text);
                 items.push(StreamItem::TextDelta(text));
             }
-            self.details
-                .extend(delta.reasoning_details.unwrap_or_default());
+            self.details.extend(details);
             if let Some(reason) = choice.finish_reason {
                 end.stopped = Some(match reason.as_str() {
                     "stop" => StopReason::Finished,

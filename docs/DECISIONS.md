@@ -22,7 +22,8 @@ Newest first. Each entry says what was decided and why.
 - **A reply is kept whole and exactly as it arrived,** not only its thinking. OpenAI and Google want it like that.
   It is marked with its service and model, and no other model is ever sent it.
 - **A summary is not the thinking itself** (THK-01). They are different kinds of item, because Hobha saved every
-  thought as "Raw", and saved events never change.
+  thought as "Raw", and saved events never change. OpenRouter marks most summaries. Claude and Gemini
+  models show nothing else, so there they always count as summaries.
 - **Thoughts are read from `reasoning_content` and from `reasoning`,** which Ollama and OpenRouter use.
 - **Anthropic wants a limit for every reply,** thinking included. Hobha sends 32,000 tokens; every model
   Anthropic offers allows at least 64,000.
@@ -32,8 +33,9 @@ Newest first. Each entry says what was decided and why.
   cannot be sent elsewhere. Providers saved before stay as they are.
 
 **Checked** against the official documentation on 2026-12-26. **Tried with real models:** Ollama in three formats (its
-own, OpenAI's and Anthropic's), also with a model that thinks. **Not tried for real:** OpenAI, Anthropic, Gemini,
-DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were written by hand.
+own, OpenAI's and Anthropic's), also with a model that thinks. **Not tried for real:** NVIDIA since this
+change, which the owner can do with `try_model`, and OpenAI, Anthropic, Gemini, DeepSeek, MiniMax and OpenRouter
+themselves. Their replies in the tests were written by hand.
 
 **Left for later**
 
@@ -43,6 +45,8 @@ DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were wri
   ends with the newest message of the user, which today is different the next time. Since GPT-5.6, writing
   to that cache costs 1.25 times the usual price.
 - M3.4: OpenAI answers an empty account like a rate limit, so Hobha tries again for nothing.
+- MiniMax does not say where its older model `MiniMax-M3` puts its thinking. If that is in the answer itself,
+  the other agents would read it (THK-03). Try it before using that model.
 - MiniMax has another address for the United States. It can be added as "Another service", but then the thinking is
   not kept for it.
 
