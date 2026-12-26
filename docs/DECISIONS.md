@@ -11,6 +11,7 @@ Newest first. Each entry says what was decided and why.
 - **The page may read files of the app itself:** `connect-src` in the content security policy now has `'self'`. Without
   it, no model can be read. Nothing from the internet is allowed by it (SEC-07).
 - **The chat shows the heads of the finished models.** The others keep their drawings until M4.5.
+- **Emberling and Petalmoth are approved without changes** (STG-15). The other eight get the same style in M4.5.
 
 **How it works**
 
