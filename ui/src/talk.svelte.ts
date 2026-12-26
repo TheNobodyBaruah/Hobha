@@ -100,6 +100,8 @@ export class Talk {
   #arrivedUpdates: Update[] = []
   /** Everything that was saved, for a replay. */
   #events: Event[] = []
+  /** The state to go back to after a replay. */
+  #atTheEnd: SessionView | null = null
   /** What the last agent has just said. */
   #justSaid = $state.raw<Spoken | null>(null)
   #lingering: ReturnType<typeof setTimeout> | undefined
@@ -255,12 +257,12 @@ export class Talk {
   startReplay() {
     if (this.replay || !this.over || !this.complete || !this.session) return
     const line = timeline(this.#events)
-    const atTheEnd = this.session
+    const atTheEnd = (this.#atTheEnd = this.session)
     const shown = { events: Infinity } // everything
     this.replay = new Replay(line.length, (position) => this.#showMoment(line, atTheEnd, shown, position))
     this.#endReplay = () => {
       this.#showMoment(line, atTheEnd, shown, Infinity)
-      this.session = atTheEnd
+      this.session = this.#atTheEnd
     }
     this.replay.go(0)
     this.replay.play()
@@ -385,6 +387,10 @@ export class Talk {
 
   #see(session: SessionView) {
     if (session.last_seq < (this.session?.last_seq ?? 0)) return
+    if (this.replay) {
+      this.#atTheEnd = session
+      return
+    }
     this.session = session
     this.#arrived = Date.now()
   }

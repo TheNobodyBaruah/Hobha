@@ -19,9 +19,11 @@ Newest first. Each entry says what was decided and why.
   so it can choose neither what is written nor where. That is the second thing it may ask the app for, and there is
   no address for it in the local API.
 - **New dependency: `tauri-plugin-dialog` 2.9.0**, Tauri's own part for the "Save as" window. It brings `rfd` and
-  `tauri-plugin-fs`. The page has no permission for either.
+  `tauri-plugin-fs`. The page has no permission for either. It also puts a small script into the page that replaces
+  `alert` and `confirm`; Hobha uses neither, and must not begin to.
 - **The file has everything that a person can read**: messages with names, and all events with thoughts. Left out is what
   is marked as internal, also what is added later. It has a `version`, which goes up when a field is renamed or removed.
+  Why a model did not answer is left out too: that text comes from outside, and can have the address of a service in it.
 
 ## Creatures, faces and speech bubbles (M4.2)
 

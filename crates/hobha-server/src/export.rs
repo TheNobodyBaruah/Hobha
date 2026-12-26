@@ -1,7 +1,7 @@
 //! A whole conversation as one file (HIST-07).
 
-use chrono::{DateTime, Utc};
-use hobha_domain::{Author, Event, EventPayload, SessionId, Visibility};
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use hobha_domain::{Author, CancelReason, Event, EventPayload, SessionId, Visibility};
 use hobha_store::StoreError;
 use serde::Serialize;
 use uuid::Uuid;
@@ -67,6 +67,14 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
     let (conversation, mut events) = read(rooms, id).await?;
     // Some data from providers is only for them, and nobody can read it.
     events.retain(|event| event.payload.visibility() != Visibility::Internal);
+    for event in &mut events {
+        // The text of an error comes from outside, and can have the address of the service in it.
+        if let EventPayload::TurnCancelled { reason, .. } = &mut event.payload
+            && let Some(CancelReason::Failed(why)) = reason
+        {
+            *why = "The model did not answer.".into();
+        }
+    }
 
     let used = |id: &Uuid| {
         let mut agents = conversation.agents.iter();
@@ -94,7 +102,14 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
     };
     let json = serde_json::to_string_pretty(&file).map_err(StoreError::Damaged)?;
     Ok(Exported {
-        file_name: file_name(&file.conversation.topic, file.conversation.created_at),
+        file_name: file_name(
+            &file.conversation.topic,
+            // The day it was where the user is.
+            file.conversation
+                .created_at
+                .with_timezone(&Local)
+                .date_naive(),
+        ),
         json,
     })
 }
@@ -148,7 +163,7 @@ fn messages(conversation: &SessionView, events: &[Event]) -> Vec<Message> {
 
 /// Such as `Is tea better than coffee 2026-12-26.json`. The date also keeps a topic such as `CON` from
 /// becoming a name that Windows has for itself.
-fn file_name(topic: &str, created: DateTime<Utc>) -> String {
+fn file_name(topic: &str, created: NaiveDate) -> String {
     let allowed = |letter: char| !letter.is_control() && !r#"<>:"/\|?*"#.contains(letter);
     let letters: String = topic
         .chars()
@@ -171,7 +186,7 @@ mod tests {
 
     #[test]
     fn hist_07_the_suggested_file_name_works_on_every_system() {
-        let day = "2026-12-26T10:00:00Z".parse().unwrap();
+        let day = "2026-12-26".parse().unwrap();
         for (topic, name) in [
             ("Is tea better?", "Is tea better 2026-12-26.json"),
             (r#"a/b\c: <"d"> | e*"#, "a b c d e 2026-12-26.json"),

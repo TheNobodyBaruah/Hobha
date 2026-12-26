@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use futures::future::join_all;
 use hobha_domain::*;
+use hobha_llm::ProviderError;
 use hobha_server::*;
 use hobha_store::{EventStore, PgStore};
 use hobha_testkit::{MemoryStore, MockReply, TestClock, with_database};
@@ -580,4 +581,33 @@ async fn hist_07_an_export_has_everything_except_what_is_secret() {
     let nobody = SessionId(uuid::Uuid::new_v4());
     let refused = api.server.export(nobody).await.unwrap_err();
     assert_eq!(refused.reason, Reason::NotFound);
+}
+
+/// The text of an error can have the address in it, for example when a service cannot be reached.
+#[tokio::test]
+async fn hist_07_sec_01_an_export_says_that_a_turn_failed_but_not_where() {
+    let store = Arc::new(MemoryStore::default());
+    let error = ProviderError::NotFound("https://private.example/v1 has no such model".into());
+    let mocks = Mocks {
+        reply: MockReply::fails(error),
+        times: 100,
+    };
+    let api = Api::with(store.clone(), mocks).await;
+    let id = api.create(new_session(&["Sam", "Riya"])).await.id;
+    let mut stream = api.watch(id, 0).await;
+    api.done(&path(id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::TurnCancelled { .. })))
+        .await;
+    api.done(&path(id, "/stop"), json!(null)).await;
+    while stream.next().await.is_some() {}
+
+    let saved = format!("{:?}", store.events(id).await.unwrap());
+    assert!(
+        saved.contains("private.example"),
+        "otherwise this test proves nothing"
+    );
+    let exported = api.server.export(id).await.unwrap();
+    assert!(!exported.json.contains("private.example"));
+    assert!(exported.json.contains("The model did not answer."));
 }

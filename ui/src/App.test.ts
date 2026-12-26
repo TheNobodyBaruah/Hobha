@@ -69,9 +69,11 @@ const event = (seq: number, kind: string, payload: unknown, at = '') =>
 /** A running conversation whose stream stays open. What it returns sends the next update. */
 function talking(first = session()) {
   let send!: (update: unknown) => void
+  let end!: () => void
   let view = first
   const body = new ReadableStream({
     start: (stream) => {
+      end = () => stream.close()
       send = (update) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(update)}\n\n`))
     },
   })
@@ -79,7 +81,7 @@ function talking(first = session()) {
   answers['GET /api/sessions/s1'] = () => view
   answers['GET /api/sessions/s1/events?after=0'] = () => new Response(body)
   open()
-  return { send, now: (more: object) => (view = session(more)) }
+  return { send, end, now: (more: object) => (view = session(more)) }
 }
 const said = (seq: number, author: unknown, text: string, more = {}) =>
   event(seq, 'MessageCommitted', { author, text, to: null, replying_to: null, cut_off: false, ...more })
@@ -1071,8 +1073,10 @@ test('hist-06 a replay shows each moment again, and ends with exactly the same c
   open()
   await openOld()
   press('Agent thoughts')
-  const [chatBefore, thoughtsBefore] = [chat(), document.querySelector('.thoughts, aside')?.textContent]
-  expect(numbers()).toContain('220 tokens')
+  const thoughts = () => document.querySelector('aside[aria-label="Agent thoughts"]')!.textContent
+  const [chatBefore, thoughtsBefore, numbersBefore] = [chat(), thoughts(), numbers()]
+  expect(thoughtsBefore).toContain('Hm, tea.')
+  expect(numbersBefore).toContain('220 tokens')
   press('Replay')
   press('Pause')
 
@@ -1101,12 +1105,14 @@ test('hist-06 a replay shows each moment again, and ends with exactly the same c
   expect(chat()).toBe('Sam thinking…')
   jump(1000)
   expect(chat()).toBe(chatBefore)
-  expect(document.querySelector('.thoughts, aside')?.textContent).toBe(thoughtsBefore)
+  expect(thoughts()).toBe(thoughtsBefore)
   expect(numbers()).toContain('220 tokens')
 
   jump(3)
   press('End replay')
   expect(chat()).toBe(chatBefore)
+  expect(thoughts()).toBe(thoughtsBefore)
+  expect(numbers()).toBe(numbersBefore)
   expect(document.querySelector('[aria-label=Replay]')).toBeNull()
   expect(asked.filter(({ what }) => !what.startsWith('GET '))).toEqual([]) // it changes nothing
 })
@@ -1210,4 +1216,36 @@ test('hist-07 export says where it was saved, or why not', async () => {
   vi.mocked(exportConversation).mockRejectedValueOnce({ message: 'The <b>file</b> could not be saved.', details: 'disk full' })
   press('Export')
   await see('The <b>file</b> could not be saved.')
+})
+
+test('hist-06 a conversation that has just ended can be replayed, also if its last state comes late', async () => {
+  const { send, end, now } = talking()
+  await see('Tea?')
+  expect(shown()).not.toContain('Replay') // not while it runs
+  send(event(2, 'SessionStarted', {}, at(0)))
+  send(event(3, 'TurnStarted', agent('a1'), at(0)))
+  send(event(4, 'MessageCommitted', { author: agent('a1'), text: 'Tea is best.', to: null, replying_to: null, cut_off: false }, at(8)))
+  await see('Tea is best.')
+  const ended = { status: 'ended', clock_runs: false, last_seq: 5, turns: 1 }
+  now({ ...ended, running_ms: 4000 })
+  send(event(5, 'SessionEnded', {}, at(8)))
+  await vi.waitFor(() => expect(numbers()).toContain('0:04 in all'))
+
+  // When the stream ends, the page asks once more. The answer comes during the replay.
+  let answer!: (response: Response) => void
+  const late = new Promise<Response>((resolve) => (answer = resolve))
+  let askedAgain = false
+  answers['GET /api/sessions/s1'] = () => ((askedAgain = true), late)
+  end()
+  await vi.waitFor(() => expect(askedAgain).toBe(true))
+  press('Replay')
+  press('Pause')
+  expect(numbers()).toContain('Replay: Sam is thinking')
+  answer(Response.json(session({ ...ended, running_ms: 5000 })))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  flushSync()
+  expect(numbers()).toContain('Replay: Sam is thinking') // it does not show through
+  press('End replay')
+  expect(numbers()).toContain('0:05 in all') // but it is used afterwards
+  expect(chat()).toContain('Tea is best.')
 })
