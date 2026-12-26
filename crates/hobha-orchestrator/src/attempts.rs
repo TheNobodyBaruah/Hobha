@@ -7,6 +7,7 @@ use async_stream::stream;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use hobha_llm::{ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, Usage};
+use serde_json::Value;
 use tokio::time::sleep;
 
 /// How long to wait before each new attempt.
@@ -25,6 +26,8 @@ pub enum TurnItem {
     Thought(String),
     /// Part of a summary of its thinking.
     Summary(String),
+    /// What the model needs back with this reply (THK-04).
+    Data(Value),
     Usage(Usage),
     /// Everything said and thought so far is void. Usage is not: it was spent.
     Retrying {
@@ -55,9 +58,7 @@ pub fn attempts(
                     }
                     Some(Ok(StreamItem::ThoughtDelta(thought))) => yield TurnItem::Thought(thought),
                     Some(Ok(StreamItem::SummaryDelta(summary))) => yield TurnItem::Summary(summary),
-                    // M3.3 saves it and sends it back, once a prompt only ever grows. Until then the
-                    // newest Claude models would refuse it, because the lines before it have changed.
-                    Some(Ok(StreamItem::ReasoningData(_))) => {}
+                    Some(Ok(StreamItem::ReasoningData(data))) => yield TurnItem::Data(data),
                     Some(Ok(StreamItem::Usage(usage))) => yield TurnItem::Usage(usage),
                     Some(Ok(StreamItem::Done(reason))) => {
                         // Thinking counts towards the longest reply allowed, so it can use up all of

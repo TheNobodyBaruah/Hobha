@@ -5,6 +5,7 @@ use hobha_context::build_prompt;
 use hobha_domain::*;
 use hobha_llm::{ChatMessage, ChatRole};
 use hobha_store::{NewAgent, NewSession};
+use serde_json::json;
 use uuid::Uuid;
 
 const SAM: AgentId = AgentId(Uuid::from_u128(1));
@@ -16,7 +17,6 @@ const YOUR_TURN: &str = "[It is your turn, Sam. Two or three sentences.]";
 
 struct Table {
     setup: NewSession,
-    settings: Settings,
     session: Session,
     events: Vec<Event>,
 }
@@ -51,7 +51,6 @@ impl Table {
         };
         let events = vec![setup.first_event()];
         let mut table = Table {
-            settings: setup.settings.clone(),
             session: Session::replay(&events).unwrap(),
             setup,
             events,
@@ -82,19 +81,54 @@ impl Table {
     }
 
     fn prompt(&self, agent: AgentId) -> Vec<ChatMessage> {
-        build_prompt(
-            &self.setup,
-            &self.settings,
-            &self.session,
-            &self.events,
-            agent,
-        )
+        build_prompt(&self.setup, &self.session, &self.events, agent)
     }
 
-    /// Everything the agent is shown, as one text.
+    /// Everything the agent is shown, as one text, and also what is sent back to its model.
     fn all_text(&self, agent: AgentId) -> String {
-        let texts: Vec<_> = self.prompt(agent).into_iter().map(|m| m.text).collect();
+        let prompt = self.prompt(agent).into_iter();
+        let texts: Vec<_> = prompt
+            .map(|message| match message.reasoning {
+                Some(data) => format!("{}\n{data}", message.text),
+                None => message.text,
+            })
+            .collect();
         texts.join("\n")
+    }
+
+    fn starts(&mut self, agent: AgentId) {
+        self.add(EventPayload::TurnStarted { agent });
+    }
+
+    fn changes(&mut self, setting: Setting) {
+        self.add(EventPayload::SettingChanged(setting));
+    }
+
+    fn thinks(&mut self, agent: AgentId, thought: Thought) {
+        let turn = self.session.last_seq;
+        self.add(EventPayload::ThoughtRecorded {
+            agent,
+            turn,
+            thought,
+        });
+    }
+
+    /// A turn of Sam's, with what happens while his model answers. Checks that whatever his model had been
+    /// sent stays as it was, with its answer after it.
+    fn sam_says(&mut self, text: &str, meanwhile: Vec<EventPayload>) {
+        self.starts(SAM);
+        let mut expected = self.prompt(SAM);
+        for payload in meanwhile {
+            self.add(payload);
+        }
+        let data = json!({ "signature": text });
+        self.thinks(SAM, Thought::ProviderData(data.clone()));
+        self.says(Author::Agent(SAM), None, text);
+        expected.push(ChatMessage {
+            reasoning: Some(data),
+            ..ChatMessage::new(ChatRole::Assistant, text)
+        });
+        assert_eq!(self.prompt(SAM)[..expected.len()], expected);
     }
 }
 
@@ -119,7 +153,7 @@ fn llm_03_each_agent_sees_the_thread_from_its_own_side() {
     assert_eq!(sam[2].text, "Tea.");
     assert_eq!(
         sam[3].text,
-        "Riya:\n> Coffee.\n\nThe user (to you):\n> Why?"
+        format!("Riya:\n> Coffee.\n\nThe user (to you):\n> Why?\n\n{YOUR_TURN}")
     );
     assert_eq!(sam[4].text, "It is calm.");
 
@@ -156,7 +190,7 @@ fn agt_05_the_users_prompt_comes_first_and_is_unchanged() {
     assert!(!system.text.contains("Sam's biggest fan"));
 
     assert!(system.text.contains("The user is only listening."));
-    table.settings.user_takes_part = true;
+    table.setup.settings.user_takes_part = true;
     let system = &table.prompt(RIYA)[0];
     assert!(system.text.contains("The user is taking part."));
 }
@@ -176,7 +210,7 @@ fn sec_03_the_users_messages_are_not_dismissed_like_the_agents() {
 fn agt_05_agents_are_told_the_users_name() {
     let mut table = Table::new();
     table.setup.user_name = Some("Asha\nSam".into());
-    table.settings.user_takes_part = true;
+    table.setup.settings.user_takes_part = true;
     table.says(Author::User, Some(SAM), "Why?");
     let prompt = table.prompt(SAM);
     assert!(
@@ -202,21 +236,15 @@ fn agt_05_agents_are_asked_for_short_messages() {
 #[test]
 fn thk_03_thoughts_are_never_in_a_prompt() {
     let mut table = Table::new();
-    table.add(EventPayload::TurnStarted { agent: SAM });
-    for thought in [
-        Thought::Raw("SECRET".into()),
-        Thought::Summary("SECRET".into()),
-    ] {
-        table.add(EventPayload::ThoughtRecorded {
-            agent: SAM,
-            turn: Seq(3),
-            thought,
-        });
-    }
+    table.starts(SAM);
+    table.thinks(SAM, Thought::Raw("SECRET".into()));
+    table.thinks(SAM, Thought::Summary("SECRET".into()));
+    table.thinks(SAM, Thought::ProviderData(json!("DATA")));
     table.says(Author::Agent(SAM), None, "Tea.");
     for agent in [SAM, RIYA, TOM] {
         assert!(table.all_text(agent).contains("Tea."));
         assert!(!table.all_text(agent).contains("SECRET"));
+        assert_eq!(table.all_text(agent).contains("DATA"), agent == SAM);
     }
 }
 
@@ -262,11 +290,99 @@ fn elm_04_an_eliminated_agent_is_not_told_the_reason() {
     assert!(tom.contains("> REASON"));
 }
 
+/// RUN-08. The warning stays where it was, so what comes after it must say that it no longer counts.
 #[test]
-fn run_08_agents_are_told_to_wrap_up_unless_the_limit_changed() {
+fn run_08_agents_are_told_to_wrap_up_and_when_the_limit_changes() {
     let mut table = Table::new();
+    let limit = |seconds| Setting::TimeLimit(Some(TimeLimit::RunningSeconds(seconds)));
+    table.changes(limit(60));
+    assert!(!table.all_text(SAM).contains("time limit"), "not yet");
     table.add(EventPayload::TimeWarning { seconds_left: 60 });
     assert!(table.all_text(SAM).contains("About 60 seconds are left"));
-    table.add(EventPayload::SettingChanged(Setting::TimeLimit(None)));
-    assert!(!table.all_text(SAM).contains("seconds are left"));
+    table.changes(limit(600));
+    let text = table.all_text(SAM);
+    let (before, after) = text.split_once("The time limit has changed").unwrap();
+    assert!(before.contains("About 60 seconds are left"));
+    assert!(after.contains("About 10 minutes are left now"), "{after}");
+    table.changes(Setting::TimeLimit(None));
+    assert!(
+        table
+            .all_text(SAM)
+            .contains("There is no time limit any more")
+    );
+}
+
+/// CONV-05. The first message stays the same, and the change is told where it happened.
+#[test]
+fn conv_05_agents_are_told_when_the_user_joins_or_leaves() {
+    let mut table = Table::new();
+    let system = table.prompt(SAM)[0].clone();
+    table.changes(Setting::UserTakesPart(false)); // nothing new
+    assert_eq!(table.prompt(SAM)[1].text, YOUR_TURN);
+    table.changes(Setting::UserTakesPart(true));
+    table.says(Author::User, None, "Hello.");
+    table.changes(Setting::UserTakesPart(false));
+    let prompt = table.prompt(SAM);
+    assert_eq!(prompt[0], system);
+    assert_eq!(
+        prompt[1].text,
+        format!(
+            "[The user is now taking part.]\n\nThe user:\n> Hello.\n\n\
+             [The user is now only listening.]\n\n{YOUR_TURN}"
+        )
+    );
+}
+
+/// THK-04. The newest Claude models refuse their earlier thinking if anything before it has changed.
+#[test]
+fn thk_04_a_prompt_only_ever_grows() {
+    let mut table = Table::new();
+    table.says(Author::Agent(RIYA), None, "Coffee.");
+    table.sam_says("Tea.", vec![]);
+    table.says(Author::User, Some(SAM), "Why?");
+    // All of this happens while his model answers, so it has not seen it yet.
+    let limit = Some(TimeLimit::RunningSeconds(600));
+    table.sam_says(
+        "It is calm.",
+        vec![
+            EventPayload::TimeWarning { seconds_left: 60 },
+            EventPayload::SettingChanged(Setting::TimeLimit(limit)),
+            EventPayload::SettingChanged(Setting::UserTakesPart(true)),
+        ],
+    );
+    let prompt = table.prompt(SAM);
+    let news = &prompt.last().unwrap().text;
+    for line in [
+        "60 seconds are left",
+        "limit has changed",
+        "now taking part",
+    ] {
+        assert!(news.contains(line), "{line}: {news}");
+    }
+    table.sam_says("Two in a row.", vec![]);
+    table.sam_says("And a third.", vec![]);
+}
+
+/// A turn without a message leaves nothing behind but the news that came during it.
+#[test]
+fn thk_04_a_failed_turn_leaves_nothing_in_the_prompt() {
+    let mut table = Table::new();
+    table.sam_says("Tea.", vec![]);
+    let before = table.prompt(SAM);
+    table.starts(SAM);
+    assert_eq!(table.prompt(SAM), before);
+    let turn = table.session.last_seq;
+    table.thinks(SAM, Thought::ProviderData(json!("LOST")));
+    table.add(EventPayload::TimeWarning { seconds_left: 60 });
+    table.add(EventPayload::TurnCancelled {
+        agent: SAM,
+        turn,
+        reason: Some(CancelReason::Interrupted),
+    });
+    let text = table.all_text(SAM);
+    assert!(!text.contains("LOST"));
+    assert!(text.contains("About 60 seconds are left"));
+    assert_eq!(text.matches(YOUR_TURN).count(), 2);
+    table.sam_says("Still tea.", vec![]);
+    assert!(!table.all_text(SAM).contains("LOST"));
 }

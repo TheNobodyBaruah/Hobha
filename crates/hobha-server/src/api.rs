@@ -136,7 +136,7 @@ async fn preview(
     let new = checked(&read_setup(&rooms, request).await?)?;
     let previews = new.agents.iter().map(|agent| PromptPreview {
         agent: agent.name.clone(),
-        prompt: system_prompt(&new, &new.settings, agent.id),
+        prompt: system_prompt(&new, agent.id),
     });
     Ok(Json(previews.collect()))
 }

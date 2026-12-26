@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, kept, parse, problem, take};
+use crate::reader::{End, Reader, parse, problem, take, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
@@ -17,7 +17,7 @@ const USUAL_LIMIT: u32 = 32_000;
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut messages = Vec::new();
-    for message in &request.messages {
+    for (message, kept) in with_kept(request, Service::Anthropic, plan) {
         let role = match message.role {
             ChatRole::System => {
                 system.push(message.text.as_str());
@@ -26,7 +26,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
         };
-        let content = match kept(message, Service::Anthropic, &request.model) {
+        let content = match kept {
             Some(blocks) => blocks.clone(),
             None => json!(message.text),
         };

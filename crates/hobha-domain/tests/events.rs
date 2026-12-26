@@ -228,15 +228,38 @@ fn thk_03_each_event_has_the_right_visibility() {
     }
 }
 
-/// THK-03 and THK-04, from the agent's side: only public events are ever part of the thread.
+/// THK-03 and THK-04, from the agent's side: of another agent it reads only what is public. It is also told
+/// about two settings.
 #[test]
 fn thk_03_no_agent_reads_thoughts_or_approvals() {
     let seat = Seat::new(agent(2), Role::Speaker);
     for (payload, _, visibility) in stored() {
+        use Setting::{TimeLimit, UserTakesPart};
+        let is_told = matches!(
+            payload,
+            EventPayload::SettingChanged(TimeLimit(_) | UserTakesPart(_))
+        );
         let event = event(3, payload);
         let readable = seat.read(&event) != Reading::Nothing;
-        assert_eq!(readable, visibility == Public);
+        assert_eq!(readable, visibility == Public || is_told, "{event:?}");
     }
+}
+
+/// Its own thoughts are for the user as well. Only the data that its model needs back is for the agent.
+#[test]
+fn thk_04_an_agent_reads_its_own_data_and_not_its_thoughts() {
+    let seat = Seat::new(agent(1), Role::Speaker);
+    let mut own_data = 0;
+    for (payload, ..) in stored() {
+        let EventPayload::ThoughtRecorded { thought, .. } = &payload else {
+            continue;
+        };
+        let is_data = matches!(thought, Thought::ProviderData(_));
+        own_data += u32::from(is_data);
+        let event = event(3, payload.clone());
+        assert_eq!(seat.read(&event) != Reading::Nothing, is_data, "{event:?}");
+    }
+    assert_eq!(own_data, 1);
 }
 
 #[test]

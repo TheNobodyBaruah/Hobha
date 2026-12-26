@@ -2,14 +2,14 @@
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, kept, parse, problem};
+use crate::reader::{End, Reader, parse, problem, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
 
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut instructions = Vec::new();
     let mut input = Vec::new();
-    for message in &request.messages {
+    for (message, kept) in with_kept(request, Service::OpenAi, plan) {
         let role = match message.role {
             ChatRole::System => {
                 instructions.push(message.text.as_str());
@@ -19,7 +19,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
             ChatRole::Assistant => "assistant",
         };
         // One reply can be several things here, such as its thinking and its message.
-        match kept(message, Service::OpenAi, &request.model) {
+        match kept {
             Some(Value::Array(output)) => input.extend(output.iter().cloned()),
             _ => input.push(json!({ "role": role, "content": message.text })),
         }
@@ -98,7 +98,11 @@ impl Reader for Reply {
         // `phase` says whether a message was the answer or only an announcement. It must not get lost.
         let needed = |item: &Value| item["type"] == "reasoning" || item["phase"].is_string();
         let needed = self.output.iter().any(needed);
-        needed.then(|| Value::Array(std::mem::take(&mut self.output)))
+        // OpenAI does not keep the reply, so its thinking has to come with it, encrypted.
+        let lost =
+            |item: &Value| item["type"] == "reasoning" && !item["encrypted_content"].is_string();
+        let usable = !self.output.iter().any(lost);
+        (needed && usable).then(|| Value::Array(std::mem::take(&mut self.output)))
     }
 }
 

@@ -4,10 +4,11 @@ mod common;
 
 use common::*;
 use hobha_domain::*;
-use hobha_llm::ProviderError;
+use hobha_llm::{ChatMessage, ChatRequest, ChatRole, ProviderError};
 use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, checked, create};
 use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
+use serde_json::json;
 use std::sync::Arc;
 
 fn turn_limit(turns: u32) -> Settings {
@@ -67,6 +68,123 @@ async fn thk_03_thoughts_reach_the_user_and_no_agent() {
         }
     }
     assert!(table.thread().await.iter().all(|m| !m.contains("SECRET")));
+}
+
+/// THK-04, with everything that may happen between two turns and during one: each request to Sam's model
+/// begins with all of the last one that it answered, and then has the answer as it came.
+#[tokio::test(start_paused = true)]
+async fn thk_04_every_request_begins_with_the_one_before() {
+    const ROUNDS: usize = 9;
+    const FAILS: usize = 3;
+    let data = |n: usize| json!({ "signature": n });
+    let mut sam: Vec<_> = (0..ROUNDS)
+        .map(|n| MockReply {
+            reasoning: Some(data(n)),
+            ..slowly("One two three")
+        })
+        .collect();
+    sam[FAILS] = MockReply {
+        reasoning: Some(data(FAILS)),
+        ..no_key()
+    };
+    // The warning comes at 14 seconds, during Sam's third turn.
+    let settings = Settings {
+        time_limit: Some(TimeLimit::RunningSeconds(74)),
+        ..settings(false)
+    };
+    let mut table = Table::running(settings, vec![sam, always(&slowly("Four five six"))]).await;
+    let turn = |table: &Table| table.mocks[0].requests().len();
+    pass(seconds(13)).await;
+    assert_eq!((turn(&table), table.open_requests()), (3, 1));
+    pass(seconds(9)).await; // his fourth turn has failed, and his fifth is going on
+    assert_eq!((turn(&table), table.open_requests()), (5, 1));
+    let longer = Setting::TimeLimit(Some(TimeLimit::RunningSeconds(600)));
+    table.talk.change(longer).await.unwrap();
+    let joins = Setting::UserTakesPart(true);
+    table.talk.change(joins).await.unwrap();
+    table.talk.say("Why?", Some(agent(0))).await.unwrap();
+    pass(seconds(3)).await;
+    table.talk.close().await;
+    table.talk = Conversation::open(
+        table.store.clone(),
+        table.clock.clone(),
+        Arc::new(providers(&table.mocks)),
+        table.id,
+    )
+    .await
+    .unwrap();
+    table.talk.resume().await.unwrap();
+    while turn(&table) < ROUNDS {
+        pass(seconds(1)).await;
+    }
+    table.talk.stop().await.unwrap();
+
+    let requests = table.mocks[0].requests();
+    let mut answered: Option<usize> = None;
+    for (n, request) in requests.iter().enumerate() {
+        if let Some(last) = answered {
+            let mut expected = requests[last].messages.clone();
+            expected.push(ChatMessage {
+                reasoning: Some(data(last)),
+                ..ChatMessage::new(ChatRole::Assistant, "One two three")
+            });
+            assert_eq!(request.messages[..expected.len()], expected, "request {n}");
+        }
+        // The turn after the fifth was cut off by closing the app, if it was Sam's.
+        let text = format!("{request:?}");
+        assert!(!text.contains(&format!("{:?}", data(FAILS))));
+        if n != FAILS && was_answered(&requests, n) {
+            answered = Some(n);
+        }
+    }
+    let last = format!("{:?}", requests.last().unwrap());
+    for news in [
+        "seconds are left",
+        "limit has changed",
+        "now taking part",
+        "Why?",
+    ] {
+        assert!(last.contains(news), "{news}");
+    }
+    assert!(!format!("{:?}", table.mocks[1].requests()).contains("signature"));
+}
+
+/// Is there one more reply in the last request than when this one was sent?
+fn was_answered(requests: &[ChatRequest], n: usize) -> bool {
+    let replies = |request: &ChatRequest| {
+        let own = request.messages.iter();
+        own.filter(|message| message.role == ChatRole::Assistant)
+            .count()
+    };
+    requests
+        .get(n + 1)
+        .is_some_and(|next| replies(next) > replies(&requests[n]))
+}
+
+/// A reply that was cut off is not whole, so its data cannot be sent back.
+#[tokio::test(start_paused = true)]
+async fn thk_04_only_a_whole_reply_keeps_its_data() {
+    let with_data = |reply| MockReply {
+        reasoning: Some(json!("DATA")),
+        ..reply
+    };
+    let broken = MockReply {
+        error: Some(ProviderError::Broken("cut".into())),
+        ..with_data(MockReply::says("Tea."))
+    };
+    let mut table = Table::running(turn_limit(1), vec![vec![broken], vec![]]).await;
+    table.ended().await;
+    assert!(!format!("{:?}", table.events().await).contains("DATA"));
+    let whole = with_data(MockReply::says("Tea."));
+    table = Table::running(turn_limit(1), vec![vec![whole], vec![]]).await;
+    table.ended().await;
+    let events = table.events().await;
+    let saved = events.iter().position(|event| {
+        matches!(&event.payload, EventPayload::ThoughtRecorded { thought: Thought::ProviderData(data), .. }
+            if *data == json!("DATA"))
+    });
+    let said = events.iter().position(|event| line(event).is_some());
+    assert!(saved.is_some() && saved < said);
 }
 
 /// Saved events never change, so a wrong label would stay for ever.

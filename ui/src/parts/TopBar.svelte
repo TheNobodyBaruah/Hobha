@@ -12,11 +12,24 @@
     choices: AppChoices
     /** Are the limits open below? */
     changing: boolean
+    /** Are the agents' thoughts open? */
+    thoughts: boolean
     onleave: () => void
-    /** Only for reading: there is nothing to press but the way back (HIST-03). */
+    /** Only for reading: there is no way to change anything (HIST-03). */
     onback?: () => void
   }
-  let { api, talk, choices = $bindable(), changing = $bindable(), onleave, onback }: Props = $props()
+  let {
+    api,
+    talk,
+    choices = $bindable(),
+    changing = $bindable(),
+    thoughts = $bindable(),
+    onleave,
+    onback,
+  }: Props = $props()
+
+  let opener = $state<HTMLButtonElement>()
+  export const focusThoughts = () => opener?.focus()
 
   let now = $state(Date.now())
   $effect(() => {
@@ -73,8 +86,10 @@
           {talk.cost === null ? 'price not known' : talk.tokens > 0 ? `about $${(talk.cost / 1_000_000).toFixed(2)}` : 'no cost yet'}
         </span>
       </span>
+      <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
+      <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
       {#if onback}
-        <!-- Nothing to press. -->
+        <!-- Nothing else to press. -->
       {:else if talk.over}
         <button class="main" onclick={onleave}>New conversation</button>
       {:else if session.status === 'draft'}

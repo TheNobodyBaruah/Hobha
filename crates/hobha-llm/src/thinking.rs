@@ -76,6 +76,8 @@ pub(crate) struct Plan {
     pub setting: Option<Setting>,
     /// The model will think, so a service that shows only summaries can be asked for one.
     pub summary: bool,
+    /// The service refused the thinking that was kept from earlier replies.
+    pub without_kept: bool,
 }
 
 /// The file is part of the program. It is read once, when it is needed for the first time.
@@ -188,17 +190,20 @@ impl Plan {
         let level = |level: &str| Plan {
             setting: Some(Setting::Effort(level.into())),
             summary: true,
+            ..Plan::default()
         };
         match (wanted, &known.off, &known.lowest) {
             (Thinking::Off, Some(off), _) => Plan {
                 setting: Some(off.clone()),
                 summary: false,
+                ..Plan::default()
             },
             (Thinking::Off, None, Some(lowest)) => level(lowest),
             _ if known.levels.contains(&wanted) => level(wanted.word()),
             _ => Plan {
                 setting: None,
                 summary: known.thinks,
+                ..Plan::default()
             },
         }
     }

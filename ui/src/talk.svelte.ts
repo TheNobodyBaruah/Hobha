@@ -8,7 +8,7 @@ import type { Event } from './generated/Event'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Update } from './generated/Update'
-import { ENDINGS, addressed, amount, authorName, settingChanged } from './words'
+import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
@@ -19,11 +19,25 @@ export interface Line {
   cutOff: boolean
 }
 
+/** What an agent thought in one turn (THK-02). */
+export interface TurnThought {
+  /** The number of the event that began the turn. */
+  turn: number
+  /** How many turns there had been, with this one. */
+  number: number
+  agent: AgentId
+  kind: ThoughtKind
+  text: string
+}
+
 /** The turn that is going on now. */
 export interface Turn {
   agent: AgentId
   seq: number
+  number: number
   text: string
+  /** Its thoughts so far. Empty once they are saved. */
+  thought: string
   /** Some words were missed. The whole message still comes at the end. */
   missed: boolean
   /** Why the model is asked again (RUN-10). */
@@ -42,6 +56,7 @@ export class Talk {
   session = $state.raw<SessionView | null>(null)
   lines = $state<Line[]>([])
   turn = $state<Turn | null>(null)
+  thoughts = $state<TurnThought[]>([])
   /** Nobody speaks until the user writes or picks someone. */
   waiting = $state(false)
   /** Pause was pressed, and the turn is still going on (RUN-05). */
@@ -68,6 +83,7 @@ export class Talk {
   #announcedEnd = $state<number | null>(null)
   #arrivedUpdates: Update[] = []
   #timer: ReturnType<typeof setTimeout> | undefined
+  #turns = 0
   #asking = false
   #askAgain = false
 
@@ -285,11 +301,12 @@ export class Talk {
       case 'retrying':
         if (turn?.seq !== update.turn) return
         turn.text = ''
+        turn.thought = ''
         turn.missed = false
         turn.trouble = `${update.why}. Trying again in ${update.seconds} seconds.`
         return
       case 'gap':
-        if (turn) [turn.text, turn.missed] = ['', true]
+        if (turn) [turn.text, turn.thought, turn.missed] = ['', '', true]
         return
       case 'waiting_for_user':
         this.waiting = true
@@ -298,7 +315,10 @@ export class Talk {
         this.turn = null
         this.problem = 'Something could not be saved, so the conversation stopped working. It pauses by itself soon.'
         return
-      case 'thought': // the drawer for these comes with M3.3
+      case 'thought':
+        if (turn?.seq !== update.turn) return
+        turn.thought += update.text
+        turn.trouble = ''
     }
   }
 
@@ -307,12 +327,31 @@ export class Talk {
       this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false })
     switch (event.kind) {
       case 'TurnStarted':
-        this.turn = { agent: event.payload.agent, seq: event.seq, text: '', missed: false, trouble: '' }
+        this.#turns += 1
+        this.turn = {
+          agent: event.payload.agent,
+          seq: event.seq,
+          number: this.#turns,
+          text: '',
+          thought: '',
+          missed: false,
+          trouble: '',
+        }
         return
+      case 'ThoughtRecorded': {
+        const { thought } = event.payload
+        if (typeof thought === 'string') this.#thought('not_available', '')
+        else if ('raw' in thought) this.#thought('raw', thought.raw)
+        else if ('summary' in thought) this.#thought('summary', thought.summary)
+        return
+      }
       case 'MessageCommitted': {
         const { author, text, to, cut_off } = event.payload
         if (author === 'user') this.#saidAlready(text)
-        else this.turn = null
+        else {
+          this.#thought('not_available', '') // unless there is one
+          this.turn = null
+        }
         this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off })
         return
       }
@@ -360,6 +399,14 @@ export class Talk {
         this.laterPicks = []
         note('The conversation has ended.')
     }
+  }
+
+  /** Keeps what was thought in the turn that is going on. Only the first counts. */
+  #thought(kind: ThoughtKind, text: string) {
+    if (!this.turn) return
+    const { seq: turn, number, agent } = this.turn
+    this.turn.thought = ''
+    if (this.thoughts.at(-1)?.turn !== turn) this.thoughts.push({ turn, number, agent, kind, text })
   }
 
   #saidAlready(text: string) {

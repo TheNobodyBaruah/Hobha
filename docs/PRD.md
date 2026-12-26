@@ -804,8 +804,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `PUT /api/sessions/{id}/grants` | Tool grants |
 | `POST /api/approvals/{call_id}` | Allow or refuse a tool call or a shot |
 | `POST /api/sessions/{id}/documents` | Attach |
-| `GET /api/sessions/{id}/events?after={seq}` | Live event stream; resumes from `seq` |
-| `GET /api/sessions/{id}/thoughts` | Thought traces |
+| `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/recordings/start` · `/stop` | Recording |
 | `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |

@@ -1797,6 +1797,7 @@ dependencies = [
  "hobha-domain",
  "hobha-llm",
  "hobha-store",
+ "serde_json",
  "uuid",
 ]
 
@@ -1862,6 +1863,7 @@ dependencies = [
  "hobha-llm",
  "hobha-store",
  "hobha-testkit",
+ "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "uuid",
@@ -1925,6 +1927,7 @@ dependencies = [
  "hobha-llm",
  "hobha-orchestrator",
  "hobha-store",
+ "serde_json",
  "sqlx",
  "tokio",
  "uuid",
