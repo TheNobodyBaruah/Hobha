@@ -34,8 +34,9 @@ switch stopped a model that thinks. **Not tried for real:** every other service.
 
 **Good to know**
 
-- A provider for Ollama that was added before M3.1 is saved as "another service", so Hobha does not ask it. Changing its
-  service to Ollama in Settings is enough. Its agents stay with it.
+- A provider for Ollama that was added before M3.1 is saved as "another service", so Hobha does not ask it, and
+  the switch does nothing for its agents. The service of a saved provider cannot be changed: add Ollama as a new one
+  in Settings, and choose it for the agents.
 - OpenRouter tells for each of its models what it accepts. Hobha could ask it as it asks Ollama, if the owner wants that.
 
 ## 2026-12-26: All model providers (M3.1)
