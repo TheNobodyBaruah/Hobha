@@ -24,12 +24,12 @@
   const places = $derived(seats(agents.length).map(({ x, z }) => ({ x: 50 + 9.05 * x, y: MIDDLE + 14.17 * z })))
   const seated = $derived(agents.map((agent, i) => ({ agent, ...places[i]! })))
   const size = $derived(agents.length > 6 ? 44 : 64)
-  const speaking = $derived(seated.find((seat) => seat.agent.id === talk.turn?.agent))
+  const speaking = $derived(seated.find((seat) => seat.agent.id === talk.spoken?.agent))
   /** The bubble lies on the table, near its speaker, where it covers nobody. */
   const place = $derived(
     speaking && { x: 50 + (speaking.x - 50) * 0.4, y: MIDDLE + (speaking.y - MIDDLE) * 0.35 },
   )
-  const text = $derived(bubble(talk.turn?.text ?? '') || '...')
+  const text = $derived(bubble(talk.spoken?.text ?? '') || '...')
 </script>
 
 <div class="flat">

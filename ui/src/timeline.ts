@@ -1,0 +1,95 @@
+// When things happen in a replay (HIST-06). Only calculations, so that they can be tested without a clock.
+
+import type { Event } from './generated/Event'
+import type { SessionStatus } from './generated/SessionStatus'
+
+/** Longer waits, such as a night in which Hobha was closed, are cut to this (owner's decision). */
+const LONGEST_WAIT = 60_000
+/**
+ * Saved is when a turn began and when its message was complete, but not when each word came. So a quarter
+ * of a turn or more is shown as thinking, and then the words come evenly, at least this fast.
+ */
+const THINKING = 0.25
+const LETTERS_PER_MS = 0.04
+
+/** What an agent says in one turn, in milliseconds from the beginning of the replay. */
+export interface Speech {
+  begins: number
+  ends: number
+  text: string
+}
+
+export interface Timeline {
+  /** When each event happens, in the order of the events. */
+  at: number[]
+  length: number
+  /** By the number of the event that began the turn. A turn without a message is not in here. */
+  speeches: Map<number, Speech>
+}
+
+/** Begins when the conversation was started, not when it was written down. */
+export function timeline(events: Event[]): Timeline {
+  const at: number[] = []
+  const speeches: Timeline['speeches'] = new Map()
+  const started = events.findIndex((event) => event.kind === 'SessionStarted')
+  let now = 0
+  let turn: { seq: number; agent: string; from: number } | null = null
+  for (const [i, event] of events.entries()) {
+    // The clock of a computer can also be set back.
+    const wait = i > started && i > 0 ? Date.parse(event.at) - Date.parse(events[i - 1]!.at) : 0
+    now += Math.min(LONGEST_WAIT, Math.max(0, wait || 0))
+    at.push(now)
+    if (event.kind === 'TurnStarted') turn = { seq: event.seq, agent: event.payload.agent, from: now }
+    if (event.kind === 'TurnCancelled') turn = null
+    if (event.kind !== 'MessageCommitted' || event.payload.author === 'user') continue
+    if (turn?.agent !== event.payload.author.agent) continue
+    const { text } = event.payload
+    const speaking = Math.min((now - turn.from) * (1 - THINKING), text.length / LETTERS_PER_MS)
+    speeches.set(turn.seq, { begins: now - speaking, ends: now, text })
+    turn = null
+  }
+  return { at, length: now, speeches }
+}
+
+/** How many events have happened by then. */
+export function happenedBy({ at }: Timeline, position: number): number {
+  let [low, high] = [0, at.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (at[middle]! <= position) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+/** The words that have been said by then. */
+export function saidBy(speech: Speech | undefined, position: number): string {
+  if (!speech || position <= speech.begins) return ''
+  const { begins, ends, text } = speech
+  if (position >= ends) return text
+  let end = Math.floor(((position - begins) / (ends - begins)) * text.length)
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? '')) end -= 1 // half of an emoji
+  return text.slice(0, end)
+}
+
+/** What can be seen in the top bar and at the table after the first `count` events. */
+export function moment(events: Event[], count: number, takesPartAtTheEnd: boolean) {
+  let status: SessionStatus = 'draft'
+  let turns = 0
+  let takesPart: boolean | null = null
+  for (const event of events.slice(0, count)) {
+    if (event.kind === 'TurnStarted') turns += 1
+    else if (event.kind === 'SessionStarted' || event.kind === 'SessionResumed') status = 'running'
+    else if (event.kind === 'SessionPaused') status = 'paused'
+    else if (event.kind === 'SessionEnding') status = 'ending'
+    else if (event.kind === 'SessionEnded') status = 'ended'
+    else if (event.kind === 'SettingChanged' && event.payload.name === 'user_takes_part') takesPart = event.payload.value
+  }
+  if (takesPart === null) {
+    // Nothing says what it was at first. But if it changes later, it was the opposite until then.
+    const later = events.slice(count).find((e) => e.kind === 'SettingChanged' && e.payload.name === 'user_takes_part')
+    const change = later?.kind === 'SettingChanged' && later.payload.name === 'user_takes_part' ? later.payload : null
+    takesPart = change ? !change.value : takesPartAtTheEnd
+  }
+  return { status, turns, takesPart }
+}

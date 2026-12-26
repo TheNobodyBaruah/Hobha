@@ -5,6 +5,7 @@
 //! (SEC-02).
 
 mod api;
+mod export;
 mod guard;
 mod models;
 mod problem;
@@ -17,6 +18,7 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hobha_domain::SessionId;
 use hobha_orchestrator::{Clock, Connect, recover};
 use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
 use tokio::net::TcpListener;
@@ -24,6 +26,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+pub use export::Exported;
 pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
@@ -103,6 +106,11 @@ impl Server {
     #[must_use]
     pub fn token(&self) -> &Token {
         &self.token
+    }
+
+    /// A conversation as one file. It is not in the local API, because the page never handles files.
+    pub async fn export(&self, id: SessionId) -> Result<Exported, Problem> {
+        export::export(&self.rooms, id).await
     }
 
     /// Ends every event stream, and returns once each open conversation has been saved as paused.

@@ -372,8 +372,8 @@ What each provider allows (check again when building the adapter):
 - HIST-03 (P0) An ended conversation opens **read-only** with its full chat, thoughts, tool activity, documents, cost and recordings.
 - HIST-04 (P0) An old conversation can be read while another is running, without disturbing it.
 - HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused.
-- HIST-06 (P1) **Replay** plays an old conversation on the stage from its events, with speed control and no model calls.
-- HIST-07 (P1) Export as JSON.
+- HIST-06 (P1) **Replay** plays an ended conversation on the stage and in the chat from its events, with speed control, jumping to any place, and no model calls. Waits longer than 60 seconds are cut to 60 (owner's decision).
+- HIST-07 (P1) Export as JSON, with the agents' thoughts and instructions. Keys, the addresses of services and hidden data from providers are never in the file. The user chooses the place in the system's own window.
 - HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. Recordings on disk are kept unless the user ticks a box.
 
 ### 7.8 The 3D stage

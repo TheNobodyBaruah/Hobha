@@ -215,7 +215,7 @@ async fn view(rooms: &Rooms, id: SessionId) -> Result<SessionView, Problem> {
     Ok(read(rooms, id).await?.0)
 }
 
-async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Event>), Problem> {
+pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Event>), Problem> {
     let setup = rooms.store.setup(id).await?;
     let events = rooms.store.events(id).await?;
     let replayed = Progress::replay(setup.settings.clone(), &events);

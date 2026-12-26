@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+hobha-domain.workspace = true
 hobha-orchestrator.workspace = true
 hobha-server.workspace = true
 hobha-store.workspace = true

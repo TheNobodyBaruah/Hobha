@@ -4,6 +4,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Connection } from './generated/Connection'
 
+/**
+ * Asks where to save a conversation, and saves it there (HIST-07). Gives the name of the file, or nothing
+ * if the user changed their mind.
+ */
+export function exportConversation(id: string): Promise<string | null> {
+  return invoke('export_conversation', { id })
+}
+
 /** Waits until Hobha is open. If it cannot open, this throws an `OpenProblem`. */
 export function connect(): Promise<Connection> {
   return invoke('connect')
