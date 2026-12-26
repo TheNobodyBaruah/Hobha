@@ -1,9 +1,19 @@
-// The drawn look of everything on the stage (STG-13): light falls in three steps, not smoothly.
+// The drawn look of everything on the stage (STG-13): light falls in three steps, not smoothly, and
+// dark lines go around every shape.
 
-import { DataTexture, MeshToonMaterial, NearestFilter, RedFormat, type ColorRepresentation } from 'three'
+import { DataTexture, MeshToonMaterial, NearestFilter, RedFormat, type ColorRepresentation, type Material } from 'three'
 
 const steps = new DataTexture(new Uint8Array([110, 190, 255]), 3, 1, RedFormat)
 steps.minFilter = steps.magFilter = NearestFilter
 steps.needsUpdate = true
 
 export const toon = (color: ColorRepresentation) => new MeshToonMaterial({ color, gradientMap: steps })
+
+/** For shapes that carry a colour of their own at every corner. */
+export const painted = new MeshToonMaterial({ vertexColors: true, gradientMap: steps })
+
+/** three.js draws the lines, and looks here for what to leave out. */
+export function withoutOutline<M extends Material>(material: M): M {
+  material.userData.outlineParameters = { visible: false }
+  return material
+}

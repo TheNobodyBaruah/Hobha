@@ -1,6 +1,6 @@
 <!--
-  Everyone around the table, as flat avatars. It is for computers where 3D does not work or is slow, and
-  the one to begin with until the 3D room has speech bubbles (M4.2). It changes nothing (STG-06).
+  Everyone around the table, as flat avatars. It is for computers where 3D does not work or is slow. Like
+  the 3D room, it only shows what happens, and changes nothing (STG-06).
 -->
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'

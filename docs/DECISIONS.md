@@ -2,6 +2,30 @@
 
 Newest first. Each entry says what was decided and why.
 
+## Creatures, faces and speech bubbles (M4.2)
+
+- **The room is a rectangle** of 28 by 24 metres with four walls (owner's decision), not round as in M4.1. The
+  camera is held inside for each direction by itself.
+- **One description holds the colours and the light** (`ui/src/stage/theme.ts`), so that a theme (M4.7) can be
+  another description. The seats and the limits of the camera are not part of it.
+- **The creatures are simple shapes in code** (`cast.ts`). The stage only knows `Creature`, with its height,
+  `live()` and `dispose()`, so a finished model can take its place (M4.4). Shapes that move together are joined into
+  one piece, which keeps the work for the graphics card small.
+- **A test measures the width** of every creature in every state, also with the head turned: less than 1.1 m
+  (STG-03). Another compares the shapes of the heads at 40 pixels. It finds heads that are too alike, but only the
+  owner can judge whether they are recognisable and original (STG-12, STG-15).
+- **One sheet of 16 pictures holds a face**, ten for the eyes and six for the mouth, drawn in code when a creature is
+  made. No picture files are loaded, so the page's content security policy stays as strict as it is.
+- **Until there are voices (Phase 7) the mouth moves while words arrive**, not with the loudness.
+- **Four states cannot happen yet**: using a tool (Phase 5), and firing, hit and silenced or eliminated (Phase 6).
+  Their poses and faces are there, and were checked with pictures.
+- **Everything is drawn all the time only while a conversation runs.** Otherwise the stage stops after the last
+  movement. With less movement (UI-07) only faces and light change, and heads do not turn.
+- **The bubble is a part of the page, not of the 3D picture**, like the names. So its text is sharp, always faces the
+  user, and can never be HTML. It is moved inwards at the edges, goes beside the
+  speaker's name where there is no room above it, and may cover a neighbour for a moment.
+- **3D is the first look on Windows and macOS, the flat stage on Linux** (owner's decision, STG-08).
+
 ## 2026-12-26: Themes for the room (planned for M4.7)
 
 **The owner's decisions**

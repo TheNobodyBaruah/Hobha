@@ -9,12 +9,13 @@ export interface View {
   target: Vector3
 }
 
-/** The room is round, and so has no corners in which the camera could get stuck. In metres. */
-export const ROOM = { radius: 14, height: 13 }
+/** In metres. The table stands in the middle, with its long side along the width. */
+export const ROOM = { width: 28, depth: 24, height: 13 }
 
 /** How far the camera stays away from the wall, the ceiling and the floor. */
 const MARGIN = 0.8
-const FARTHEST = ROOM.radius - MARGIN
+const SIDE = ROOM.width / 2 - MARGIN
+const FRONT = ROOM.depth / 2 - MARGIN
 const LOWEST = 0.4
 const HIGHEST = ROOM.height - MARGIN
 
@@ -25,7 +26,8 @@ const FOV = 42
 
 export function isInside({ x, y, z }: Vector3): boolean {
   const almost = 1e-6 // calculations with fractions are never quite exact
-  return Math.hypot(x, z) <= FARTHEST + almost && y >= LOWEST - almost && y <= HIGHEST + almost
+  const between = (value: number, low: number, high: number) => value >= low - almost && value <= high + almost
+  return between(x, -SIDE, SIDE) && between(y, LOWEST, HIGHEST) && between(z, -FRONT, FRONT)
 }
 
 /** Brings a view back into the room. It still looks in the same direction. */
@@ -43,17 +45,14 @@ export function keepInside({ camera, target }: View): View {
 
 /** How much of the way from a point in the room fits into it. More than 1 if all of it does. */
 function wayToWall(from: Vector3, way: Vector3): number {
-  const limits = [Infinity]
-  if (way.y > 0) limits.push((HIGHEST - from.y) / way.y)
-  if (way.y < 0) limits.push((LOWEST - from.y) / way.y)
-  // The wall is round: where is the distance from the middle, after t of the way, the radius?
-  const a = way.x ** 2 + way.z ** 2
-  if (a > 0) {
-    const b = from.x * way.x + from.z * way.z
-    const c = from.x ** 2 + from.z ** 2 - FARTHEST ** 2
-    limits.push((-b + Math.sqrt(b * b - a * c)) / a)
-  }
-  return Math.min(...limits)
+  // For each direction: how much of the way there is until the wall, the floor or the ceiling?
+  const until = (start: number, change: number, low: number, high: number) =>
+    change === 0 ? Infinity : ((change > 0 ? high : low) - start) / change
+  return Math.min(
+    until(from.x, way.x, -SIDE, SIDE),
+    until(from.y, way.y, LOWEST, HIGHEST),
+    until(from.z, way.z, -FRONT, FRONT),
+  )
 }
 
 /** The first view, and that of "Reset view". `aspect` is the width of the picture divided by its height. */
@@ -61,7 +60,7 @@ export function wholeTable(aspect: number): View & { fov: number } {
   const target = new Vector3(0, 0.9, 0)
   const direction = new Vector3(0, 0.42, 0.9).normalize()
   const halfWidth = 5.4 // the seats at both ends, with some space beside them
-  const farthest = 12.5
+  const farthest = 12.3
   const usual = halfWidth / (Math.tan((FOV * Math.PI) / 360) * aspect)
   const distance = Math.min(farthest, Math.max(9, usual))
   // In a narrow window the walls are too near, so the camera has to see more at once.
@@ -83,7 +82,7 @@ export function closeUp({ x, z }: Place): View {
 }
 
 /** How the camera can turn around what it looks at. The angles are measured from straight above. */
-export const TURN = { nearest: 1.8, farthest: ROOM.radius, highest: 0.1, lowest: 1.5 }
+export const TURN = { nearest: 1.8, farthest: 16, highest: 0.1, lowest: 1.5 }
 
 /** Turns the camera, or brings it nearer. The mouse does the same through three.js's own controls. */
 export function turned({ camera, target }: View, { around = 0, up = 0, nearer = 1 }): View {

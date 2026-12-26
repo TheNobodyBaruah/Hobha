@@ -1,17 +1,46 @@
 // The 3D stage. It only shows what it is given, and changes nothing in the conversation (STG-06).
 // Nothing here knows Svelte (PRD section 4.1).
 
-import { Group, MOUSE, PCFSoftShadowMap, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer } from 'three'
+import {
+  Group,
+  Mesh,
+  MOUSE,
+  type Object3D,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  PointLight,
+  Raycaster,
+  Scene,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { Avatar } from '../generated/Avatar'
-import { figure, NAME_HEIGHT } from './figure'
-import { room, stool } from './room'
+import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
+import { towards, type Who } from './cast'
+import { Creature } from './creature'
+import type { Mood } from './moods'
+import { bubbleSpot, type Label, turnTo } from './overlay'
+import { room, stools } from './room'
 import { seats, USER_PLACE, type Place } from './seats'
+import { SIMPLE } from './theme'
 import { closeUp, keepInside, TURN, turned, wholeTable, type View } from './view'
 
 export interface Person {
   id: string
-  avatar: Avatar | 'user'
+  avatar: Who
+}
+
+/** What is happening in the conversation. */
+export interface Scenery {
+  /** What each agent is doing. */
+  moods: Record<string, Mood>
+  /** Whose turn it is. */
+  speaker: string | null
+  /** How much has been said in this turn. When it grows, the mouth moves. */
+  said: number
+  /** The conversation goes on. If not, everyone sits still, and nothing has to be drawn. */
+  runs: boolean
 }
 
 export interface Options {
@@ -22,14 +51,34 @@ export interface Options {
 }
 
 const GLIDE_MS = 600
+/** How long the last movements need to come to rest. */
+const SETTLE_MS = 1500
+/** The mouth goes on for this long after the last words. */
+const TALK_MS = 450
+const GLOW = 4
+
+interface Seated {
+  creature: Creature
+  place: Place
+}
 
 export class Stage {
   private readonly renderer: WebGLRenderer
+  /** Draws everything twice, the first time as dark lines around it (STG-13). */
+  private readonly lines: OutlineEffect
   private readonly scene = new Scene()
   private readonly camera = new PerspectiveCamera(42, 1, 0.1, 60)
   private readonly controls: OrbitControls
   private readonly people = new Group()
-  private readonly places = new Map<string, Place>()
+  private readonly stools = new Group()
+  private readonly seated = new Map<string, Seated>()
+  /** The soft light on whoever speaks. */
+  private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
+  private bubble: HTMLElement | null = null
+  private scenery: Scenery = { moods: {}, speaker: null, said: 0, runs: false }
+  private lastWords = -Infinity
+  private settled = 0
+  private before = 0
   private readonly names = new Map<string, HTMLElement>()
   private readonly resized: ResizeObserver
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
@@ -47,9 +96,10 @@ export class Stage {
     this.renderer = new WebGLRenderer({ canvas, antialias: true })
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = PCFSoftShadowMap
-    const { group, background } = room()
+    this.lines = new OutlineEffect(this.renderer, { defaultThickness: 0.0032, defaultColor: [0.09, 0.06, 0.05] })
+    const { group, background } = room(SIMPLE)
     this.scene.background = background
-    this.scene.add(group, this.people)
+    this.scene.add(group, this.stools, this.people, this.glow)
 
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
@@ -72,15 +122,30 @@ export class Stage {
 
   /** Who sits at the table. The user's stool stays when they only listen. */
   show(agents: Person[], userTakesPart: boolean): void {
-    this.people.clear()
-    this.places.clear()
-    this.people.add(stool(USER_PLACE))
+    this.empty()
+    const places = seats(agents.length)
+    this.stools.add(...stools([USER_PLACE, ...places], SIMPLE))
     if (userTakesPart) this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
-    for (const [i, place] of seats(agents.length).entries()) {
-      this.people.add(stool(place))
-      this.seat(agents[i]!, place)
-    }
+    for (const [i, place] of places.entries()) this.seat(agents[i]!, place)
+    this.wake()
+  }
+
+  /** What happens now. The stage finds the way there by itself, so that nobody jumps. */
+  play(next: Scenery): void {
+    const before = this.scenery
+    if (next.speaker === before.speaker && next.said > before.said) this.lastWords = performance.now()
+    if (next.speaker !== before.speaker && next.said > 0) this.lastWords = performance.now()
+    this.scenery = next
+    this.wake()
+  }
+
+  /** The page writes what the speaker says into this, and the stage puts it above the speaker. */
+  say(element: HTMLElement): () => void {
+    this.bubble = element
     this.draw()
+    return () => {
+      if (this.bubble === element) this.bubble = null
+    }
   }
 
   /** The page writes the names, so that they are read out and can be reached with the keyboard. */
@@ -91,10 +156,10 @@ export class Stage {
   }
 
   focus(id: string): void {
-    const place = this.places.get(id)
-    if (!place) return
+    const one = this.seated.get(id)
+    if (!one) return
     this.untouched = false
-    this.goTo(closeUp(place))
+    this.goTo(closeUp(one.place))
   }
 
   reset(): void {
@@ -111,15 +176,30 @@ export class Stage {
     this.canvas.removeEventListener('dblclick', this.doubleClick)
     this.canvas.removeEventListener('keydown', this.key)
     this.canvas.removeEventListener('webglcontextrestored', this.draw)
+    this.empty()
     this.renderer.dispose()
     this.renderer.forceContextLoss() // a window can have only a few of them
   }
 
   private seat({ id, avatar }: Person, place: Place): void {
-    const one = figure(avatar, place)
-    one.userData.id = id
-    this.people.add(one)
-    this.places.set(id, place)
+    const creature = new Creature(avatar, place, this.seated.size)
+    creature.group.userData.id = id
+    this.people.add(creature.group)
+    this.seated.set(id, { creature, place })
+  }
+
+  private empty(): void {
+    for (const { creature } of this.seated.values()) creature.dispose()
+    for (const stool of this.stools.children) if (stool instanceof Mesh) stool.geometry.dispose()
+    this.people.clear()
+    this.stools.clear()
+    this.seated.clear()
+  }
+
+  /** Draws until everything has come to rest, or as long as the conversation runs. */
+  private wake(): void {
+    this.settled = performance.now() + SETTLE_MS
+    this.draw()
   }
 
   private whole(): View {
@@ -154,9 +234,31 @@ export class Stage {
 
   private readonly render = (now: number): void => {
     this.frame = 0
+    const seconds = Math.min(0.1, Math.max(0, now - this.before) / 1000)
+    this.before = now
     if (this.glide) this.step(now)
-    this.renderer.render(this.scene, this.camera)
-    this.placeNames()
+    this.act(now, seconds)
+    if (this.canvas.clientWidth) {
+      this.lines.render(this.scene, this.camera)
+      this.placeNames()
+    }
+    if (this.scenery.runs || now < this.settled) this.draw()
+  }
+
+  /** Everyone does a little more of what they are doing. */
+  private act(now: number, seconds: number): void {
+    const { moods, speaker, runs } = this.scenery
+    const calm = this.options.calm()
+    const talking = runs && now - this.lastWords < TALK_MS
+    const heard = speaker === null ? undefined : this.seated.get(speaker)
+    for (const [id, { creature, place }] of this.seated) {
+      const mood = moods[id] ?? (moods[speaker ?? ''] === 'speaking' ? 'listening' : 'idle')
+      const looks = heard && heard.place !== place && mood !== 'eliminated' && !calm
+      const moment = { time: runs ? now / 1000 : 0, mood, talking: talking && id === speaker, moves: runs && !calm, blinks: runs }
+      creature.live(moment, looks ? turnTo(place, heard.place) : 0, seconds)
+    }
+    this.glow.intensity = towards(this.glow.intensity, heard ? GLOW : 0, seconds, 6)
+    if (heard) this.glow.position.set(heard.place.x * 0.8, 2.5, heard.place.z * 0.8)
   }
 
   private step(now: number): void {
@@ -171,14 +273,27 @@ export class Stage {
   private placeNames(): void {
     const { clientWidth: width, clientHeight: height } = this.canvas
     for (const [id, element] of this.names) {
-      const place = this.places.get(id)
-      if (!place) continue
-      const point = new Vector3(place.x, NAME_HEIGHT, place.z).project(this.camera)
+      const one = this.seated.get(id)
+      if (!one) continue
+      const point = new Vector3(one.place.x, one.creature.height + 0.12, one.place.z).project(this.camera)
       element.style.visibility = point.z < 1 ? 'visible' : 'hidden' // not if it is behind the camera
       element.style.zIndex = String(Math.round((1 - point.z) * 10_000)) // the nearest is on top
       const [x, y] = [((point.x + 1) / 2) * width, ((1 - point.y) / 2) * height]
       element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
+      if (id === this.scenery.speaker) this.placeBubble(point.z < 1, { x, y, width: element.offsetWidth })
     }
+  }
+
+  private placeBubble(seen: boolean, name: Label): void {
+    if (!this.bubble) return
+    const { offsetWidth, offsetHeight, style } = this.bubble
+    const { clientWidth, clientHeight } = this.canvas
+    const bubble = { width: offsetWidth, height: offsetHeight }
+    const { left, top, tail } = bubbleSpot(name, bubble, { width: clientWidth, height: clientHeight })
+    style.visibility = seen ? 'visible' : 'hidden'
+    style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`
+    style.setProperty('--tail', `${(tail ?? 0).toFixed(1)}px`)
+    this.bubble.classList.toggle('beside', tail === null)
   }
 
   private readonly resize = (): void => {
@@ -210,8 +325,9 @@ export class Stage {
     const point = new Vector2(((event.clientX - left) / width) * 2 - 1, 1 - ((event.clientY - top) / height) * 2)
     const ray = new Raycaster()
     ray.setFromCamera(point, this.camera)
-    const hit = ray.intersectObjects(this.people.children)[0]
-    return hit?.object.parent?.userData.id ?? null
+    let one: Object3D | null = ray.intersectObjects(this.people.children)[0]?.object ?? null
+    while (one && !one.userData.id) one = one.parent
+    return one?.userData.id ?? null
   }
 
   private readonly down = ({ clientX: x, clientY: y }: PointerEvent): void => {
