@@ -8,7 +8,7 @@ use std::time::Duration;
 use hobha_domain::{
     AgentId, Avatar, FloorPolicy, Role, SessionId, SessionKind, Settings, TimeLimit, one_line,
 };
-use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible};
+use hobha_llm::{ApiKey, ChatProvider, Provider as Model, Service};
 use hobha_orchestrator::{Clock, Providers, SystemClock};
 use hobha_store::{NewAgent, NewSession};
 use hobha_testkit::MockProvider;
@@ -43,7 +43,10 @@ pub struct Plan {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Provider {
-    address: String,
+    /// Whose models these are, such as `anthropic`. Without it, any address with OpenAI's older format.
+    service: Option<Service>,
+    /// Not needed for a service whose address Hobha knows.
+    address: Option<String>,
     /// The name of a line in `.env`, or of an environment variable. A model on this computer needs none.
     key_name: Option<String>,
 }
@@ -148,12 +151,15 @@ impl Plan {
     }
 }
 
-fn connect(name: &str, provider: &Provider) -> Result<OpenAiCompatible, String> {
+fn connect(name: &str, provider: &Provider) -> Result<Model, String> {
+    let service = provider.service.unwrap_or(Service::Other);
+    let address = provider.address.as_deref().or(service.address());
+    let address = address.ok_or_else(|| format!("{name} needs an address or a service."))?;
     let key = match &provider.key_name {
         Some(key_name) => Some(read_key(name, key_name)?),
         None => None,
     };
-    OpenAiCompatible::new(&provider.address, key).map_err(|error| format!("{name}: {error}."))
+    Model::new(service, address, key).map_err(|error| format!("{name}: {error}."))
 }
 
 /// Looks in `.env`, and then in the environment. None of the messages repeat what was found, or what
@@ -230,6 +236,23 @@ mod tests {
         assert!(error(&format!("topic = \"Tea\"\nminuts = 5\n{AGENT}")).contains("line 2"));
         let unknown = AGENT.replace("mock", "nvidia");
         assert!(error(&format!("topic = \"Tea\"\n{unknown}")).contains("provider"));
+    }
+
+    #[test]
+    fn llm_01_a_service_brings_its_own_address() {
+        let agent = AGENT.replace("mock", "mine") + "model = \"m\"\n";
+        let try_with = |lines: &str| {
+            let plan = Plan::read(&format!(
+                "topic = \"Tea\"\n{agent}[providers.mine]\n{lines}"
+            ))?;
+            plan.providers(&plan.new_session()).map(|_| ())
+        };
+        assert_eq!(try_with("service = \"ollama\""), Ok(()));
+        assert_eq!(try_with("address = \"http://localhost:1/v1\""), Ok(()));
+        let both = "service = \"anthropic\"\naddress = \"http://localhost:1/v1\"";
+        assert_eq!(try_with(both), Ok(()));
+        assert!(try_with("").unwrap_err().contains("needs an address"));
+        assert!(try_with("service = \"unknown\"").is_err());
     }
 
     /// Somebody pastes the key into the conversation file, in several wrong places.

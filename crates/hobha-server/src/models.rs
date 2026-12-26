@@ -5,13 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_llm::{ApiKey, ChatProvider, OpenAiCompatible, ProviderError, base_address};
+use hobha_llm::{ApiKey, ChatProvider, Provider, ProviderError, Service, base_address};
 use hobha_orchestrator::{Connect, Providers};
 use hobha_store::{NewSession, ProviderKind, SavedItems, SavedProvider, Secrets};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
-
-const NVIDIA: &str = "https://integrate.api.nvidia.com/v1";
 
 /// Reads keys only while a conversation starts or resumes.
 pub struct SavedModels {
@@ -55,13 +53,9 @@ impl Connect for SavedModels {
 }
 
 impl SavedModels {
-    async fn reach(
-        &self,
-        provider: &SavedProvider,
-        deadline: Instant,
-    ) -> Result<OpenAiCompatible, String> {
+    async fn reach(&self, provider: &SavedProvider, deadline: Instant) -> Result<Provider, String> {
         let key = match &provider.key_name {
-            None if provider.kind == ProviderKind::Nvidia => return Err("it has no key".into()),
+            None if service(provider.kind).needs_key() => return Err("it has no key".into()),
             None => None,
             Some(name) => {
                 let (secrets, name) = (self.secrets.clone(), name.clone());
@@ -75,23 +69,35 @@ impl SavedModels {
                 ))
             }
         };
-        OpenAiCompatible::new(address(provider), key).map_err(|error| error.to_string())
+        Provider::new(service(provider.kind), address(provider), key)
+            .map_err(|error| error.to_string())
     }
 }
 
 /// Where the provider is.
 pub fn address(provider: &SavedProvider) -> &str {
-    match provider.kind {
-        ProviderKind::Nvidia => NVIDIA,
-        ProviderKind::OpenaiCompatible => {
-            base_address(provider.address.as_deref().unwrap_or_default())
-        }
+    let own = || base_address(provider.address.as_deref().unwrap_or_default());
+    service(provider.kind).address().unwrap_or_else(own)
+}
+
+/// `hobha-llm` can be used without Hobha's database, so it has a list of its own.
+pub fn service(kind: ProviderKind) -> Service {
+    match kind {
+        ProviderKind::Openai => Service::OpenAi,
+        ProviderKind::Anthropic => Service::Anthropic,
+        ProviderKind::Gemini => Service::Gemini,
+        ProviderKind::Nvidia => Service::Nvidia,
+        ProviderKind::Deepseek => Service::DeepSeek,
+        ProviderKind::Minimax => Service::MiniMax,
+        ProviderKind::Openrouter => Service::OpenRouter,
+        ProviderKind::Ollama => Service::Ollama,
+        ProviderKind::OpenaiCompatible => Service::Other,
     }
 }
 
 /// Could the provider be used, with or without a key?
 pub fn check_address(provider: &SavedProvider, has_key: bool) -> Result<(), ProviderError> {
     let key = has_key.then(|| ApiKey::new("any"));
-    OpenAiCompatible::new(address(provider), key)?;
+    Provider::new(service(provider.kind), address(provider), key)?;
     Ok(())
 }

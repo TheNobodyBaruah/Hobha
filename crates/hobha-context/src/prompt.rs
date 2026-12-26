@@ -170,10 +170,7 @@ impl Prompt {
                 last.text.push_str("\n\n");
                 last.text.push_str(text);
             }
-            _ => self.messages.push(ChatMessage {
-                role,
-                text: text.to_owned(),
-            }),
+            _ => self.messages.push(ChatMessage::new(role, text)),
         }
     }
 }

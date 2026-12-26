@@ -1,0 +1,118 @@
+//! OpenAI's "Responses" format.
+
+use serde_json::{Value, json};
+
+use crate::reader::{End, Reader, kept, parse, problem};
+use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
+
+pub(crate) fn body(request: &ChatRequest) -> Value {
+    let mut instructions = Vec::new();
+    let mut input = Vec::new();
+    for message in &request.messages {
+        let role = match message.role {
+            ChatRole::System => {
+                instructions.push(message.text.as_str());
+                continue;
+            }
+            ChatRole::User => "user",
+            ChatRole::Assistant => "assistant",
+        };
+        // One reply can be several things here, such as its thinking and its message.
+        match kept(message, Service::OpenAi, &request.model) {
+            Some(Value::Array(output)) => input.extend(output.iter().cloned()),
+            _ => input.push(json!({ "role": role, "content": message.text })),
+        }
+    }
+    let mut body = json!({
+        "model": request.model,
+        "instructions": instructions.join("\n\n"),
+        "input": input,
+        "stream": true,
+        // OpenAI would otherwise keep each reply for at least 30 days. This changes neither its cache
+        // nor the price.
+        "store": false,
+    });
+    if let Some(effort) = &request.reasoning_effort {
+        body["reasoning"] = json!({ "effort": effort });
+    }
+    if let Some(limit) = request.max_output_tokens {
+        body["max_output_tokens"] = json!(limit);
+    }
+    body
+}
+
+#[derive(Default)]
+pub(crate) struct Reply {
+    /// Everything the reply is made of, complete and in order.
+    output: Vec<Value>,
+}
+
+impl Reader for Reply {
+    fn read(&mut self, event: &str, end: &mut End) -> Result<Vec<StreamItem>, ProviderError> {
+        let event: Value = parse(event)?;
+        let delta = || event["delta"].as_str().unwrap_or_default().to_owned();
+        let item = match event["type"].as_str().unwrap_or_default() {
+            // When a model declines to answer, that is what it says.
+            "response.output_text.delta" | "response.refusal.delta" => {
+                StreamItem::TextDelta(delta())
+            }
+            "response.reasoning_summary_text.delta" => StreamItem::SummaryDelta(delta()),
+            // Only other services that use this format show the thinking itself.
+            "response.reasoning_text.delta" => StreamItem::ThoughtDelta(delta()),
+            // A summary has several parts, and nothing else tells them apart.
+            "response.reasoning_summary_part.added" if event["summary_index"] != 0 => {
+                StreamItem::SummaryDelta("\n\n".into())
+            }
+            "response.output_item.done" => {
+                self.output.push(event["item"].clone());
+                return Ok(Vec::new());
+            }
+            "response.completed" => {
+                finish(&event["response"], StopReason::Finished, end);
+                return Ok(Vec::new());
+            }
+            "response.incomplete" => {
+                let response = &event["response"];
+                let reason = response["incomplete_details"]["reason"].as_str();
+                let reason = match reason.unwrap_or("incomplete") {
+                    "max_output_tokens" => StopReason::TooLong,
+                    "content_filter" => StopReason::Filtered,
+                    other => StopReason::Other(other.to_owned()),
+                };
+                finish(response, reason, end);
+                return Ok(Vec::new());
+            }
+            "response.failed" => return Err(failure(&event["response"]["error"])),
+            "error" if event["error"].is_object() => return Err(failure(&event["error"])),
+            "error" => return Err(failure(&event)),
+            _ => return Ok(Vec::new()), // OpenAI adds new kinds of events now and then
+        };
+        Ok(vec![item])
+    }
+
+    fn reply_to_keep(&mut self) -> Option<Value> {
+        // `phase` says whether a message was the answer or only an announcement. It must not get lost.
+        let needed = |item: &Value| item["type"] == "reasoning" || item["phase"].is_string();
+        let needed = self.output.iter().any(needed);
+        needed.then(|| Value::Array(std::mem::take(&mut self.output)))
+    }
+}
+
+fn finish(response: &Value, reason: StopReason, end: &mut End) {
+    let count = |name: &str| response["usage"][name].as_u64();
+    if let (Some(input_tokens), Some(output_tokens)) =
+        (count("input_tokens"), count("output_tokens"))
+    {
+        end.usage = Some(Usage {
+            input_tokens,
+            output_tokens,
+        });
+    }
+    end.stopped = Some(reason);
+    end.complete = true;
+}
+
+fn failure(error: &Value) -> ProviderError {
+    let kind = error["code"].as_str().unwrap_or_default();
+    problem(kind, error["message"].as_str())
+}

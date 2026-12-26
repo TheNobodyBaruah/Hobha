@@ -165,7 +165,7 @@ test('sec-01 a key is sent once and then gone from the page', async () => {
   open()
   await see('Your agents need a provider')
   press('Open Settings')
-  press('Add NVIDIA')
+  press('Add a provider')
   type('Key', 'test-SECRET')
   const field = document.querySelector<HTMLInputElement>('input[type=password]')!
   expect(field.value).toBe('test-SECRET')
@@ -183,6 +183,41 @@ test('sec-01 a key is sent once and then gone from the page', async () => {
   expect(asked.find((one) => one.what.startsWith('PATCH'))!.body.key).toBeNull()
 })
 
+test('llm-01 every service can be added', async () => {
+  answers['GET /api/providers'] = () => []
+  answers['POST /api/providers'] = () => nvidia
+  open()
+  await see('Your agents need a provider')
+  press('Open Settings')
+  press('Add a provider')
+  const choose = (kind: string) => {
+    const select = document.querySelector('select')!
+    select.value = kind
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+  }
+  const label = () => document.querySelector<HTMLInputElement>('form.new input')!
+  const key = () => document.querySelector<HTMLInputElement>('input[type=password]')
+  type('Key', 'test-SECRET')
+  choose('anthropic')
+  expect(label().value).toBe('Anthropic')
+  expect(key()!.value, 'a key belongs to one service').toBe('')
+  choose('ollama')
+  expect(key(), 'models on this computer need no key').toBeNull()
+  choose('openai_compatible')
+  expect(label().value).toBe('')
+  type('Name', 'Mine')
+  type('Address', 'https://example.com/v1')
+  choose('gemini')
+  expect(label().value, 'a name that was typed stays').toBe('Mine')
+  type('Key', 'test-SECRET')
+  press('Save provider')
+  await vi.waitFor(() => expect(times('POST /api/providers')).toBe(1))
+  expect(asked.find((one) => one.what === 'POST /api/providers')!.body).toEqual({
+    kind: 'gemini', label: 'Mine', address: null, key: 'test-SECRET',
+  })
+})
+
 test('sec-01 a new provider whose key could not be kept is not added twice', async () => {
   let providers: ProviderView[] = []
   answers['GET /api/providers'] = () => providers
@@ -193,7 +228,7 @@ test('sec-01 a new provider whose key could not be kept is not added twice', asy
   open()
   await see('Your agents need a provider')
   press('Open Settings')
-  press('Add NVIDIA')
+  press('Add a provider')
   type('Key', 'test-SECRET')
   press('Save provider')
   await see('it is locked')
@@ -704,7 +739,7 @@ test('agt-05 the user can read what each agent is told', async () => {
 
 test('sec-08 the page says who receives the conversation, and that NVIDIA logs it', async () => {
   const ollama = { ...nvidia, id: 'p2', kind: 'openai_compatible', label: 'Ollama', address: 'http://localhost:11434/v1' }
-  // Added with "Add another service" instead of "Add NVIDIA", which changes nothing about who gets it.
+  // Added as "Another service" instead of NVIDIA, which changes nothing about who gets it.
   const other = { ...ollama, id: 'p3', label: 'Mine', address: 'https://integrate.api.nvidia.com/v1' }
   answers['GET /api/providers'] = () => [ollama, nvidia, other]
   open()

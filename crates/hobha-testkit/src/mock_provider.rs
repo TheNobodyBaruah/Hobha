@@ -41,6 +41,8 @@ impl Drop for OpenRequest {
 #[derive(Debug, Clone, Default)]
 pub struct MockReply {
     pub thought: String,
+    /// The thought is only a summary, as with some real providers.
+    pub summary: bool,
     pub text: String,
     /// How long it takes to say each word.
     pub word_time: Duration,
@@ -120,7 +122,11 @@ impl ChatProvider for MockProvider {
             let output = thoughts.len() + texts.len();
             for word in thoughts {
                 pause(reply.word_time).await;
-                yield Ok(StreamItem::ThoughtDelta(word));
+                yield Ok(if reply.summary {
+                    StreamItem::SummaryDelta(word)
+                } else {
+                    StreamItem::ThoughtDelta(word)
+                });
             }
             for word in texts {
                 pause(reply.word_time).await;
@@ -163,10 +169,7 @@ mod tests {
     fn request() -> ChatRequest {
         ChatRequest {
             model: "mock".into(),
-            messages: vec![ChatMessage {
-                role: ChatRole::User,
-                text: "Tea or coffee?".into(),
-            }],
+            messages: vec![ChatMessage::new(ChatRole::User, "Tea or coffee?")],
             reasoning_effort: None,
             max_output_tokens: None,
         }

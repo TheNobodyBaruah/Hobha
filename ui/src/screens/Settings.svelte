@@ -3,6 +3,7 @@
   import { explain, Refusal, type Api } from '../api'
   import type { AppChoices } from '../generated/AppChoices'
   import type { ProviderKind } from '../generated/ProviderKind'
+  import { services, usualLabel } from '../services'
   import type { ProviderView } from '../generated/ProviderView'
   import type { Reason } from '../generated/Reason'
   import DeleteButton from '../parts/DeleteButton.svelte'
@@ -70,8 +71,16 @@
     })
   }
 
-  const add = (kind: ProviderKind) =>
-    (form = { id: null, kind, label: kind === 'nvidia' ? 'NVIDIA' : '', address: '', hasKey: false, key: '' })
+  const hint = $derived(services.find((service) => service.kind === form?.kind)?.hint)
+
+  const add = () => (form = { id: null, kind: 'nvidia', label: usualLabel('nvidia'), address: '', hasKey: false, key: '' })
+  function choose(event: Event & { currentTarget: HTMLSelectElement }) {
+    if (!form) return
+    const kind = event.currentTarget.value as ProviderKind
+    // A name that the user typed stays.
+    const label = form.label === usualLabel(form.kind) ? usualLabel(kind) : form.label
+    form = { ...form, kind, label, key: '' } // a key belongs to one service
+  }
   const edit = ({ id, kind, label, address, has_key }: ProviderView) =>
     (form = { id, kind, label, address, hasKey: has_key, key: '' })
 
@@ -79,7 +88,7 @@
     event.preventDefault()
     if (!form) return
     const { id, kind, label, address } = form
-    const provider = { kind, label, address: kind === 'nvidia' ? null : address, key: form.key || null }
+    const provider = { kind, label, address: kind === 'openai_compatible' ? address : null, key: form.key || null }
     const saved = await attempt(async () => {
       await (id ? api.changeProvider(id, provider) : api.addProvider(provider))
     })
@@ -147,6 +156,17 @@
 
     {#if form}
       <form class="note new" onsubmit={save}>
+        {#if form.id === null}
+          <label class="field">
+            Service
+            <select value={form.kind} onchange={choose}>
+              {#each services as service (service.kind)}
+                <option value={service.kind}>{service.name}</option>
+              {/each}
+            </select>
+            {#if hint}<span class="soft">{hint}</span>{/if}
+          </label>
+        {/if}
         <label class="field">
           Name
           <input bind:value={form.label} maxlength="60" />
@@ -156,23 +176,24 @@
             Address
             <input bind:value={form.address} placeholder="http://localhost:11434/v1" spellcheck="false" />
             <span class="soft">
-              It usually ends with /v1. For NVIDIA, use the "Add NVIDIA" button instead, which knows the address.
-              Changing the address of a provider deletes its key.
+              It usually ends with /v1. Changing the address of a provider deletes its key.
             </span>
           </label>
         {/if}
-        <label class="field">
-          Key
-          <input
-            type="password"
-            autocomplete="off"
-            bind:value={form.key}
-            placeholder={form.hasKey ? 'Leave this empty to keep the saved key' : ''}
-          />
-          {#if form.kind === 'openai_compatible'}
-            <span class="soft">A model on this computer usually needs none.</span>
-          {/if}
-        </label>
+        {#if form.kind !== 'ollama'}
+          <label class="field">
+            Key
+            <input
+              type="password"
+              autocomplete="off"
+              bind:value={form.key}
+              placeholder={form.hasKey ? 'Leave this empty to keep the saved key' : ''}
+            />
+            {#if form.kind === 'openai_compatible'}
+              <span class="soft">A model on this computer usually needs none.</span>
+            {/if}
+          </label>
+        {/if}
         <div class="row">
           <button class="main" disabled={busy}>{busy ? 'Saving…' : 'Save provider'}</button>
           <button type="button" onclick={() => (form = null)}>Cancel</button>
@@ -180,8 +201,7 @@
       </form>
     {:else}
       <div class="row">
-        <button onclick={() => add('nvidia')}>Add NVIDIA</button>
-        <button onclick={() => add('openai_compatible')}>Add another service, or a model on this computer</button>
+        <button onclick={add}>Add a provider</button>
       </div>
     {/if}
   </section>

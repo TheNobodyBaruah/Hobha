@@ -8,12 +8,12 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use hobha_domain::{check_agent_name, model_name, one_line};
 use hobha_llm::{ProviderError, base_address};
-use hobha_store::{ProviderKind, SavedAgent, SavedProvider, Secrets, StoreError};
+use hobha_store::{SavedAgent, SavedProvider, Secrets, StoreError};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 use crate::api::{App, Body, Done, ItemId};
-use crate::models::{address, check_address};
+use crate::models::{address, check_address, service};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
 use crate::wire::{ProviderRequest, ProviderView, SavedAgentRequest};
@@ -129,13 +129,11 @@ fn read(id: Uuid, request: ProviderRequest) -> Result<(SavedProvider, Option<Str
         id,
         kind: request.kind,
         label,
-        address: match request.kind {
-            ProviderKind::Nvidia => None,
-            ProviderKind::OpenaiCompatible => {
-                let address = one_line(&request.address.unwrap_or_default());
-                Some(base_address(&address).to_owned())
-            }
-        },
+        // Only an address that Hobha does not know itself is saved.
+        address: service(request.kind).address().is_none().then(|| {
+            let address = one_line(&request.address.unwrap_or_default());
+            base_address(&address).to_owned()
+        }),
         key_name: None,
     };
     Ok((provider, (!key.is_empty()).then_some(key)))

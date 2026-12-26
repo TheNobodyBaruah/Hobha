@@ -69,6 +69,33 @@ async fn thk_03_thoughts_reach_the_user_and_no_agent() {
     assert!(table.thread().await.iter().all(|m| !m.contains("SECRET")));
 }
 
+/// Saved events never change, so a wrong label would stay for ever.
+#[tokio::test(start_paused = true)]
+async fn thk_01_a_summary_is_not_saved_as_the_thinking_itself() {
+    let raw = MockReply {
+        thought: "Hmm.".into(),
+        ..MockReply::says("Tea.")
+    };
+    let summary = MockReply {
+        summary: true,
+        ..raw.clone()
+    };
+    // What came before a failure does not count.
+    let broken = MockReply {
+        error: Some(ProviderError::Broken("cut".into())),
+        ..summary.clone()
+    };
+    let table = Table::running(turn_limit(2), vec![vec![summary], vec![broken, raw]]).await;
+    table.ended().await;
+    let events = table.events().await;
+    let thoughts = events.iter().filter_map(|event| match &event.payload {
+        EventPayload::ThoughtRecorded { thought, .. } => Some(thought.clone()),
+        _ => None,
+    });
+    let expected = [Thought::Summary("Hmm.".into()), Thought::Raw("Hmm.".into())];
+    assert_eq!(thoughts.collect::<Vec<_>>(), expected);
+}
+
 #[tokio::test(start_paused = true)]
 async fn llm_03_each_model_is_shown_what_the_others_said() {
     let table = Table::running(turn_limit(3), vec![vec![MockReply::says("Tea.")], vec![]]).await;
