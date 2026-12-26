@@ -28,6 +28,10 @@ Newest first. Each entry says what was decided and why.
   to be run again after a model has changed.
 - **The eyes of someone who speaks are open wider** than in M4.2. On the finished faces they looked annoyed.
 
+**Measured in the real window on Windows** with integrated graphics: 60 frames per second with ten finished creatures and
+the user, at 1072 x 815 and at 1642 x 1012. An avatar can be used only once, so for this the test window was told that all
+ten look like these two. The content security policy blocked nothing. **Not tried:** a Mac, and Linux.
+
 **No new packages.** Triangles: Emberling 14,704 and Petalmoth 14,696, of 15,000 allowed. Files: 0.5 and 0.6 MB.
 
 ## Replay, catching up and export (M4.3)
