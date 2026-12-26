@@ -11,6 +11,12 @@ Newest first. Each entry says what was decided and why.
   level, so "as usual" is the most that this model can do.
 - **Why this one:** OpenRouter says that the company behind its free version neither keeps nor trains on what it is sent.
 
+**The owner's decisions at the end of Phase 3**
+
+- **The cost limit is checked before each turn, but not before a retry** (RUN-09). A failed attempt rarely says what it
+  cost. The PRD is changed.
+- **The estimate before the start (CONV-06) is now M9.4.**
+
 **Checked** against https://openrouter.ai/api/v1/models and the page of the model on 2026-12-26. The free models at
 OpenRouter change often, so this one may disappear.
 
