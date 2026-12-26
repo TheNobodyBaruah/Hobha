@@ -31,7 +31,7 @@
   let atEnd = $state(true)
 
   const session = $derived(talk.session)
-  const open = $derived(!reading && (session?.status === 'running' || session?.status === 'paused'))
+  const open = $derived(!reading && !talk.replay && (session?.status === 'running' || session?.status === 'paused'))
   const picks = $derived(open && (session?.settings.floor_policy === 'user_picks' || talk.waiting))
   const avatar = (agent: AgentId) => session?.agents.find((other) => other.id === agent)?.avatar
 
@@ -48,6 +48,10 @@
     talk.startAt = null // only once, not at every look at this screen
     atEnd = false
     list.querySelector(`[data-seq="${found}"]`)?.scrollIntoView?.({ block: 'center' })
+  })
+  // A replay fills the chat from the beginning, wherever the user was reading.
+  $effect(() => {
+    if (talk.replay) atEnd = true
   })
   const scrolled = () => {
     if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
@@ -149,7 +153,9 @@
       </p>
     {/if}
     {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
-    {#if session && talk.over}
+    {#if talk.replay}
+      <p class="soft">This is a replay. No model is asked, and nothing is changed.</p>
+    {:else if session && talk.over}
       <p class="soft">This conversation is over, and can only be read.</p>
     {:else if reading?.blockedBy}
       <p class="soft">

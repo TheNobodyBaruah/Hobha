@@ -30,6 +30,14 @@ export function moodOf(agent: { id: string; state: AgentState }, turn: Speaking 
   return turn.text ? 'speaking' : 'thinking'
 }
 
+/**
+ * The same for someone at the table where the last words are still in the bubble, while the next agent
+ * already thinks.
+ */
+export function moodAt(agent: { id: string; state: AgentState }, turn: Speaking | null, spoken: Speaking | null): Mood {
+  return moodOf(agent, turn?.agent === agent.id ? turn : spoken)
+}
+
 /** One moment on the stage. */
 export interface Moment {
   /** In seconds. */

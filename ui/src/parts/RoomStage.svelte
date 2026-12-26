@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { AgentId } from '../generated/AgentId'
-  import { moodOf } from '../stage/moods'
+  import { moodAt } from '../stage/moods'
   import type { Person, Stage } from '../stage/stage'
   import type { Talk } from '../talk.svelte'
   import { bubble } from '../words'
@@ -53,10 +53,10 @@
   $effect(() => stage?.show(JSON.parse(people), takesPart))
   $effect(() =>
     stage?.play({
-      moods: Object.fromEntries(agents.map((agent) => [agent.id, moodOf(agent, talk.turn)])),
-      speaker: talk.turn?.agent ?? null,
-      said: talk.turn?.text.length ?? 0,
-      runs: talk.runs,
+      moods: Object.fromEntries(agents.map((agent) => [agent.id, moodAt(agent, talk.turn, talk.spoken)])),
+      speaker: talk.spoken?.agent ?? null,
+      said: talk.spoken?.text.length ?? 0,
+      runs: talk.moves,
     }),
   )
 
@@ -80,7 +80,7 @@
       <button
         class={[
           'name',
-          { speaking: talk.turn?.agent === agent.id, chosen: focus === agent.id, out: agent.state !== 'active' },
+          { speaking: talk.spoken?.agent === agent.id, chosen: focus === agent.id, out: agent.state !== 'active' },
         ]}
         aria-label="Show the newest message of {agent.name}"
         onclick={() => onfocus(agent.id)}
@@ -90,11 +90,11 @@
         {agent.name}
       </button>
     {/each}
-    {#if talk.turn}
+    {#if talk.spoken}
       <!-- The chat already reads it out. -->
       <div class="bubble" aria-hidden="true" {@attach spoken}>
-        <strong>{talk.name({ agent: talk.turn.agent })}</strong>
-        <span>{bubble(talk.turn.text) || '...'}</span>
+        <strong>{talk.name({ agent: talk.spoken.agent })}</strong>
+        <span>{bubble(talk.spoken.text) || '...'}</span>
       </div>
     {/if}
   </div>

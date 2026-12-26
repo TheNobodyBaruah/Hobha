@@ -2,16 +2,18 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::*;
 use futures::future::join_all;
 use hobha_domain::*;
+use hobha_llm::ProviderError;
 use hobha_server::*;
 use hobha_store::{EventStore, PgStore};
-use hobha_testkit::{MemoryStore, TestClock, with_database};
+use hobha_testkit::{MemoryStore, MockReply, TestClock, with_database};
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn u4_the_user_joins_a_conversation_and_stops_it() {
@@ -501,4 +503,111 @@ async fn prd_5_1_closing_the_app_and_opening_it_again_with_postgres() {
         store.close().await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn hist_07_an_export_has_everything_except_what_is_secret() {
+    let store = Arc::new(MemoryStore::default());
+    let reply = MockReply {
+        thought: "I like tea.".into(),
+        reasoning: Some(json!({ "blob": "only-for-the-provider" })),
+        ..says("Tea is best.")
+    };
+    let options = Options {
+        saved: store.clone(),
+        ..options(store.clone(), Arc::new(Mocks { reply, times: 100 }))
+    };
+    let api = Api::start(options).await;
+    let provider = json!({ "kind": "openai_compatible", "label": "My service",
+        "address": "https://private.example/v1", "key": "test-SECRET" });
+    let provider: Value = api
+        .post("/api/providers", provider)
+        .await
+        .json()
+        .await
+        .unwrap();
+
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["user_name"] = json!("Asha");
+    new["agents"][0]["provider"] = provider["id"].clone();
+    new["agents"][0]["system_prompt"] = json!("Be kind.");
+    let id = api.create(new).await.id;
+    let mut stream = api.watch(id, 0).await;
+    api.done(&path(id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::MessageCommitted { .. })))
+        .await;
+    api.done(&path(id, "/stop"), json!(null)).await;
+    while stream.next().await.is_some() {}
+
+    let exported = api.server.export(id).await.unwrap();
+    assert!(
+        exported.file_name.starts_with("Tea 20"),
+        "{}",
+        exported.file_name
+    );
+    let saved = store.events(id).await.unwrap();
+    assert!(
+        saved
+            .iter()
+            .any(|event| format!("{event:?}").contains("only-for-the-provider")),
+        "otherwise this test proves nothing"
+    );
+    for secret in ["test-SECRET", "private.example", "only-for-the-provider"] {
+        assert!(!exported.json.contains(secret), "{secret}");
+    }
+
+    let file: Value = serde_json::from_str(&exported.json).unwrap();
+    assert_eq!(file["format"], "hobha-conversation");
+    assert_eq!(file["version"], 1);
+    assert_eq!(file["conversation"]["topic"], "Tea?");
+    assert_eq!(
+        file["conversation"]["agents"][0]["system_prompt"],
+        "Be kind."
+    );
+    assert_eq!(
+        file["services"],
+        json!([{ "id": provider["id"], "name": "My service" }])
+    );
+    assert_eq!(file["messages"][0]["from"], "Sam");
+    assert_eq!(file["messages"][0]["text"], "Tea is best.");
+    assert!(file["totals"]["output_tokens"].as_u64().unwrap() > 0);
+    assert!(exported.json.contains("I like tea."));
+    let readable = saved
+        .iter()
+        .filter(|event| event.payload.visibility() != Visibility::Internal);
+    assert_eq!(file["events"].as_array().unwrap().len(), readable.count());
+
+    let nobody = SessionId(uuid::Uuid::new_v4());
+    let refused = api.server.export(nobody).await.unwrap_err();
+    assert_eq!(refused.reason, Reason::NotFound);
+}
+
+/// The text of an error can have the address in it, for example when a service cannot be reached.
+#[tokio::test]
+async fn hist_07_sec_01_an_export_says_that_a_turn_failed_but_not_where() {
+    let store = Arc::new(MemoryStore::default());
+    let error = ProviderError::NotFound("https://private.example/v1 has no such model".into());
+    let mocks = Mocks {
+        reply: MockReply::fails(error),
+        times: 100,
+    };
+    let api = Api::with(store.clone(), mocks).await;
+    let id = api.create(new_session(&["Sam", "Riya"])).await.id;
+    let mut stream = api.watch(id, 0).await;
+    api.done(&path(id, "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::TurnCancelled { .. })))
+        .await;
+    api.done(&path(id, "/stop"), json!(null)).await;
+    while stream.next().await.is_some() {}
+
+    let saved = format!("{:?}", store.events(id).await.unwrap());
+    assert!(
+        saved.contains("private.example"),
+        "otherwise this test proves nothing"
+    );
+    let exported = api.server.export(id).await.unwrap();
+    assert!(!exported.json.contains("private.example"));
+    assert!(exported.json.contains("The model did not answer."));
 }

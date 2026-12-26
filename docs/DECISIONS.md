@@ -2,6 +2,29 @@
 
 Newest first. Each entry says what was decided and why.
 
+## Replay, catching up and export (M4.3)
+
+- **A replay is the same conversation in the window, filled again from its events** (HIST-06), not a copy with rules
+  of its own. So it cannot end differently from the real one. Jumping back means beginning again, up to that place.
+- **Waits are cut to 60 seconds** (owner's decision), so that a night in which Hobha was closed does not take a night.
+  This also cuts a turn that took longer. A replay begins when the conversation was started.
+- **When each word came is not saved, so that part of a replay is made up.** At least a quarter of a turn is shown as
+  thinking, then the words come evenly, 40 letters a second or faster if there was less time. The messages, their
+  order and the times of turns are real. Saving every word would make the database many times larger.
+- **The last words stay in the bubble for 4 seconds** (STG-04), or until the next words. Before, a short answer was gone
+  at once, because the next turn begins right after it. This is left out for old messages when a conversation is opened.
+- **The stage has no list of things to show one after another** (STG-06). It is always told only what is true now, so
+  after falling behind it is up to date at once. A test sends 40 turns at a time.
+- **Export is written by Hobha, not by the page** (HIST-07, SEC-07). The page sends only the number of the conversation,
+  so it can choose neither what is written nor where. That is the second thing it may ask the app for, and there is
+  no address for it in the local API.
+- **New dependency: `tauri-plugin-dialog` 2.9.0**, Tauri's own part for the "Save as" window. It brings `rfd` and
+  `tauri-plugin-fs`. The page has no permission for either. It also puts a small script into the page that replaces
+  `alert` and `confirm`; Hobha uses neither, and must not begin to.
+- **The file has everything that a person can read**: messages with names, and all events with thoughts. Left out is what
+  is marked as internal, also what is added later. It has a `version`, which goes up when a field is renamed or removed.
+  Why a model did not answer is left out too: that text comes from outside, and can have the address of a service in it.
+
 ## Creatures, faces and speech bubbles (M4.2)
 
 - **The room is a rectangle** of 28 by 24 metres with four walls (owner's decision), not round as in M4.1. The

@@ -12,6 +12,6 @@ fn main() {
         fs::write(page, "<p>Run this first: npm --prefix ui run build</p>").expect("write a page");
     }
     // Naming the commands here means that a window may only use the ones its capability lists (SEC-07).
-    let commands = AppManifest::new().commands(&["connect"]);
+    let commands = AppManifest::new().commands(&["connect", "export_conversation"]);
     tauri_build::try_build(Attributes::new().app_manifest(commands)).expect("prepare the app");
 }

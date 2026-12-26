@@ -1,10 +1,12 @@
 <!-- The main screen (PRD section 6.1): the chat on the left and the stage on the right. -->
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import type { Api } from '../api'
   import type { AgentId } from '../generated/AgentId'
   import type { AppChoices } from '../generated/AppChoices'
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
+  import ReplayBar from '../parts/ReplayBar.svelte'
   import Stage, { type StageLook } from '../parts/Stage.svelte'
   import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
@@ -31,8 +33,11 @@
   /** Which half a narrow window shows (UI-06). */
   let half = $state<'chat' | 'stage'>('chat')
 
+  // Nobody watches it any more.
+  onDestroy(() => talk.replay?.pause())
+
   const status = $derived(talk.session?.status)
-  const canChange = $derived(status === 'running' || status === 'paused')
+  const canChange = $derived(!talk.replay && (status === 'running' || status === 'paused'))
 
   function closeThoughts() {
     thoughts = false
@@ -62,6 +67,7 @@
 
 <div class="talk">
   <TopBar bind:this={bar} {api} {talk} bind:choices bind:changing bind:thoughts {onleave} onback={reading?.onback} />
+  {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
   {#if changing && canChange && talk.session}
     <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}

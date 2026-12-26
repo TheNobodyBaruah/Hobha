@@ -7,10 +7,16 @@ fn read(file: &str) -> Value {
     serde_json::from_str(file).unwrap()
 }
 
+/// `connect` tells the page how to reach the local API. `export_conversation` takes only the number of a
+/// conversation: Hobha itself writes the file, where the user says (HIST-07). The page never gets the
+/// `dialog` and `fs` permissions, with which it could choose what is written.
 #[test]
-fn sec_07_the_page_may_ask_the_app_for_one_thing_only() {
+fn sec_07_the_page_may_ask_the_app_for_two_things_only() {
     let capability = read(include_str!("../capabilities/main.json"));
-    assert_eq!(capability["permissions"], json!(["allow-connect"]));
+    assert_eq!(
+        capability["permissions"],
+        json!(["allow-connect", "allow-export-conversation"])
+    );
     assert_eq!(capability["windows"], json!(["main"]));
     assert!(capability.get("remote").is_none(), "no other site may ask");
 

@@ -3,6 +3,7 @@
   import type { Api } from '../api'
   import type { AppChoices } from '../generated/AppChoices'
   import type { Talk } from '../talk.svelte'
+  import { exportConversation } from '../tauri'
   import { clock, costSoFar, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
 
@@ -42,6 +43,20 @@
   const left = $derived(talk.left(Math.max(now, Date.now())))
   const elapsed = $derived(talk.elapsed(Math.max(now, Date.now())))
 
+  /** What became of the last export. */
+  let saved = $state({ busy: false, text: '', failed: false })
+  async function save() {
+    saved = { busy: true, text: '', failed: false }
+    try {
+      const file = await exportConversation(talk.id)
+      saved = { busy: false, text: file ? `Saved as “${file}”.` : '', failed: false }
+    } catch (error) {
+      // The app sends an `OpenProblem`.
+      const message = (error as { message?: string } | null)?.message
+      saved = { busy: false, text: message ?? 'The file could not be saved.', failed: true }
+    }
+  }
+
   const doing = $derived.by(() => {
     if (!session) return ''
     if (session.status === 'draft') return 'Not started'
@@ -74,15 +89,18 @@
     {#if onback}<button onclick={onback}>← Library</button>{/if}
     <div class="topic">
       <h1>{session.topic}</h1>
-      <p class="soft" role="status">{doing}</p>
+      <p class="soft" role="status">{talk.replay ? `Replay: ${doing}` : doing}</p>
+      {#if saved.text}<p class={saved.failed ? 'problem' : 'soft'} role="status">{saved.text}</p>{/if}
     </div>
     <div class="row">
       <span class="numbers">
+        {#if !talk.replay}
         <strong role="timer" class={{ problem: left !== null && left < 60_000 && !talk.over }}>
           {#if talk.over}{clock(elapsed)} in all
           {:else if left !== null}{clock(left, true)} left
           {:else}{clock(elapsed)} so far{/if}
         </strong>
+        {/if}
         <span class="soft">{turns}</span>
       </span>
       <span class="numbers">
@@ -93,6 +111,10 @@
       </span>
       <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
       <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
+      {#if talk.over && !talk.replay}
+        <button disabled={saved.busy} onclick={save}>Export</button>
+        <button disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>
+      {/if}
       {#if onback}
         <!-- Nothing else to press. -->
       {:else if talk.over}

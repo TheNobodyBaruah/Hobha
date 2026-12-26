@@ -8,6 +8,8 @@ import type { Event } from './generated/Event'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Update } from './generated/Update'
+import { Replay } from './replay.svelte'
+import { happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
@@ -46,7 +48,15 @@ export interface Turn {
   rateLimit: boolean
 }
 
+/** What stands in the speech bubble, and whose it is. */
+export interface Spoken {
+  agent: AgentId
+  text: string
+}
+
 const FIVE_MINUTES = 5 * 60
+/** How long the bubble stays after the last word, in milliseconds. Otherwise a short answer is gone at once. */
+const LINGERS = 4000
 /** In milliseconds. Shorter than anybody can see. */
 const ONE_FRAME = 16
 
@@ -78,6 +88,8 @@ export class Talk {
   to = $state<AgentId | null>(null)
   /** Everything from before the window opened it is here. */
   complete = $state(false)
+  /** Shows a conversation that has ended once more, from its events. */
+  replay = $state.raw<Replay | null>(null)
   /** The number of the message to begin reading at, until that has been done. */
   startAt: number | null
 
@@ -86,6 +98,13 @@ export class Talk {
   /** When a paused conversation ends, as the last warning said. */
   #announcedEnd = $state<number | null>(null)
   #arrivedUpdates: Update[] = []
+  /** Everything that was saved, for a replay. */
+  #events: Event[] = []
+  /** The state to go back to after a replay. */
+  #atTheEnd: SessionView | null = null
+  /** What the last agent has just said. */
+  #justSaid = $state.raw<Spoken | null>(null)
+  #lingering: ReturnType<typeof setTimeout> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #turns = 0
   #asking = false
@@ -101,6 +120,8 @@ export class Talk {
   /** Stops watching. The conversation itself goes on. */
   leave() {
     this.#leaving.abort()
+    this.replay?.pause()
+    clearTimeout(this.#lingering)
   }
 
   name = (author: Author | null): string => {
@@ -114,12 +135,26 @@ export class Talk {
   }
 
   get over(): boolean {
-    return this.session?.status === 'ended'
+    return this.replay !== null || this.session?.status === 'ended'
   }
 
   /** It holds the only place there is for a running conversation (HIST-05). */
   get runs(): boolean {
+    return !this.replay && this.#goesOn
+  }
+
+  /** Something moves on the stage: the conversation goes on, or its replay does. */
+  get moves(): boolean {
+    return this.#goesOn && (this.replay?.playing ?? true)
+  }
+
+  get #goesOn(): boolean {
     return this.session?.status === 'running' || this.session?.status === 'ending'
+  }
+
+  /** Who has the bubble. The last words stay for a moment, while the next agent already thinks. */
+  get spoken(): Spoken | null {
+    return this.turn?.text ? this.turn : (this.#justSaid ?? this.turn)
   }
 
   /** How long it has been running, in milliseconds. */
@@ -218,6 +253,71 @@ export class Talk {
     }
   }
 
+  /** Plays the conversation again from the beginning. It asks nobody for anything, and changes nothing. */
+  startReplay() {
+    if (this.replay || !this.over || !this.complete || !this.session) return
+    const line = timeline(this.#events)
+    const atTheEnd = (this.#atTheEnd = this.session)
+    const shown = { events: Infinity } // everything
+    this.replay = new Replay(line.length, (position) => this.#showMoment(line, atTheEnd, shown, position))
+    this.#endReplay = () => {
+      this.#showMoment(line, atTheEnd, shown, Infinity)
+      this.session = this.#atTheEnd
+    }
+    this.replay.go(0)
+    this.replay.play()
+  }
+
+  /** Back to the whole conversation. */
+  endReplay() {
+    if (!this.replay) return
+    this.replay.pause()
+    this.replay = null
+    this.#endReplay()
+  }
+  #endReplay = () => {}
+
+  #showMoment(line: Timeline, atTheEnd: SessionView, shown: { events: number }, position: number) {
+    const count = happenedBy(line, position)
+    if (count < shown.events) {
+      this.#forget()
+      shown.events = 0
+    }
+    if (count > shown.events) {
+      for (const event of this.#events.slice(shown.events, count)) this.#happened(event)
+      shown.events = count
+      const { status, turns, takesPart } = moment(this.#events, count, atTheEnd.settings.user_takes_part)
+      const settings = { ...atTheEnd.settings, user_takes_part: takesPart }
+      // From Phase 6 on, agents can be out of the talk at the end, but not from the beginning.
+      const agents = atTheEnd.agents.map((agent) => ({ ...agent, state: 'active' as const }))
+      this.session = { ...atTheEnd, status, turns, settings, agents }
+    }
+    if (this.turn) this.turn.text = saidBy(line.speeches.get(this.turn.seq), position)
+    const last = this.#events.slice(0, count).findLastIndex((event) => event.kind === 'MessageCommitted')
+    const event = this.#events[last]
+    const fresh = position - (line.at[last] ?? 0) < LINGERS * (this.replay?.speed ?? 1)
+    const author = event?.kind === 'MessageCommitted' && fresh ? event.payload.author : 'user'
+    const text = event?.kind === 'MessageCommitted' ? event.payload.text : ''
+    this.#justSaid = author === 'user' ? null : { agent: author.agent, text }
+  }
+
+  /** Everything that comes from the events. What is new here has to be put back here as well. */
+  #forget() {
+    this.lines = []
+    this.turn = null
+    this.thoughts = []
+    this.waiting = false
+    this.later = []
+    this.laterPicks = []
+    this.tokens = 0
+    this.cost = 0
+    this.withoutPrice = []
+    this.#turns = 0
+    this.#announcedEnd = null
+    clearTimeout(this.#lingering)
+    this.#justSaid = null
+  }
+
   /** Shows everything from the beginning, and goes on after a lost connection. */
   async #follow() {
     const { signal } = this.#leaving
@@ -287,6 +387,10 @@ export class Talk {
 
   #see(session: SessionView) {
     if (session.last_seq < (this.session?.last_seq ?? 0)) return
+    if (this.replay) {
+      this.#atTheEnd = session
+      return
+    }
     this.session = session
     this.#arrived = Date.now()
   }
@@ -296,6 +400,7 @@ export class Talk {
     switch (update.type) {
       case 'event':
         this.waiting = false
+        this.#events.push(update.event)
         return this.#happened(update.event)
       case 'text':
         if (turn?.seq !== update.turn) return
@@ -359,6 +464,7 @@ export class Talk {
         else {
           this.#thought('not_available', '') // unless there is one
           this.turn = null
+          this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
         }
         this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off })
         return
@@ -410,6 +516,14 @@ export class Talk {
         this.laterPicks = []
         note('The conversation has ended.')
     }
+  }
+
+  /** Keeps the bubble for a moment, but not for messages from before the window opened the conversation. */
+  #linger(said: Spoken, age: number) {
+    if (!(age < LINGERS)) return
+    clearTimeout(this.#lingering)
+    this.#justSaid = said
+    this.#lingering = setTimeout(() => (this.#justSaid = null), LINGERS)
   }
 
   /** Keeps what was thought in the turn that is going on. Only the first counts. */

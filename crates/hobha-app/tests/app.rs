@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::{env, fs};
 
-use hobha_app::{App, Connection, Database, Failure, OpenProblem, Setup};
+use hobha_app::{App, Connection, ConversationId, Database, Failure, OpenProblem, Setup};
 use hobha_testkit::{Notebook, with_database};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -83,8 +83,12 @@ async fn app_opens_answers_closes_and_keeps_what_was_saved() {
     assert!(matches!(first.connection().await, Err(Failure::Closing)));
 
     let second = home.app(&secrets);
+    let nobody = || ConversationId(Uuid::new_v4());
+    assert!(second.export(nobody()).await.is_err(), "it is not open yet");
     let connection = second.connection().await.unwrap();
     assert!(settings(&connection).await.contains("Asha"));
+    let refused = second.export(nobody()).await.unwrap_err();
+    assert!(!refused.message.is_empty());
     second.close().await;
 }
 

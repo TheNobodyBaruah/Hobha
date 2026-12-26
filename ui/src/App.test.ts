@@ -4,9 +4,9 @@ import App from './App.svelte'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
 import { usualLook } from './parts/Stage.svelte'
-import { connect } from './tauri'
+import { connect, exportConversation } from './tauri'
 
-vi.mock('./tauri', () => ({ connect: vi.fn() }))
+vi.mock('./tauri', () => ({ connect: vi.fn(), exportConversation: vi.fn() }))
 
 /** Stands in for the 3D room, because there is no graphics card in a test. */
 const room = vi.hoisted(() => ({
@@ -69,9 +69,11 @@ const event = (seq: number, kind: string, payload: unknown, at = '') =>
 /** A running conversation whose stream stays open. What it returns sends the next update. */
 function talking(first = session()) {
   let send!: (update: unknown) => void
+  let end!: () => void
   let view = first
   const body = new ReadableStream({
     start: (stream) => {
+      end = () => stream.close()
       send = (update) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(update)}\n\n`))
     },
   })
@@ -79,7 +81,7 @@ function talking(first = session()) {
   answers['GET /api/sessions/s1'] = () => view
   answers['GET /api/sessions/s1/events?after=0'] = () => new Response(body)
   open()
-  return { send, now: (more: object) => (view = session(more)) }
+  return { send, end, now: (more: object) => (view = session(more)) }
 }
 const said = (seq: number, author: unknown, text: string, more = {}) =>
   event(seq, 'MessageCommitted', { author, text, to: null, replying_to: null, cut_off: false, ...more })
@@ -1020,4 +1022,230 @@ test('sec-08 the page says who receives the conversation, and that NVIDIA logs i
   select.dispatchEvent(new Event('change', { bubbles: true }))
   flushSync()
   expect(shown()).toContain("is sent to Ollama, Mine. NVIDIA's free trial")
+})
+
+/** Ten seconds into the conversation is `10`. */
+const at = (seconds: number) => new Date(Date.parse('2026-12-24T10:00:00Z') + seconds * 1000).toISOString()
+const agent = (id: string) => ({ agent: id })
+const usage = (id: string) => ({ agent: id, model: 'm', input_tokens: 100, cached_input_tokens: 0, stored_input_tokens: 0, output_tokens: 10, cost_micros: 500 })
+/** Two turns with a night between them, a turn that failed, and a user who joins late. */
+const oldEvents = [
+  event(1, 'SessionCreated', { kind: 'conversation', participants: [] }, at(-5000)),
+  event(2, 'SessionStarted', {}, at(0)),
+  event(3, 'TurnStarted', agent('a1'), at(0)),
+  event(4, 'ThoughtRecorded', { agent: 'a1', turn: 3, thought: { raw: 'Hm, tea.' } }, at(8)),
+  event(5, 'UsageRecorded', usage('a1'), at(8)),
+  event(6, 'MessageCommitted', { author: agent('a1'), text: 'Tea is a small ritual.', to: null, replying_to: null, cut_off: false }, at(8)),
+  event(7, 'SessionPaused', { interrupted: true, after_failures: false, cost_unknown: false }, at(40_000)),
+  event(8, 'SessionResumed', {}, at(40_002)),
+  event(9, 'SettingChanged', { name: 'user_takes_part', value: true }, at(40_002)),
+  event(10, 'TurnStarted', agent('a2'), at(40_002)),
+  event(11, 'TurnCancelled', { agent: 'a2', turn: 10, reason: { failed: 'no answer' } }, at(40_004)),
+  event(12, 'TurnStarted', agent('a2'), at(40_004)),
+  event(13, 'UsageRecorded', usage('a2'), at(40_008)),
+  event(14, 'MessageCommitted', { author: agent('a2'), text: 'Coffee wakes me.', to: null, replying_to: null, cut_off: false }, at(40_008)),
+  event(15, 'SessionEnding', { reason: 'user_stopped' }, at(40_008)),
+  event(16, 'SessionEnded', {}, at(40_008)),
+]
+
+/** Opens the ended conversation from the library. */
+async function openOld() {
+  const old = session({ id: 'old', topic: 'Old tea', status: 'ended', clock_runs: false, turns: 3, last_seq: 16 })
+  answers['GET /api/sessions?'] = () => library(old)
+  answers['GET /api/sessions/old'] = () => old
+  answers['GET /api/sessions/old/events?after=0'] = () => events(...oldEvents)
+  await see('New conversation')
+  press('Library')
+  await see('Old tea')
+  document.querySelector<HTMLElement>('main li button, main tbody button')!.click()
+  await see('Coffee wakes me.')
+}
+const jump = (seconds: number) => {
+  const slider = document.querySelector<HTMLInputElement>('input[type=range]')!
+  slider.value = String(seconds * 1000)
+  slider.dispatchEvent(new Event('input', { bubbles: true }))
+  flushSync()
+}
+const chat = () => document.querySelector('[role=log]')!.textContent!.replace(/\s+/g, ' ').trim()
+const numbers = () => document.querySelector('.bar')!.textContent!.replace(/\s+/g, ' ')
+
+test('hist-06 a replay shows each moment again, and ends with exactly the same conversation', async () => {
+  open()
+  await openOld()
+  press('Agent thoughts')
+  const thoughts = () => document.querySelector('aside[aria-label="Agent thoughts"]')!.textContent
+  const [chatBefore, thoughtsBefore, numbersBefore] = [chat(), thoughts(), numbers()]
+  expect(thoughtsBefore).toContain('Hm, tea.')
+  expect(numbersBefore).toContain('220 tokens')
+  press('Replay')
+  press('Pause')
+
+  jump(1)
+  expect(chat()).toBe('Sam thinking…')
+  expect(numbers()).toContain('Replay: Sam is thinking…')
+  expect(numbers()).toContain('0 tokens')
+  expect(document.querySelector('.seat.user')).toBeNull() // the user joined later
+  jump(7.9)
+  expect(chat()).toMatch(/^Sam Tea is a small ritu?a?l?$/)
+  expect(document.querySelector('.bubble')!.textContent).toMatch(/^Tea is a small/)
+  jump(8)
+  expect(chat()).toBe('Sam Tea is a small ritual.')
+  expect(numbers()).toContain('110 tokens')
+  jump(9)
+  expect(document.querySelector('.bubble')!.textContent).toBe('Tea is a small ritual.')
+  jump(20)
+  expect(document.querySelector('.bubble')).toBeNull()
+  jump(8 + 60 + 1) // the night lasts a minute
+  expect(numbers()).toContain('Replay: Paused')
+  jump(1000)
+  expect(numbers()).toContain('Replay: Ended')
+  expect(chat()).toBe(chatBefore)
+  expect(document.querySelector('.seat.user')).not.toBeNull()
+  jump(0) // and backwards
+  expect(chat()).toBe('Sam thinking…')
+  jump(1000)
+  expect(chat()).toBe(chatBefore)
+  expect(thoughts()).toBe(thoughtsBefore)
+  expect(numbers()).toContain('220 tokens')
+
+  jump(3)
+  press('End replay')
+  expect(chat()).toBe(chatBefore)
+  expect(thoughts()).toBe(thoughtsBefore)
+  expect(numbers()).toBe(numbersBefore)
+  expect(document.querySelector('[aria-label=Replay]')).toBeNull()
+  expect(asked.filter(({ what }) => !what.startsWith('GET '))).toEqual([]) // it changes nothing
+})
+
+test('hist-06 a replay runs by itself, at the speed that was chosen, and can be paused', async () => {
+  open()
+  await openOld()
+  vi.useFakeTimers()
+  const place = () => document.querySelector('.place')!.textContent
+  press('Replay')
+  expect(place()).toBe('0:00 of 1:16') // 8 s, a minute for the night, and 8 s
+  vi.advanceTimersByTime(3000)
+  flushSync()
+  expect(place()).toBe('0:03 of 1:16')
+  press('8×')
+  vi.advanceTimersByTime(2000)
+  flushSync()
+  expect(place()).toBe('0:19 of 1:16')
+  press('Pause')
+  vi.advanceTimersByTime(5000)
+  flushSync()
+  expect(place()).toBe('0:19 of 1:16')
+  press('Play')
+  vi.advanceTimersByTime(20_000)
+  flushSync()
+  expect(place()).toBe('1:16 of 1:16')
+  press('Play') // it has ended, so this begins again
+  expect(place()).toBe('0:00 of 1:16')
+})
+
+test('hist-06 stg-06 the 3D room moves with the replay, and stands still when it is paused', async () => {
+  open()
+  await openOld()
+  press('3D')
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ runs: false, speaker: null }))
+  press('Replay')
+  jump(7.8)
+  expect(room.played.at(-1)).toMatchObject({ runs: true, speaker: 'a1', moods: { a1: 'speaking', a2: 'listening' } })
+  press('Pause')
+  expect(room.played.at(-1)).toMatchObject({ runs: false, speaker: 'a1' })
+})
+
+test('hist-04 hist-06 a replay does not disturb the conversation that is running', async () => {
+  talking()
+  await see('Tea?')
+  await openOld()
+  press('Replay')
+  expect(document.querySelector('header')!.textContent).toContain('Stop')
+  press('Conversation') // looking elsewhere pauses it
+  press('Library')
+  expect(shown()).toContain('This is a replay.')
+  expect([...document.querySelectorAll('.replay button')].map((one) => one.textContent!.trim())).toContain('Play')
+})
+
+test('stg-04 a short answer stays in the bubble for a moment, while the next agent already thinks', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  press('3D')
+  await vi.waitFor(() => expect(room.played).not.toHaveLength(0))
+  const now = () => new Date().toISOString()
+  send(event(2, 'TurnStarted', agent('a1'), now()))
+  send({ ...said(3, agent('a1'), 'Yes.'), event: { ...(said(3, agent('a1'), 'Yes.') as any).event, at: now() } })
+  send(event(4, 'TurnStarted', agent('a2'), now()))
+  await vi.waitFor(() => expect(document.querySelector('.bubble span')?.textContent).toBe('Yes.'))
+  expect(room.played.at(-1)).toMatchObject({ speaker: 'a1', said: 4, moods: { a1: 'speaking', a2: 'thinking' } })
+  send({ type: 'text', agent: 'a2', turn: 4, text: 'No.' }) // the next words take the bubble at once
+  await vi.waitFor(() => expect(document.querySelector('.bubble span')?.textContent).toBe('No.'))
+  expect(room.played.at(-1)).toMatchObject({ speaker: 'a2', moods: { a1: 'listening', a2: 'speaking' } })
+})
+
+test('stg-06 after falling behind, the stage goes straight to what happens now', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  press('3D')
+  await vi.waitFor(() => expect(room.played).toHaveLength(1))
+  for (let turn = 0; turn < 40; turn++) {
+    const who = agent(turn % 2 ? 'a2' : 'a1')
+    send(event(2 + 2 * turn, 'TurnStarted', who, at(turn)))
+    send(said(3 + 2 * turn, who, `Message ${turn}`))
+  }
+  send(event(82, 'TurnStarted', agent('a1'), at(41)))
+  send({ type: 'text', agent: 'a1', turn: 82, text: 'Now' })
+  await vi.waitFor(() =>
+    expect(room.played.at(-1)).toMatchObject({ speaker: 'a1', said: 3, moods: { a1: 'speaking', a2: 'listening' } }),
+  )
+  expect(room.played.length).toBeLessThan(10) // not one after another
+})
+
+test('hist-07 export says where it was saved, or why not', async () => {
+  open()
+  await openOld()
+  vi.mocked(exportConversation).mockResolvedValueOnce('Old tea.json')
+  press('Export')
+  await see('Saved as “Old tea.json”.')
+  expect(exportConversation).toHaveBeenCalledWith('old')
+  vi.mocked(exportConversation).mockResolvedValueOnce(null) // the user changed their mind
+  press('Export')
+  await vi.waitFor(() => expect(shown()).not.toContain('Saved as'))
+  const button = [...document.querySelectorAll('button')].find((one) => one.textContent === 'Export')!
+  await vi.waitFor(() => expect(button.disabled).toBe(false))
+  vi.mocked(exportConversation).mockRejectedValueOnce({ message: 'The <b>file</b> could not be saved.', details: 'disk full' })
+  press('Export')
+  await see('The <b>file</b> could not be saved.')
+})
+
+test('hist-06 a conversation that has just ended can be replayed, also if its last state comes late', async () => {
+  const { send, end, now } = talking()
+  await see('Tea?')
+  expect(shown()).not.toContain('Replay') // not while it runs
+  send(event(2, 'SessionStarted', {}, at(0)))
+  send(event(3, 'TurnStarted', agent('a1'), at(0)))
+  send(event(4, 'MessageCommitted', { author: agent('a1'), text: 'Tea is best.', to: null, replying_to: null, cut_off: false }, at(8)))
+  await see('Tea is best.')
+  const ended = { status: 'ended', clock_runs: false, last_seq: 5, turns: 1 }
+  now({ ...ended, running_ms: 4000 })
+  send(event(5, 'SessionEnded', {}, at(8)))
+  await vi.waitFor(() => expect(numbers()).toContain('0:04 in all'))
+
+  // When the stream ends, the page asks once more. The answer comes during the replay.
+  let answer!: (response: Response) => void
+  const late = new Promise<Response>((resolve) => (answer = resolve))
+  let askedAgain = false
+  answers['GET /api/sessions/s1'] = () => ((askedAgain = true), late)
+  end()
+  await vi.waitFor(() => expect(askedAgain).toBe(true))
+  press('Replay')
+  press('Pause')
+  expect(numbers()).toContain('Replay: Sam is thinking')
+  answer(Response.json(session({ ...ended, running_ms: 5000 })))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  flushSync()
+  expect(numbers()).toContain('Replay: Sam is thinking') // it does not show through
+  press('End replay')
+  expect(numbers()).toContain('0:05 in all') // but it is used afterwards
+  expect(chat()).toContain('Tea is best.')
 })

@@ -4,12 +4,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hobha_app::{App, Connection, Database, Keychain, OpenProblem, Setup};
+use hobha_app::{App, Connection, ConversationId, Database, Keychain, OpenProblem, Setup};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 const WINDOW: &str = "main";
 /// Where the bundled page comes from. The local API accepts no other page (SEC-02).
@@ -19,11 +21,45 @@ const ORIGIN: &str = if cfg!(windows) {
     "tauri://localhost"
 };
 
-/// The page calls this first, and again when the user tries again. It is the only command: after it,
-/// the page talks to the local API.
+/// The page calls this first, and again when the user tries again. After it, the page talks to the local
+/// API.
 #[tauri::command]
 async fn connect(app: State<'_, App>) -> Result<Connection, OpenProblem> {
     Ok(app.connection().await?)
+}
+
+/// Asks the user where to save a conversation, and writes it there (HIST-07). The answer is the name of the
+/// file, or nothing if the user changed their mind. The page cannot choose the place or the content (SEC-07).
+#[tauri::command]
+async fn export_conversation(
+    window: WebviewWindow,
+    app: State<'_, App>,
+    id: ConversationId,
+) -> Result<Option<String>, OpenProblem> {
+    let exported = app.export(id).await?;
+    let (send, mut chosen) = tauri::async_runtime::channel(1);
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Export conversation")
+        .set_file_name(exported.file_name)
+        .add_filter("JSON", &["json"])
+        // If nobody waits for the answer any more, Hobha is closing.
+        .save_file(move |place| drop(send.blocking_send(place)));
+    let Some(place) = chosen.recv().await.flatten() else {
+        return Ok(None);
+    };
+    let failed = |details: String| OpenProblem {
+        message: "The file could not be saved.".into(),
+        details: Some(details),
+    };
+    let place = place
+        .into_path()
+        .map_err(|error| failed(error.to_string()))?;
+    fs::write(&place, exported.json).map_err(|error| failed(error.to_string()))?;
+    let name = place.file_name().unwrap_or_default();
+    Ok(Some(name.to_string_lossy().into_owned()))
 }
 
 fn main() {
@@ -32,7 +68,9 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_window(app);
         }))
-        .invoke_handler(tauri::generate_handler![connect])
+        // Only for `export_conversation`. The page has no permission to use it.
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![connect, export_conversation])
         .setup(|app| {
             app.manage(App::new(setup(app.handle())?));
             open_window(app.handle())?;

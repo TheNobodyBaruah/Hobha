@@ -7,12 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use hobha_domain::SessionId;
 use hobha_orchestrator::SystemClock;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
+pub use hobha_domain::SessionId as ConversationId;
+pub use hobha_server::Exported;
 pub use secrets::Keychain;
 
 /// How long to wait for a Hobha that was closed a moment ago and is still saving.
@@ -140,6 +143,18 @@ impl App {
                 token: open.server.token().expose().to_owned(),
             }),
             State::Closed | State::Closing => Err(Failure::Closing),
+        }
+    }
+
+    /// A conversation as one file (HIST-07). It is complete when this returns, so that nothing here
+    /// waits while the user decides where to put it.
+    pub async fn export(&self, id: SessionId) -> Result<Exported, OpenProblem> {
+        match &*self.state.lock().await {
+            State::Open(open) => open.server.export(id).await.map_err(|problem| OpenProblem {
+                message: problem.message,
+                details: None,
+            }),
+            State::Closed | State::Closing => Err(Failure::Closing.into()),
         }
     }
 
