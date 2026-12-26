@@ -17,7 +17,8 @@ const room = vi.hoisted(() => ({
   pick: (_id: string) => {},
 }))
 vi.mock('./stage/stage', () => ({
-  Stage: class {
+  Stage: class Stage {
+    static open = async (canvas: unknown, options: { onpick: (id: string) => void }) => new Stage(canvas, options)
     constructor(_canvas: unknown, { onpick }: { onpick: (id: string) => void }) {
       if (!room.works) throw new Error('no 3D here')
       room.pick = onpick
@@ -295,7 +296,9 @@ test('u1 a conversation is set up, started, watched and stopped', async () => {
   press('Start')
   await see('<img src=x> Tea!')
   await see('Sam could not answer: the key was refused')
-  expect(document.querySelector('img')).toBeNull() // SEC-06
+  // SEC-06: the only pictures are the heads that belong to Hobha.
+  expect(document.querySelector('[src=x], [role=log] b')).toBeNull()
+  for (const one of document.querySelectorAll('img')) expect(one.src).toMatch(/\/assets\/heads\/\w+\.png$/)
   expect(times('POST /api/sessions')).toBe(1)
 
   answers['GET /api/sessions/s1'] = () => session({ status: 'ended' })

@@ -2,6 +2,33 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: Finished creatures from Blender (M4.4)
+
+**The owner's decisions**
+
+- **The movements stay in the code of the stage,** and are not stored in the model files. So they are the same for all
+  creatures, blend into each other, and follow the setting for less movement (UI-07).
+- **The page may read files of the app itself:** `connect-src` in the content security policy now has `'self'`. Without
+  it, no model can be read. Nothing from the internet is allowed by it (SEC-07).
+- **The chat shows the heads of the finished models.** The others keep their drawings until M4.5.
+
+**How it works**
+
+- **`assets/blender` has one script for each creature,** and `sculpt.py` and `figure.py` for all. `build.py` says how to
+  run them. The finished files are in the repository, so Blender is needed only to change a creature.
+- **A creature is described with soft shapes that melt into each other,** and the script finds the surface around them.
+  Blender's own way of joining shapes gave rough colour borders and no control over the number of triangles.
+- **The files have no pictures in them.** three.js would read those through `blob:` addresses, which the content security
+  policy forbids. So the colours are in the corners of the triangles, and faces are still drawn in code (M4.2).
+- **All bones point straight up,** so the angles that move the simple shapes also move the models. A test checks it.
+- **The head is a piece of its own,** because it turns by up to 72 degrees. One skin would twist at the neck.
+- **If a model cannot be read, the simple shapes are used** for that creature, and the others are not touched by it.
+- **`ui/heads/make.mjs` draws the heads for the chat** with the code of the stage, in a browser without a window. It has
+  to be run again after a model has changed.
+- **The eyes of someone who speaks are open wider** than in M4.2. On the finished faces they looked annoyed.
+
+**No new packages.** Triangles: Emberling 14,704 and Petalmoth 14,904, of 15,000 allowed. Files: 0.5 and 0.6 MB.
+
 ## Replay, catching up and export (M4.3)
 
 - **A replay is the same conversation in the window, filled again from its events** (HIST-06), not a copy with rules

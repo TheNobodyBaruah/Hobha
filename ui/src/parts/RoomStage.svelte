@@ -38,7 +38,9 @@
     void (async () => {
       try {
         const { Stage } = await import('../stage/stage')
-        if (!gone) stage = new Stage(canvas, { onpick: pick, calm })
+        const opened = await Stage.open(canvas, { onpick: pick, calm })
+        if (gone) opened.dispose()
+        else stage = opened
       } catch (error) {
         console.error('the 3D room could not be opened', error)
         if (!gone) onfail()

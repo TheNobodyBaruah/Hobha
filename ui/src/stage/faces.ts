@@ -1,7 +1,7 @@
 // The faces (STG-14). Eyes and mouth are flat pictures from one sheet, which has the same order for every
 // creature, so that each of them can show every expression.
 
-import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Mesh, MeshBasicMaterial, SRGBColorSpace, type Texture } from 'three'
+import { BufferGeometry, CanvasTexture, Float32BufferAttribute, MeshBasicMaterial, SRGBColorSpace, type Texture } from 'three'
 import { withoutOutline } from './toon'
 
 export const EYES = [
@@ -103,7 +103,7 @@ function drawEye(pen: Pen, eyes: Eyes, { white, pupil, lid, line, shut }: FaceCo
   // The lids, as a line across the eye with skin above or below it. The nose is on the left.
   const lids: Partial<Record<Eyes, [number, number, 'above' | 'below'][]>> = {
     squint: [[-16, -20, 'above'], [24, 24, 'below']],
-    confident: [[-31, -27, 'above']],
+    confident: [[-40, -35, 'above']],
     focused: [[-14, -20, 'above'], [34, 34, 'below']],
     determined: [[0, -40, 'above']],
     half: [[2, 6, 'above']],
@@ -195,37 +195,36 @@ export function sticker(on: Round, [x, y]: [number, number], [wide, high]: [numb
 
 /** The eyes and the mouth of one creature. */
 export class Face {
-  readonly meshes: Mesh[]
-  private readonly eyes: Texture
-  private readonly mouth: Texture
+  /** For the small sheets that lie on the head. */
+  readonly eyes: MeshBasicMaterial
+  readonly mouth: MeshBasicMaterial
 
-  constructor(sheet: Texture, eyes: BufferGeometry[], mouth: BufferGeometry) {
+  constructor(private readonly sheet: Texture) {
     // Both show a small part of the same sheet, which is in the memory of the graphics card only once.
     const part = () => {
       const texture = sheet.clone()
       texture.repeat.set(1 / SIDE, 1 / SIDE)
-      return texture
+      return withoutOutline(new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }))
     }
     this.eyes = part()
     this.mouth = part()
-    const mesh = (geometry: BufferGeometry, map: Texture) =>
-      new Mesh(geometry, withoutOutline(new MeshBasicMaterial({ map, transparent: true, depthWrite: false })))
-    this.meshes = [...eyes.map((one) => mesh(one, this.eyes)), mesh(mouth, this.mouth)]
     this.show('open', 'closed')
   }
 
   show(eyes: Eyes, mouth: Mouth): void {
-    for (const [texture, { column, row }] of [
+    for (const [{ map }, { column, row }] of [
       [this.eyes, cell({ eyes })],
       [this.mouth, cell({ mouth })],
     ] as const) {
-      texture.offset.set(column / SIDE, 1 - (row + 1) / SIDE) // the sheet is measured from below
+      map!.offset.set(column / SIDE, 1 - (row + 1) / SIDE) // the sheet is measured from below
     }
   }
 
   dispose(): void {
-    this.eyes.dispose()
-    this.mouth.dispose()
-    for (const { material } of this.meshes) (material as MeshBasicMaterial).dispose()
+    for (const material of [this.eyes, this.mouth]) {
+      material.map!.dispose()
+      material.dispose()
+    }
+    this.sheet.dispose()
   }
 }
