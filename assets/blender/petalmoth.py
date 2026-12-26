@@ -4,7 +4,7 @@ stool. Made up for Hobha (STG-15). The colours are those of `ui/src/stage/cast.t
 import numpy as np
 
 from figure import Figure
-from sculpt import ball, both, box, limb, melted, moved, outline, plate
+from sculpt import ball, both, box, limb, melted, outline
 
 MAIN, SOFT, PALE = 0xF28BB2, 0xFFF0D9, 0xFFD3E4
 STALK, CHEEK, NOSE = 0xB4547C, 0xFF6F9C, 0x9A3F66
@@ -91,12 +91,9 @@ def wing(one, side, name):
     spots = {"upper": (0.34, 0.34, 0.07, 0.09), "lower": (0.25, -0.16, 0.06, 0.065)}
     for kind, line, edge, inside, deep in (("upper", upper, MAIN, PALE, 0.0), ("lower", lower, STALK, MAIN, -0.035)):
         flat = outline(line)
-        bent = lambda p, shape: shape(np.stack([side * p[:, 0], p[:, 1], p[:, 2] + 0.35 * p[:, 0] ** 2], axis=1))
-        place = (root[0], root[1], root[2] + deep)
-        there = lambda shape: moved(lambda p: bent(p, shape), place)
         x, y, wide, high = spots[kind]
         spot = ball((x, y, 0), (wide, high, 1))
         eye = ball((x + 0.005, y + 0.005, 0), (wide * 0.5, high * 0.5, 1))
-        areas = [(there(lambda p: flat(p) + 0.05), inside), (there(spot), SOFT), (there(eye), CHEEK if kind == "upper" else STALK)]
-        low, high = box(side, -0.08, 0.56, 0.42, 1.48, -0.46, -0.18)
-        one.add(there(plate(flat, 0.042)), edge, f"wing_{name}", low, high, grain=(0.045, 0.045, 0.021), areas=areas)
+        areas = [(lambda p: flat(p) + 0.05, inside), (spot, SOFT), (eye, CHEEK if kind == "upper" else STALK)]
+        place = lambda p: np.stack([root[0] + side * p[:, 0], root[1] + p[:, 1], root[2] + deep + p[:, 2] - 0.35 * p[:, 0] ** 2], axis=1)
+        one.add_plate(flat, 0.045, edge, f"wing_{name}", (-0.06, -0.46), (0.52, 0.58), 0.052, areas, place)

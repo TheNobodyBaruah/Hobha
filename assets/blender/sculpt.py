@@ -80,17 +80,6 @@ def outline(points, steps=6):
     return field
 
 
-def plate(flat, thick):
-    """A flat shape made solid, with a round edge."""
-    half = thick / 2
-
-    def field(p):
-        across, deep = flat(p) + half, np.abs(p[:, 2])
-        return np.hypot(np.maximum(across, 0), deep) - half
-
-    return field
-
-
 def moved(shape, at, turn=(0, 0, 0)):
     """The same shape at another place, turned around x, then y, then z."""
     at, turned = np.array(at, float), np.eye(3)
@@ -307,6 +296,49 @@ def rounder(shape, points, faces, colours, area, grain):
                     halves.setdefault(i, []).append(len(faces) - 1)
                     break
     return np.vstack([points, middle]), np.array(faces), np.array(colours)
+
+
+def plate(flat, thick, colour, areas, low, high, grain):
+    """A flat shape made solid, with a round edge: wings, leaves and the like. `surface` would need far more triangles
+    for a clean outline. `areas` are parts of `flat` with another colour. Gives points, triangles and colours."""
+    x, y = (np.arange(a, b + grain, grain) for a, b in zip(low, high))
+    columns, rows = len(x), len(y)
+    points = np.stack([*(one.ravel() for one in np.meshgrid(x, y)), np.zeros(columns * rows)], axis=1)
+    first = (np.arange(rows - 1)[:, None] * columns + np.arange(columns - 1)).ravel()
+    odd = (np.arange(rows - 1)[:, None] + np.arange(columns - 1)).ravel() % 2 == 1  # halves the squares in both ways
+    a, b, c, d = first, first + 1, first + columns + 1, first + columns
+    faces = np.vstack([np.where(odd[:, None], np.stack([a, b, d], 1), np.stack([a, b, c], 1)), np.where(odd[:, None], np.stack([b, c, d], 1), np.stack([a, c, d], 1))])
+    outside, ground = -1, lambda p: p[:, 2]
+    colours = np.full(len(faces), outside)
+    half = thick / 2
+    # The second line is where the edge begins to be round.
+    for area, other in [(flat, colour), (lambda p: flat(p) + half, colour), *areas]:
+        points, faces, colours = cut(ground, points, faces, colours, area, other, grain)
+    faces, colours = faces[colours != outside], colours[colours != outside]
+    used, faces = np.unique(faces, return_inverse=True)
+    points, faces = points[used], faces.reshape(-1, 3)
+
+    edges = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    pairs, times = np.unique(edges, axis=0, return_counts=True)
+    rim = np.zeros(len(points), bool)
+    rim[pairs[times == 1].ravel()] = True
+    deep = np.clip(-flat(points) / half, 0, 1)
+    high = np.where(rim, 0, half * np.maximum(np.sqrt(1 - (1 - deep) ** 2), 0.3))
+    # The back is the front once more, and both share the points of the rim.
+    back = np.where(rim, np.arange(len(points)), len(points) + np.cumsum(~rim) - 1)
+    front = points + np.stack([0 * high, 0 * high, high], axis=1)
+    behind = (points - np.stack([0 * high, 0 * high, high], axis=1))[~rim]
+    return np.vstack([front, behind]), np.vstack([faces, back[faces][:, ::-1]]), np.concatenate([colours, colours])
+
+
+def round_normals(points, faces):
+    """For each point, the middle of the directions of its triangles."""
+    p = points[faces]
+    away = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    normals = np.zeros_like(points)
+    for corner in range(3):
+        np.add.at(normals, faces[:, corner], away)
+    return unit(normals)
 
 
 def box(side, near, far, bottom, top, back, front):

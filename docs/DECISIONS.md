@@ -18,6 +18,7 @@ Newest first. Each entry says what was decided and why.
   run them. The finished files are in the repository, so Blender is needed only to change a creature.
 - **A creature is described with soft shapes that melt into each other,** and the script finds the surface around them.
   Blender's own way of joining shapes gave rough colour borders and no control over the number of triangles.
+- **Thin shapes such as wings are cut out flat first** and then made solid. Their outline was ragged otherwise.
 - **The files have no pictures in them.** three.js would read those through `blob:` addresses, which the content security
   policy forbids. So the colours are in the corners of the triangles, and faces are still drawn in code (M4.2).
 - **All bones point straight up,** so the angles that move the simple shapes also move the models. A test checks it.
@@ -27,7 +28,7 @@ Newest first. Each entry says what was decided and why.
   to be run again after a model has changed.
 - **The eyes of someone who speaks are open wider** than in M4.2. On the finished faces they looked annoyed.
 
-**No new packages.** Triangles: Emberling 14,704 and Petalmoth 14,904, of 15,000 allowed. Files: 0.5 and 0.6 MB.
+**No new packages.** Triangles: Emberling 14,704 and Petalmoth 14,696, of 15,000 allowed. Files: 0.5 and 0.6 MB.
 
 ## Replay, catching up and export (M4.3)
 

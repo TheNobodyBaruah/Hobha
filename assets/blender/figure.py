@@ -9,7 +9,7 @@ import re
 import bpy
 import numpy as np
 
-from sculpt import cut, onto, slope, surface, unit
+from sculpt import cut, plate, round_normals, slope, surface, unit
 
 # The same places as in `ui/src/stage/creature.ts`.
 STOOL = 0.46
@@ -45,6 +45,18 @@ class Figure:
         weights = {bone: np.ones(len(points))} if isinstance(bone, str) else bone(points)
         self.pieces.append((kind, points, unit(slope(shape, points)), faces, colours, weights, None))
         print(f"  {bone if isinstance(bone, str) else 'soft'}: {len(faces)} triangles")
+
+    def add_plate(self, flat, thick, colour, bone, low, high, grain, areas, place):
+        """A thin shape. It is made lying in x and y, and `place` puts its points where they belong."""
+        points, faces, colours = plate(flat, thick, colour, areas, low, high, grain)
+        # Putting it on the other side of the creature turns it inside out.
+        step = np.eye(3) * 0.01
+        moves = np.array([(place(one[None]) - place(np.zeros((1, 3))))[0] for one in step])
+        if np.linalg.det(moves) < 0:
+            faces = faces[:, ::-1]
+        points = place(points)
+        self.pieces.append(("skin", points, round_normals(points, faces), faces, colours, {bone: np.ones(len(points))}, None))
+        print(f"  {bone}: {len(faces)} triangles")
 
     def pair(self, make):
         """Something on both sides: `make` gets 1 and "left", then -1 and "right"."""
