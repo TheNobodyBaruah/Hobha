@@ -13,8 +13,8 @@ Newest first. Each entry says what was decided and why.
 
 **How it works**
 
-- **`lives.ts` says how each creature moves,** once for the model and the simple shapes. Both have parts with the same
-  names. Before, a movement had to be written twice.
+- **`lives.ts` says how every creature moves,** once for the model and the simple shapes, because both have parts with
+  the same names.
 - **Stone, ice and bolts are closed shapes with flat sides and a narrow strip along each edge** (`solid`). The tool for
   soft shapes makes ragged edges there, and separate sides would leave gaps in the dark outline.
 - **Wires, glasses and the veins of leaves are thin tubes** (`tube`). They were lost between the triangles otherwise.

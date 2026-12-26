@@ -4,7 +4,7 @@ Made up for Hobha (STG-15). The colours are those of `ui/src/stage/cast.ts`."""
 import numpy as np
 
 from figure import Figure
-from sculpt import ball, bar, limb, melted
+from sculpt import ball, bar, melted
 
 MAIN, SOFT, TRIM = 0x8FA3B8, 0xD8F3F0, 0x5FB7B2
 DARK, METAL = 0x24343D, 0x5D6D7E
@@ -62,8 +62,7 @@ def head(one):
         one.add_solid(bar(at + [-0.045, 0, 0.088], at + [0.045, 0, 0.088], 0.011, 4), DARK, "head", edge=0.003)
 
     one.pair(ear)
-    # A seam over the top of the head, and a rivet on each side.
-    for side in (1, -1):
+    for side in (1, -1):  # a rivet on each side of the head
         one.add_solid(bar((side * 0.34, 1.36, 0), (side * 0.395, 1.36, 0), 0.055, 10), METAL, "head", edge=0.012)
 
 

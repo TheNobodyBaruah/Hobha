@@ -168,6 +168,18 @@ test('stg-03 a finished model sits, turns its head and moves its arms like the s
   }
 })
 
+test('stg-13 the breath of Frostpip is only there while it is calm', () => {
+  for (const model of [undefined, models.get('frostpip')]) {
+    const one = make('frostpip', model)
+    for (const mood of MOODS) {
+      one.live({ time: 0.7, mood, talking: true, moves: true, blinks: false }, 0, 1)
+      const size = one.group.getObjectByName('breath')!.scale.x
+      if (mood === 'idle' || mood === 'listening') expect(size, mood).toBeGreaterThan(0.9)
+      else expect(size, mood).toBeLessThan(0.02)
+    }
+  }
+})
+
 test('stg-07 two agents can have the same model, and one can leave without breaking the other', () => {
   for (const who of withModel) {
     const model = models.get(who)!

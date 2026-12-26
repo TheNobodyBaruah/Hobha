@@ -4,7 +4,7 @@ brow. Made up for Hobha (STG-15). The colours are those of `ui/src/stage/cast.ts
 import numpy as np
 
 from figure import Figure
-from sculpt import ball, box, flattened, limb, melted, outline
+from sculpt import ball, flattened, limb, melted, outline
 
 MAIN, SOFT, FIN = 0x3B8EEA, 0xC9F2FB, 0x6FE3E1
 PALE, NOSE, SHINE = 0xD9FAF6, 0x1F4270, 0xFFFFFF

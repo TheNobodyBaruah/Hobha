@@ -67,8 +67,10 @@ export const LIVES: Record<Who, (part: Part, shine: Shine) => Alive> = {
     return (moment) => {
       tufts.forEach((tuft, i) => (tuft.rotation.z = SIDES[i]! * 0.07 * wave(moment, 2.4)))
       tail.rotation.x = 0.12 * wave(moment, 1.5)
-      // A small cloud leaves its mouth, grows, and is gone.
-      const gone = moment.moves ? Math.min(1, (moment.time % 3.6) / 1.4) : 1
+      // A small cloud leaves its mouth, grows, and is gone. Only when it is calm: with the head up or down, the cloud
+      // would lie over an eye.
+      const calm = moment.moves && (moment.mood === 'idle' || moment.mood === 'listening')
+      const gone = calm ? Math.min(1, (moment.time % 3.6) / 1.4) : 1
       breath.scale.setScalar(gone < 1 ? 0.01 + Math.sin(gone * Math.PI) : 0.01)
       breath.position.set(mouth.x + 0.04 * gone, mouth.y + 0.09 * gone, mouth.z + 0.12 * gone)
     }

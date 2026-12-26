@@ -4,10 +4,10 @@ neck. Made up for Hobha (STG-15). The colours are those of `ui/src/stage/cast.ts
 import numpy as np
 
 from figure import Figure
-from sculpt import ball, limb, melted, moved, outline
+from sculpt import ball, limb, melted, outline
 
 MAIN, SOFT, PETAL = 0x56B85C, 0xEAD2A8, 0xF3A6C0
-LEAF, VEIN, DEEP, SEED = 0x7FD07F, 0x3D8F47, 0xE07BA0, 0x8A6A3E
+LEAF, VEIN, DEEP = 0x7FD07F, 0x3D8F47, 0xE07BA0
 
 
 def figure():
