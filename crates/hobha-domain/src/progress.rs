@@ -19,6 +19,10 @@ pub struct Progress {
     pub rounds: u32,
     /// Turns that failed since the last one that worked.
     pub failed_in_a_row: u32,
+    /// What all replies cost, as far as that is known, in millionths of a dollar.
+    pub cost_micros: u64,
+    /// The cost of at least one reply is not known.
+    pub cost_unknown: bool,
     /// The turn going on now, named by the number of its `TurnStarted` event.
     pub open_turn: Option<(AgentId, Seq)>,
     /// The smallest number of seconds the last warning gave. A new time limit clears it.
@@ -54,6 +58,8 @@ impl Progress {
             turns: 0,
             rounds: 0,
             failed_in_a_row: 0,
+            cost_micros: 0,
+            cost_unknown: false,
             open_turn: None,
             warned_at: None,
             asked: VecDeque::new(),
@@ -129,6 +135,10 @@ impl Progress {
                     self.warned_at = None;
                 }
             }
+            EventPayload::UsageRecorded { cost_micros, .. } => match cost_micros {
+                Some(cost) => self.cost_micros += cost,
+                None => self.cost_unknown = true,
+            },
             EventPayload::SessionCreated { .. }
             | EventPayload::SessionStarted {}
             | EventPayload::SessionEnding { .. }
@@ -138,7 +148,6 @@ impl Progress {
             | EventPayload::ToolApprovalDecided { .. }
             | EventPayload::ToolCallFinished { .. }
             | EventPayload::SummaryCreated { .. }
-            | EventPayload::UsageRecorded { .. }
             | EventPayload::ShotFired { .. } => {}
         }
         self.last_event = Some(event.at);
@@ -212,6 +221,18 @@ impl Progress {
         self.settings
             .turn_limit
             .is_some_and(|limit| self.turns >= limit)
+    }
+
+    #[must_use]
+    pub fn cost_limit_reached(&self) -> bool {
+        let limit = self.settings.cost_limit_micros;
+        limit.is_some_and(|limit| self.cost_micros >= limit)
+    }
+
+    /// There is a cost limit, but it does not count everything.
+    #[must_use]
+    pub fn cost_limit_fails(&self) -> bool {
+        self.settings.cost_limit_micros.is_some() && self.cost_unknown
     }
 
     fn ask(&mut self, agent: AgentId) {

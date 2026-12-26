@@ -107,11 +107,11 @@ async fn llm_02_all_formats_give_the_same_reply() {
         let [.., usage, Ok(StreamItem::ReasoningData(_)), done] = &items[..] else {
             panic!("{service:?}: {items:?}")
         };
-        let expected = Usage {
-            input_tokens: 21,
-            output_tokens: 34, // with the thinking
+        let Ok(StreamItem::Usage(usage)) = usage else {
+            panic!("{service:?}: {items:?}")
         };
-        assert_eq!(usage, &Ok(StreamItem::Usage(expected)), "{service:?}");
+        let counted = (usage.input_tokens, usage.output_tokens); // with the thinking
+        assert_eq!(counted, (21, 34), "{service:?}");
         assert_eq!(done, &Ok(StreamItem::Done(StopReason::Finished)));
     }
 }
@@ -150,6 +150,7 @@ async fn llm_02_anthropic_is_asked_in_its_own_format() {
             { "role": "user", "content": "Tea or coffee?" },
         ],
         "stream": true,
+        "cache_control": { "type": "ephemeral" },
     });
     assert_eq!(body_of(&sent), expected);
 }

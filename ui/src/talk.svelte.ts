@@ -42,6 +42,8 @@ export interface Turn {
   missed: boolean
   /** Why the model is asked again (RUN-10). */
   trouble: string
+  /** It only waits for its provider's rate limit (RUN-11). */
+  rateLimit: boolean
 }
 
 const FIVE_MINUTES = 5 * 60
@@ -66,8 +68,10 @@ export class Talk {
   later = $state<{ text: string; to: AgentId | null }[]>([])
   laterPicks = $state<AgentId[]>([])
   tokens = $state(0)
-  /** In millionths of a dollar, or `null` if a price is not known. */
-  cost = $state<number | null>(0)
+  /** In millionths of a dollar, as far as it is known. */
+  cost = $state(0)
+  /** Whose replies have no known cost. */
+  withoutPrice = $state<(AgentId | null)[]>([])
   problem = $state('')
   /** What the user is typing, and to whom. */
   typed = $state('')
@@ -303,7 +307,10 @@ export class Talk {
         turn.text = ''
         turn.thought = ''
         turn.missed = false
-        turn.trouble = `${update.why}. Trying again in ${update.seconds} seconds.`
+        turn.rateLimit = update.rate_limit
+        turn.trouble = update.rate_limit
+          ? `waiting for the rate limit. It goes on in ${update.seconds} seconds.`
+          : `${update.why}. Trying again in ${update.seconds} seconds.`
         return
       case 'gap':
         if (turn) [turn.text, turn.thought, turn.missed] = ['', '', true]
@@ -336,6 +343,7 @@ export class Talk {
           thought: '',
           missed: false,
           trouble: '',
+          rateLimit: false,
         }
         return
       case 'ThoughtRecorded': {
@@ -368,7 +376,9 @@ export class Talk {
       case 'SessionPaused':
         this.pausing = false
         this.#announcedEnd = null
-        if (event.payload.after_failures) note('Paused, because three turns in a row failed.')
+        if (event.payload.cost_unknown) {
+          note('Paused, because the cost of a reply is not known. Remove the cost limit to continue.')
+        } else if (event.payload.after_failures) note('Paused, because three turns in a row failed.')
         else note(event.payload.interrupted ? 'Paused, because Hobha was closed.' : 'Paused.')
         return
       case 'SessionResumed':
@@ -384,9 +394,10 @@ export class Talk {
         note(settingChanged(event.payload))
         return
       case 'UsageRecorded': {
-        const { input_tokens, output_tokens, cost_micros } = event.payload
+        const { agent, input_tokens, output_tokens, cost_micros } = event.payload
         this.tokens += input_tokens + output_tokens
-        this.cost = this.cost === null || cost_micros === null ? null : this.cost + cost_micros
+        this.cost += cost_micros ?? 0
+        if (cost_micros === null && !this.withoutPrice.includes(agent)) this.withoutPrice.push(agent)
         return
       }
       case 'SessionEnding':

@@ -16,7 +16,7 @@ let answers: Record<string, (body: any) => unknown>
 let asked: { what: string; body: any; headers: Record<string, string> }[]
 
 const settings = {
-  user_takes_part: true, time_limit: null, turn_limit: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
+  user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
   thinking_off_all: false,
 }
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active' })
@@ -308,7 +308,7 @@ test('ui-02 words appear as they are written, and the whole message replaces the
   await see('Sam is speaking…')
   expect(document.querySelector('.bubble')!.textContent).toBe('Tea is <b>good</b>')
 
-  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, why: 'the provider is too busy' })
+  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, rate_limit: false, why: 'the provider is too busy' })
   await see('Sam is trying again: the provider is too busy. Trying again in 2 seconds.')
   expect(shown()).not.toContain('Tea is')
 
@@ -325,6 +325,42 @@ test('ui-02 words appear as they are written, and the whole message replaces the
   expect(shown()).toContain(`${(1034).toLocaleString()} tokens price not known`) // never $0.00
   expect(document.querySelectorAll('.message')).toHaveLength(1)
   expect(document.querySelector('.bubble')).toBeNull()
+})
+
+const used = (seq: number, agent: string, cost_micros: number | null) =>
+  event(seq, 'UsageRecorded', {
+    agent, model: 'm', input_tokens: 1000, cached_input_tokens: 0, stored_input_tokens: 0, output_tokens: 34, cost_micros,
+  })
+
+test('ui-03 the top bar says what the conversation cost, as far as that is known', async () => {
+  const { send, now } = talking()
+  await see('no cost yet')
+  send(used(2, 'a1', 0))
+  await see('free so far')
+  send(used(3, 'a1', 3_000))
+  await see('less than $0.01')
+  now({ last_seq: 4, settings: { ...settings, cost_limit_micros: 500_000 } })
+  send(used(4, 'a1', 119_000))
+  await see('about $0.12 (limit $0.50)')
+  now({ last_seq: 6 })
+  send(used(5, 'a2', null))
+  await see("at least $0.12 (Riya's price is not known)")
+  send(used(6, 'a1', null))
+  await see('at least $0.12 (2 prices are not known)')
+})
+
+test('run-11 waiting for a rate limit does not look like an error', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 25, rate_limit: true, why: 'the rate limit was reached' })
+  await see('Sam is waiting for the rate limit. It goes on in 25 seconds.')
+  expect(shown()).not.toContain('trying again')
+})
+
+test('run-09 a conversation says why its cost limit paused it', async () => {
+  const { send } = talking()
+  send(event(2, 'SessionPaused', { interrupted: false, after_failures: false, cost_unknown: true }))
+  await see('Paused, because the cost of a reply is not known. Remove the cost limit to continue.')
 })
 
 test('run-04 what the user writes joins after the turn, and is kept if it fails', async () => {
@@ -479,6 +515,13 @@ test('run-07 the time left is shown and can be made longer', async () => {
   // Only what was changed is sent.
   await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(2))
   expect(asked.at(-1)!.body).toEqual({ name: 'turn_limit', value: 9 })
+  await vi.waitFor(() => expect(shown()).not.toContain('Save changes'))
+
+  press('Change…')
+  type('Most it may cost, in US dollars', '0.29')
+  press('Save changes')
+  await vi.waitFor(() => expect(times('PATCH /api/sessions/s1/settings')).toBe(3))
+  expect(asked.at(-1)!.body, 'RUN-09').toEqual({ name: 'cost_limit_micros', value: 290_000 })
   await vi.waitFor(() => expect(shown()).not.toContain('Save changes'))
 })
 
@@ -786,7 +829,7 @@ test('thk-02 thoughts are shown while an agent thinks, and labelled once they ar
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   send(live('Wrong '))
   await vi.waitFor(() => expect(thoughts()!.textContent).toContain('Wrong'))
-  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, why: 'It was busy' })
+  send({ type: 'retrying', agent: 'a1', turn: 2, seconds: 2, rate_limit: false, why: 'It was busy' })
   send(live('<b>Hot</b> '))
   send(live('or cold?'))
   await vi.waitFor(() => expect(thoughts()!.textContent).toContain('<b>Hot</b> or cold?'))

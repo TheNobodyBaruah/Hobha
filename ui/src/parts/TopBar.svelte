@@ -3,7 +3,7 @@
   import type { Api } from '../api'
   import type { AppChoices } from '../generated/AppChoices'
   import type { Talk } from '../talk.svelte'
-  import { clock, turnCount } from '../words'
+  import { clock, costSoFar, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
 
   interface Props {
@@ -50,11 +50,16 @@
     if (session.status === 'ending') return talk.turn ? 'The time is up. The last speaker may finish.' : 'Ending'
     if (talk.pausing) return 'Pausing after this turn'
     if (talk.turn) {
-      const { agent, text, trouble } = talk.turn
-      if (trouble) return `${talk.name({ agent })} is trying again: ${trouble}`
+      const { agent, text, trouble, rateLimit } = talk.turn
+      if (trouble) return `${talk.name({ agent })} is ${rateLimit ? '' : 'trying again: '}${trouble}`
       return `${talk.name({ agent })} is ${text ? 'speaking' : 'thinking'}…`
     }
     return talk.waiting ? 'Waiting for you' : 'Running'
+  })
+
+  const cost = $derived.by(() => {
+    const unknown = talk.withoutPrice.map((agent) => talk.name(agent ? { agent } : null))
+    return costSoFar(talk.tokens, talk.cost, unknown, session?.settings.cost_limit_micros ?? null)
   })
 
   const turns = $derived.by(() => {
@@ -83,7 +88,7 @@
       <span class="numbers">
         <span>{talk.tokens.toLocaleString()} tokens</span>
         <span class="soft">
-          {talk.cost === null ? 'price not known' : talk.tokens > 0 ? `about $${(talk.cost / 1_000_000).toFixed(2)}` : 'no cost yet'}
+          {cost}
         </span>
       </span>
       <!-- Also for a conversation that has ended, or can only be read (THK-02). -->

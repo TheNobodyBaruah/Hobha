@@ -61,6 +61,17 @@ impl Service {
         !matches!(self, Service::Ollama | Service::Other)
     }
 
+    /// Does the user mean this model, whose name comes from one of Hobha's lists?
+    pub(crate) fn is_model(self, model: &str, name: &str) -> bool {
+        let model = match self {
+            Service::Gemini => model.trim_start_matches("models/"),
+            // What follows is how it is run, such as `:free`.
+            Service::OpenRouter => model.split(':').next().unwrap_or_default(),
+            _ => model,
+        };
+        model.strip_prefix(name).is_some_and(is_date)
+    }
+
     pub(crate) fn format(self) -> Format {
         match self {
             Service::OpenAi => Format::Responses,
@@ -74,4 +85,11 @@ impl Service {
             | Service::Other => Format::ChatCompletions,
         }
     }
+}
+
+/// Nothing, or a date such as `-2026-04-23` or `-20260423`. Any other ending is another model.
+fn is_date(ending: &str) -> bool {
+    let numbers = ending.replace('-', "");
+    let is_number = numbers.len() == 8 && numbers.bytes().all(|b| b.is_ascii_digit());
+    ending.is_empty() || (ending.starts_with('-') && is_number)
 }

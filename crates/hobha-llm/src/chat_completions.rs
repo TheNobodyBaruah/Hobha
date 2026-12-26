@@ -3,6 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::prices::from_dollars;
 use crate::reader::{End, Reader, parse, problem, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
@@ -63,6 +64,8 @@ pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Valu
 pub(crate) struct Reply {
     to_keep: Option<&'static str>,
     only_summaries: bool,
+    /// OpenRouter says what each reply cost.
+    reports_cost: bool,
     text: String,
     thought: String,
     details: Vec<Value>,
@@ -73,6 +76,7 @@ impl Reply {
         Reply {
             to_keep: field_to_keep(service),
             only_summaries: shows_only_summaries(service, model),
+            reports_cost: service == Service::OpenRouter,
             text: String::new(),
             thought: String::new(),
             details: Vec::new(),
@@ -83,10 +87,11 @@ impl Reply {
 /// One piece of a reply. Fields that Hobha does not use are ignored.
 #[derive(Debug, Deserialize)]
 struct Chunk {
-    #[serde(default)]
-    choices: Vec<Choice>,
+    choices: Option<Vec<Choice>>,
     usage: Option<TokenCount>,
     error: Option<Value>,
+    /// Where MiniMax says that something went wrong.
+    base_resp: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +117,40 @@ struct TokenCount {
     prompt_tokens: u64,
     #[serde(default)]
     completion_tokens: u64,
+    // Other services can mean anything by the names below, so any `Value` is accepted here.
+    #[serde(default)]
+    prompt_tokens_details: Value,
+    /// OpenRouter's own, in dollars, with the next two fields.
+    #[serde(default)]
+    cost: Value,
+    /// The user has saved a key of another service at OpenRouter, which that service charges for.
+    #[serde(default)]
+    is_byok: Value,
+    #[serde(default)]
+    cost_details: Value,
+}
+
+impl TokenCount {
+    fn cost(&self) -> Option<u64> {
+        let elsewhere = if self.is_byok == true {
+            self.cost_details["upstream_inference_cost"].as_f64()?
+        } else {
+            0.0
+        };
+        from_dollars(self.cost.as_f64()? + elsewhere)
+    }
+}
+
+/// MiniMax has numbers of its own for what can go wrong. 0 means that nothing did.
+fn minimax_problem(answer: &Value) -> Option<ProviderError> {
+    let message = answer["status_msg"].as_str().unwrap_or_default().to_owned();
+    match answer["status_code"].as_u64()? {
+        0 => None,
+        1002 | 1039 | 1041 => Some(ProviderError::RateLimited { retry_after: None }),
+        1004 | 2049 => Some(ProviderError::KeyRefused),
+        1008 | 2053 => Some(ProviderError::NoCredit(message)),
+        _ => Some(ProviderError::Broken(message)),
+    }
 }
 
 impl Reader for Reply {
@@ -119,10 +158,13 @@ impl Reader for Reply {
         let chunk: Chunk = parse(event)?;
         if let Some(error) = chunk.error {
             let kind = error["type"].as_str().unwrap_or_default();
-            return Err(problem(kind, error["message"].as_str()));
+            return Err(problem(kind, &error));
+        }
+        if let Some(problem) = chunk.base_resp.as_ref().and_then(minimax_problem) {
+            return Err(problem);
         }
         let mut items = Vec::new();
-        for choice in chunk.choices {
+        for choice in chunk.choices.unwrap_or_default() {
             let delta = choice.delta;
             let details = delta.reasoning_details.unwrap_or_default();
             let marked = |detail: &Value| detail["type"] == "reasoning.summary";
@@ -151,9 +193,14 @@ impl Reader for Reply {
             }
         }
         if let Some(usage) = chunk.usage {
+            let cost = usage.cost().filter(|_| self.reports_cost);
+            let part = |name: &str| usage.prompt_tokens_details[name].as_u64();
             end.usage = Some(Usage {
                 input_tokens: usage.prompt_tokens,
+                cached_input_tokens: part("cached_tokens").unwrap_or_default(),
+                stored_input_tokens: part("cache_write_tokens").unwrap_or_default(),
                 output_tokens: usage.completion_tokens,
+                cost_micros: cost,
             });
         }
         Ok(items)

@@ -37,6 +37,8 @@ pub struct Plan {
     #[serde(default)]
     thinking_off_all: bool,
     turns: Option<u32>,
+    /// In US dollars. It needs a model whose price Hobha knows.
+    most_dollars: Option<f64>,
     last_speaker_seconds: Option<u32>,
     #[serde(default)]
     providers: HashMap<String, Provider>,
@@ -93,6 +95,13 @@ impl Plan {
         if plan.minutes.is_some_and(|m| !(m > 0.0 && m <= 100_000.0)) {
             return Err("`minutes` must be more than 0.".into());
         }
+        // More than a million dollars is a mistake, and less than a millionth is nothing.
+        if plan
+            .most_dollars
+            .is_some_and(|d| !(0.000_001..=1_000_000.0).contains(&d))
+        {
+            return Err("`most_dollars` must be more than 0.".into());
+        }
         Ok(plan)
     }
 
@@ -124,6 +133,9 @@ impl Plan {
                 user_takes_part: self.user_takes_part,
                 time_limit: seconds.map(TimeLimit::RunningSeconds),
                 turn_limit: self.turns,
+                cost_limit_micros: self
+                    .most_dollars
+                    .map(|dollars| (dollars * 1_000_000.0).round() as u64),
                 last_speaker_seconds: self
                     .last_speaker_seconds
                     .unwrap_or(usual.last_speaker_seconds),
@@ -150,7 +162,7 @@ impl Plan {
                 .find(|agent| one_line(&agent.name) == saved.name)
                 .ok_or_else(|| format!("{} is not in this file.", saved.name))?;
             let provider: Arc<dyn ChatProvider> = match self.providers.get(&agent.provider) {
-                None => Arc::new(MockProvider::with_word_time(MOCK_WORD_TIME)),
+                None => Arc::new(MockProvider::with_word_time(MOCK_WORD_TIME).with_cost(0)),
                 Some(provider) => Arc::new(connect(&agent.provider, provider)?),
             };
             providers.insert(saved.id, provider);
@@ -235,6 +247,21 @@ mod tests {
         assert!(!plan.unwrap().new_session().settings.waiting_counts);
         for wrong in ["0", "-1", "nan", "inf"] {
             assert!(Plan::read(&format!("topic = \"Tea\"\nminutes = {wrong}\n{AGENT}")).is_err());
+        }
+    }
+
+    #[test]
+    fn run_09_the_cost_limit_is_written_in_dollars() {
+        let read =
+            |most: &str| Plan::read(&format!("topic = \"Tea\"\nmost_dollars = {most}\n{AGENT}"));
+        let limit = read("0.29")
+            .unwrap()
+            .new_session()
+            .settings
+            .cost_limit_micros;
+        assert_eq!(limit, Some(290_000));
+        for wrong in ["0.0", "-1.0", "0.0000001", "nan", "inf"] {
+            assert!(read(wrong).is_err(), "{wrong}");
         }
     }
 

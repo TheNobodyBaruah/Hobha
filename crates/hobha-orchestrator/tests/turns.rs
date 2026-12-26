@@ -10,6 +10,7 @@ use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 fn turn_limit(turns: u32) -> Settings {
     Settings {
@@ -382,11 +383,13 @@ async fn conv_04_the_backend_refuses_impossible_setups() {
         alone,
         Err(Refused::Setup(SetupRefused::NotEnoughSpeakers))
     ));
-    let no_turns = create(&store, &setup(1, 2, turn_limit(0))).await;
-    assert!(matches!(
-        no_turns,
-        Err(Refused::Setup(SetupRefused::LimitIsZero))
-    ));
+    for nothing in [turn_limit(0), cost_limit(0)] {
+        let refused = create(&store, &setup(1, 2, nothing)).await;
+        assert!(matches!(
+            refused,
+            Err(Refused::Setup(SetupRefused::LimitIsZero))
+        ));
+    }
 }
 
 /// Checked here and not only on a screen, because a hand-made request goes around the screen.
@@ -491,6 +494,102 @@ async fn run_09_the_turn_limit_can_change_while_running() {
     assert_eq!(table.thread().await.len(), 4);
 }
 
+fn cost_limit(micros: u64) -> Settings {
+    Settings {
+        cost_limit_micros: Some(micros),
+        ..Settings::default()
+    }
+}
+
+fn costing(micros: u64) -> MockProvider {
+    MockProvider::new(always(&slowly("Tea"))).with_cost(micros)
+}
+
+/// The last reply can go over the limit, because nobody knows its cost beforehand.
+#[tokio::test(start_paused = true)]
+async fn run_09_no_turn_begins_after_the_cost_limit() {
+    let table = Table::with_mocks(cost_limit(1000), vec![costing(300), costing(0)]).await;
+    table.talk.start().await.unwrap();
+    assert_eq!(table.ended().await, EndReason::BudgetLimit);
+    let events = table.events().await;
+    let costs = events.iter().filter_map(|event| match event.payload {
+        EventPayload::UsageRecorded { cost_micros, .. } => cost_micros,
+        _ => None,
+    });
+    assert_eq!(costs.collect::<Vec<_>>(), [300, 0, 300, 0, 300, 0, 300]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_09_the_cost_limit_can_change_while_running() {
+    let table = Table::with_mocks(cost_limit(1000), vec![costing(300); 2]).await;
+    table.talk.start().await.unwrap();
+    pass(Duration::from_millis(2500)).await; // two turns
+    let change = |limit| table.talk.change(Setting::CostLimitMicros(limit));
+    let used_already = change(Some(600)).await;
+    assert!(matches!(used_already, Err(Refused::LimitReached)));
+    change(Some(601)).await.unwrap();
+    assert_eq!(table.ended().await, EndReason::BudgetLimit);
+    assert_eq!(table.thread().await.len(), 3);
+}
+
+/// The owner's decision: Hobha does not promise a limit that it cannot keep.
+#[tokio::test(start_paused = true)]
+async fn run_09_a_cost_limit_needs_the_price_of_every_model() {
+    let mocks = || vec![costing(300), MockProvider::new(always(&slowly("Tea")))];
+    let table = Table::with_mocks(cost_limit(1000), mocks()).await;
+    let refused = table.talk.start().await.unwrap_err();
+    assert!(matches!(&refused, Refused::PriceNotKnown { agent: a, .. } if *a == agent(1)));
+    assert!(refused.to_string().contains("mock"), "{refused}");
+    assert_eq!(table.status().await, SessionStatus::Draft);
+    table
+        .talk
+        .change(Setting::CostLimitMicros(None))
+        .await
+        .unwrap();
+    table.talk.start().await.unwrap();
+
+    // The same while it runs, at first because of the price, and later because of what was said.
+    let limit = Setting::CostLimitMicros(Some(1000));
+    let refused = table.talk.change(limit).await;
+    assert!(matches!(refused, Err(Refused::PriceNotKnown { .. })));
+    pass(seconds(3)).await;
+    let refused = table.talk.change(limit).await;
+    assert!(matches!(refused, Err(Refused::CostNotKnown)));
+}
+
+/// OpenRouter could leave out the cost of a reply, for example.
+#[tokio::test(start_paused = true)]
+async fn run_09_a_reply_of_unknown_cost_pauses_a_conversation_with_a_limit() {
+    let silent = MockReply {
+        hides_cost: true,
+        ..slowly("Tea")
+    };
+    let sam = MockProvider::new([silent]).with_cost(300);
+    let table = Table::with_mocks(cost_limit(1000), vec![sam, costing(300)]).await;
+    table.talk.start().await.unwrap();
+    pass(seconds(5)).await;
+    let last = table.events().await.pop().unwrap().payload;
+    let expected = EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+        cost_unknown: true,
+    };
+    assert_eq!(last, expected);
+    assert_eq!(table.thread().await, ["Sam: Tea"]);
+    assert!(matches!(
+        table.talk.resume().await,
+        Err(Refused::CostNotKnown)
+    ));
+    table
+        .talk
+        .change(Setting::CostLimitMicros(None))
+        .await
+        .unwrap();
+    table.talk.resume().await.unwrap();
+    pass(seconds(5)).await;
+    assert!(table.thread().await.len() > 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn run_10_a_failed_call_is_tried_again_after_longer_and_longer_waits() {
     let half = MockReply {
@@ -526,10 +625,38 @@ async fn run_10_the_provider_may_ask_for_a_longer_wait() {
             retry_after: Some(seconds(wait)),
         })
     };
-    let sam = vec![limited(25), limited(5000)];
-    let table = Table::running(turn_limit(1), vec![sam, vec![]]).await;
+    let sam = vec![limited(25), limited(60)];
+    let table = Table::draft(turn_limit(1), vec![sam, vec![]]).await;
+    let mut watcher = table.talk.watch();
+    table.talk.start().await.unwrap();
     table.ended().await;
     assert_eq!(table.last_event_at().await, 25 + 60);
+    // RUN-11: the screen can say that this is no error.
+    let live = drain(&mut watcher);
+    let limits = live.iter().filter(|live| {
+        matches!(
+            live,
+            Live::Retrying {
+                rate_limit: true,
+                ..
+            }
+        )
+    });
+    assert_eq!(limits.count(), 2);
+
+    // Asking again too early is certain to fail, and some services count every request.
+    for (wait, words) in [
+        (61, "61 seconds"),
+        (3000, "50 minutes"),
+        (86_000, "24 hours"),
+    ] {
+        let table = Table::running(turn_limit(1), vec![vec![limited(wait)], vec![]]).await;
+        table.ended().await;
+        assert_eq!(table.last_event_at().await, 0);
+        assert_eq!(table.mocks[0].requests().len(), 1);
+        let events = format!("{:?}", table.events().await);
+        assert!(events.contains(words), "{events}");
+    }
 }
 
 /// Each silence can last two minutes, so four of them would hold up everyone for too long.
@@ -582,6 +709,7 @@ async fn run_10_three_failed_turns_in_a_row_pause_the_conversation() {
     let expected = EventPayload::SessionPaused {
         interrupted: false,
         after_failures: true,
+        cost_unknown: false,
     };
     assert_eq!(last, expected);
     // After resuming, it takes three more.

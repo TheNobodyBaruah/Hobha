@@ -37,6 +37,7 @@ fn elm_03_no_shots_unless_the_conversation_is_running() {
     log.add(EventPayload::SessionPaused {
         interrupted: false,
         after_failures: false,
+        cost_unknown: false,
     })
     .unwrap();
     assert_eq!(check(&log, &on(), 1, 2), Err(ShotRefused::NotRunning));

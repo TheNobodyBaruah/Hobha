@@ -97,11 +97,13 @@ impl Follower {
                 agent,
                 turn,
                 seconds,
+                rate_limit,
                 why,
             } if is_open(turn) => self.ready.push_back(Update::Retrying {
                 agent,
                 turn,
                 seconds,
+                rate_limit,
                 why,
             }),
             Live::Text { .. } | Live::Thought { .. } | Live::Retrying { .. } => {}

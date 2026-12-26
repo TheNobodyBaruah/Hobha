@@ -4,6 +4,10 @@ import type { TimeLimit } from "./TimeLimit";
 
 export type Settings = { user_takes_part: boolean, time_limit: TimeLimit | null, turn_limit: number | null, 
 /**
+ * In millionths of a US dollar. The last reply can go over it, because its cost is known only afterwards.
+ */
+cost_limit_micros: number | null, 
+/**
  * How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
  */
 last_speaker_seconds: number, floor_policy: FloorPolicy, 

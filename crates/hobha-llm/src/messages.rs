@@ -37,6 +37,9 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
         "max_tokens": request.max_output_tokens.unwrap_or(USUAL_LIMIT),
         "messages": messages,
         "stream": true,
+        // Without this Claude would read the whole conversation anew in every turn, at the full price. It
+        // keeps it for 5 minutes.
+        "cache_control": { "type": "ephemeral" },
     });
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
@@ -57,24 +60,21 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
 pub(crate) struct Reply {
     /// The parts of the reply, by their numbers.
     blocks: BTreeMap<u64, Value>,
-    input_tokens: u64,
-    output_tokens: u64,
+    usage: Usage,
 }
 
 impl Reply {
     fn count(&mut self, usage: &Value) {
-        // What was read from the cache, or put into it, is not part of `input_tokens`.
-        let parts = [
-            "input_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-        ];
-        if usage["input_tokens"].is_u64() {
-            let parts = parts.iter().filter_map(|part| usage[part].as_u64());
-            self.input_tokens = parts.sum();
+        if let Some(rest) = usage["input_tokens"].as_u64() {
+            let count = |name: &str| usage[name].as_u64().unwrap_or_default();
+            let cached = count("cache_read_input_tokens");
+            let stored = count("cache_creation_input_tokens");
+            self.usage.cached_input_tokens = cached;
+            self.usage.stored_input_tokens = stored;
+            self.usage.input_tokens = rest + cached + stored; // here `input_tokens` is only the rest
         }
         if let Some(output) = usage["output_tokens"].as_u64() {
-            self.output_tokens = output;
+            self.usage.output_tokens = output;
         }
     }
 
@@ -122,16 +122,13 @@ impl Reader for Reply {
                         other => StopReason::Other(other.to_owned()),
                     });
                 }
-                end.usage = Some(Usage {
-                    input_tokens: self.input_tokens,
-                    output_tokens: self.output_tokens,
-                });
+                end.usage = Some(self.usage);
             }
             "message_stop" => end.complete = true,
             "error" => {
                 let error = &event["error"];
                 let kind = error["type"].as_str().unwrap_or_default();
-                return Err(problem(kind, error["message"].as_str()));
+                return Err(problem(kind, error));
             }
             _ => {} // such as `ping`. New kinds may come at any time
         }

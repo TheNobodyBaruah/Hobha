@@ -111,9 +111,14 @@ fn finish(response: &Value, reason: StopReason, end: &mut End) {
     if let (Some(input_tokens), Some(output_tokens)) =
         (count("input_tokens"), count("output_tokens"))
     {
+        let details = &response["usage"]["input_tokens_details"];
+        let part = |name: &str| details[name].as_u64().unwrap_or_default();
         end.usage = Some(Usage {
             input_tokens,
+            cached_input_tokens: part("cached_tokens"),
+            stored_input_tokens: part("cache_write_tokens"),
             output_tokens,
+            cost_micros: None,
         });
     }
     end.stopped = Some(reason);
@@ -122,5 +127,5 @@ fn finish(response: &Value, reason: StopReason, end: &mut End) {
 
 fn failure(error: &Value) -> ProviderError {
     let kind = error["code"].as_str().unwrap_or_default();
-    problem(kind, error["message"].as_str())
+    problem(kind, error)
 }

@@ -73,6 +73,7 @@ impl EventStore for PgStore {
         .bind(json!({
             "time_limit": new.settings.time_limit,
             "turn_limit": new.settings.turn_limit,
+            "cost_limit_micros": new.settings.cost_limit_micros,
             "last_speaker_seconds": new.settings.last_speaker_seconds,
             "waiting_counts": new.settings.waiting_counts,
             "user_name": new.user_name,

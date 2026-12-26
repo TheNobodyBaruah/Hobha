@@ -63,7 +63,8 @@ fn prd_5_1_a_crash_while_running_pauses_the_conversation() {
         payload,
         EventPayload::SessionPaused {
             interrupted: true,
-            after_failures: false
+            after_failures: false,
+            cost_unknown: false,
         }
     );
     log.add(payload).unwrap();
@@ -116,6 +117,7 @@ fn run_05_no_turn_starts_while_paused() {
     log.add(EventPayload::SessionPaused {
         interrupted: false,
         after_failures: false,
+        cost_unknown: false,
     })
     .unwrap();
     let turn = log.add(EventPayload::TurnStarted { agent: agent(1) });

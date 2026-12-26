@@ -91,6 +91,7 @@ pub fn after_restart(status: SessionStatus) -> Option<EventPayload> {
         SessionStatus::Running => Some(EventPayload::SessionPaused {
             interrupted: true,
             after_failures: false,
+            cost_unknown: false,
         }),
         SessionStatus::Ending => Some(EventPayload::SessionEnded {}),
         SessionStatus::Draft | SessionStatus::Paused | SessionStatus::Ended => None,

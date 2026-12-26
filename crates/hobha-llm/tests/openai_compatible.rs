@@ -14,6 +14,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const REPLY: &str = include_str!("fixtures/nim_reasoning.txt");
+/// What the adapter adds to a whole reply when the service does not say how long it was.
+const NOT_COUNTED: Result<StreamItem, ProviderError> = Ok(StreamItem::Usage(Usage {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    stored_input_tokens: 0,
+    output_tokens: 0,
+    cost_micros: None,
+}));
 
 fn request() -> ChatRequest {
     ChatRequest {
@@ -54,6 +62,7 @@ async fn llm_02_a_reply_arrives_whole_however_it_is_cut() {
             StreamItem::Usage(Usage {
                 input_tokens: 21,
                 output_tokens: 34,
+                ..Usage::default()
             }),
             StreamItem::Done(StopReason::Finished),
         ];
@@ -173,7 +182,8 @@ async fn llm_02_the_reason_for_stopping_is_kept() {
         let body = format!(
             "data: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{sent}\"}}]}}\n\n"
         );
-        assert_eq!(ask_for(ok(&body)).await, [Ok(StreamItem::Done(expected))]);
+        let expected = [NOT_COUNTED, Ok(StreamItem::Done(expected))];
+        assert_eq!(ask_for(ok(&body)).await, expected);
     }
 }
 
@@ -183,7 +193,8 @@ async fn hist_01_null_characters_are_removed() {
     let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\\u0000b\",\"reasoning_content\":\"\\u0000\"},\"finish_reason\":\"stop\"}]}\n\n";
     let items = ask_for(ok(body)).await;
     let done = Ok(StreamItem::Done(StopReason::Finished));
-    assert_eq!(items, [Ok(StreamItem::TextDelta("ab".into())), done]);
+    let text = Ok(StreamItem::TextDelta("ab".into()));
+    assert_eq!(items, [text, NOT_COUNTED, done]);
 }
 
 /// Stop must end the request, not only stop listening to it.
@@ -258,6 +269,7 @@ async fn thk_01_thoughts_are_found_under_either_name() {
         let expected = [
             Ok(StreamItem::ThoughtDelta("Hmm.".into())),
             Ok(StreamItem::TextDelta("Tea".into())),
+            NOT_COUNTED,
             Ok(StreamItem::Done(StopReason::Finished)),
         ];
         assert_eq!(ask_for(ok(&body)).await, expected, "{delta}");

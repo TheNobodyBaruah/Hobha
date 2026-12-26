@@ -55,6 +55,8 @@ pub enum Live {
         agent: AgentId,
         turn: Seq,
         seconds: u64,
+        /// It only has to wait for its turn at the provider, so nothing is wrong (RUN-11).
+        rate_limit: bool,
         why: String,
     },
     /// Nobody speaks until the user picks an agent or writes to one. If only one agent is left, any
@@ -86,8 +88,16 @@ pub enum Refused {
     #[error("that agent cannot answer")]
     AgentCannotAnswer,
     /// The limit would already have been reached.
-    #[error("that limit has already been reached. Choose a later one")]
+    #[error("that limit has already been reached. Choose a higher or later one")]
     LimitReached,
+    /// A cost limit would not count what this agent says (RUN-09).
+    #[error(
+        "the price of {model} is not known, so a cost limit would not work. Leave out the limit, or use a \
+         model whose price Hobha knows"
+    )]
+    PriceNotKnown { agent: AgentId, model: String },
+    #[error("the cost of an earlier reply is not known, so a cost limit would not work")]
+    CostNotKnown,
     #[error("{0}")]
     Setup(SetupRefused),
     /// The app does not know how to reach this agent's model.

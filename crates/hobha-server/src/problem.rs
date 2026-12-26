@@ -40,6 +40,8 @@ pub enum Reason {
     EmptyMessage,
     AgentCannotAnswer,
     LimitReached,
+    /// So a cost limit would not work.
+    PriceNotKnown,
     NoProvider,
     AlreadyOpen,
     Halted,
@@ -145,12 +147,13 @@ impl From<Refused> for Problem {
             Refused::AgentCannotAnswer => Reason::AgentCannotAnswer,
             Refused::LimitReached => Reason::LimitReached,
             Refused::Setup(why) => Reason::Setup(why),
+            Refused::PriceNotKnown { .. } | Refused::CostNotKnown => Reason::PriceNotKnown,
             Refused::NoProvider(_) => Reason::NoProvider,
             Refused::AlreadyOpen => Reason::AlreadyOpen,
             Refused::Halted => Reason::Halted,
         };
         let agent = match refused {
-            Refused::NoProvider(agent) => Some(agent),
+            Refused::NoProvider(agent) | Refused::PriceNotKnown { agent, .. } => Some(agent),
             _ => None,
         };
         Problem {

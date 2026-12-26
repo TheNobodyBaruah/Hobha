@@ -243,6 +243,8 @@ pub enum Update {
         agent: AgentId,
         turn: Seq,
         seconds: u64,
+        /// It only waits for its provider's rate limit, so nothing is wrong (RUN-11).
+        rate_limit: bool,
         why: String,
     },
     /// Nobody speaks until the user picks an agent or writes to one. If only one agent is left, any

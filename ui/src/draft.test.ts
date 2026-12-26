@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { AVATARS, TEMPLATES, addAgent, chooseTemplate, fixProviders, newDraft, nextTime, toRequest } from './draft'
+import { AVATARS, TEMPLATES, addAgent, chooseTemplate, fixProviders, newDraft, nextTime, toForm, toRequest } from './draft'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 
 const now = new Date(2026, 11, 25, 20, 0, 30)
@@ -64,6 +64,18 @@ test('run-07 the three kinds of time limit', () => {
   draft.clock = '21:30'
   const until = new Date(2026, 11, 25, 21, 30).toISOString()
   expect(request(draft).settings.time_limit).toEqual({ until })
+})
+
+test('run-09 a cost limit is written in dollars and sent in millionths', () => {
+  const draft = complete()
+  expect(request(draft).settings.cost_limit_micros).toBeNull()
+  draft.dollars = 0.29
+  expect(request(draft).settings.cost_limit_micros).toBe(290_000)
+  expect(toForm(request(draft).settings).dollars).toBe(0.29)
+  for (const wrong of [0, -1, 0.0000001, 1e9]) {
+    draft.dollars = wrong
+    expect(toRequest(draft, now), String(wrong)).toContain('cost limit')
+  }
 })
 
 test('m2.3 what is missing is said before anything is sent', () => {

@@ -78,6 +78,7 @@ async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
         EventPayload::SessionPaused {
             interrupted: true,
             after_failures: false,
+            cost_unknown: false,
         },
     ] {
         saved.push(add(&*store, new.id, payload).await.unwrap());
@@ -106,6 +107,7 @@ async fn hist_05_only_one_conversation_runs_at_a_time(store: Store) {
     let pause = EventPayload::SessionPaused {
         interrupted: false,
         after_failures: false,
+        cost_unknown: false,
     };
     add(&*store, first, pause).await.unwrap();
     add(&*store, second, start).await.unwrap();
@@ -297,6 +299,7 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
             user_takes_part: time_limit.is_some(),
             time_limit,
             turn_limit: time_limit.map(|_| 40),
+            cost_limit_micros: time_limit.map(|_| 5_000_000_000), // more than 32 bits hold
             last_speaker_seconds: 90,
             floor_policy: FloorPolicy::UserPicks,
             waiting_counts: false,
@@ -363,6 +366,7 @@ async fn hist_05_a_paused_conversation_can_end_while_another_runs(store: Store) 
     let pause = EventPayload::SessionPaused {
         interrupted: false,
         after_failures: false,
+        cost_unknown: false,
     };
     let pause = add(&*store, paused.id, pause).await.unwrap();
     add(&*store, running.id, EventPayload::SessionStarted {})

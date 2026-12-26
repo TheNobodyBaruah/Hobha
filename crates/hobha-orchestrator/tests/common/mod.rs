@@ -94,10 +94,14 @@ pub fn settings(user_takes_part: bool) -> Settings {
 impl Table {
     /// One agent for each script. An agent with nothing left in its script answers at once.
     pub async fn draft(settings: Settings, scripts: Vec<Vec<MockReply>>) -> Table {
+        let mocks = scripts.into_iter().map(MockProvider::new);
+        Table::with_mocks(settings, mocks.collect()).await
+    }
+
+    pub async fn with_mocks(settings: Settings, mocks: Vec<MockProvider>) -> Table {
         let store = Arc::new(MemoryStore::default());
-        let new = setup(1, scripts.len(), settings);
+        let new = setup(1, mocks.len(), settings);
         create(&*store, &new).await.unwrap();
-        let mocks: Vec<MockProvider> = scripts.into_iter().map(MockProvider::new).collect();
         let clock = Arc::new(TestClock::new());
         let providers = Arc::new(providers(&mocks));
         let talk = Conversation::open(store.clone(), clock.clone(), providers, new.id)

@@ -6,4 +6,8 @@ import type { Seq } from "./Seq";
 /**
  * One message of the event stream.
  */
-export type Update = { "type": "event", event: Event, } | { "type": "text", agent: AgentId, turn: Seq, text: string, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, why: string, } | { "type": "waiting_for_user" } | { "type": "gap" } | { "type": "halted" };
+export type Update = { "type": "event", event: Event, } | { "type": "text", agent: AgentId, turn: Seq, text: string, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, 
+/**
+ * It only waits for its provider's rate limit, so nothing is wrong (RUN-11).
+ */
+rate_limit: boolean, why: string, } | { "type": "waiting_for_user" } | { "type": "gap" } | { "type": "halted" };

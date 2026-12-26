@@ -40,9 +40,10 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             E::SessionPaused {
                 interrupted: true,
                 after_failures: false,
+                cost_unknown: false,
             },
             json!({ "kind": "SessionPaused", "payload": {
-                "interrupted": true, "after_failures": false } }),
+                "interrupted": true, "after_failures": false, "cost_unknown": false } }),
             UserOnly,
         ),
         (
@@ -168,11 +169,14 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 agent: Some(a),
                 model: "mock".into(),
                 input_tokens: 10,
+                cached_input_tokens: 6,
+                stored_input_tokens: 3,
                 output_tokens: 20,
                 cost_micros: None,
             },
             json!({ "kind": "UsageRecorded", "payload": {
-                "agent": id, "model": "mock", "input_tokens": 10, "output_tokens": 20,
+                "agent": id, "model": "mock", "input_tokens": 10, "cached_input_tokens": 6,
+                "stored_input_tokens": 3, "output_tokens": 20,
                 "cost_micros": null } }),
             UserOnly,
         ),

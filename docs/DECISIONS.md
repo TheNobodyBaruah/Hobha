@@ -2,6 +2,61 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: Prices, the cost limit and retries (M3.4)
+
+**The owner's decisions**
+
+- **A cost limit is refused if the price of a model is not known.** A limit that does not count everything is worse than
+  none. If a reply comes without its cost after all, the conversation pauses until the limit is removed.
+- **The top bar says "at least $0.12" when one price is not known,** instead of hiding the whole amount.
+- **Waiting for a rate limit is shown as that, and not as an error** (RUN-11). Agents that share a key do not yet share
+  its limit. That comes with M9.1, when several speak at once.
+- **No estimate before the start (CONV-06).** No milestone names it, so it is still to be planned.
+
+**Prices**
+
+- **They are in `model_prices.toml`, which is part of the program,** as the services write them: in dollars for a million
+  tokens. A model that is not listed has no known price, because a wrong price is worse than none.
+- **Whenever a price can change, the higher one counts,** because a limit should rather stop too early than too late.
+  DeepSeek costs twice as much at busy hours. Gemini 3.6 and 3.8 Flash cost twice as much from 2027-01-01. The Gemini 4
+  models cost up to 1.25 times as much for input from 2027-01-12.
+- **OpenRouter says what each reply cost, so Hobha uses that** and not its list of prices, as the plan had said. No other
+  service is believed about this, because Hobha does not know what it would mean by the number.
+- **NVIDIA's free trial and models on this computer cost nothing.** Models in Ollama's cloud have no known price. Hobha
+  cannot see that a Gemini key belongs to the free tier, so it shows what the paid one would cost.
+- **The cost is saved with each reply,** in whole millionths of a dollar. A later price changes nothing about old
+  conversations. Those from before M3.4 stay "price not known".
+- **Input that was reused, and input that was stored, are counted apart.** Anthropic leaves both out of its number for
+  the input, and the others do not. The adapters turn both into the same.
+- **A whole reply without a count has an unknown cost,** unless its model is free. Otherwise a cost limit would go on
+  without noticing.
+- **The cost limit is checked before each turn, but not again before a new attempt after a failure.** The PRD says "before
+  each model call". The difference is small, because a failed attempt rarely says what it cost.
+- **The amount is an estimate.** A reply that is cancelled or breaks off may be charged for, but Hobha does not learn its
+  size.
+
+**Retries**
+
+- **An empty account or a spending limit is not tried again,** also when it looks like a rate limit
+  (`ProviderError::NoCredit`).
+- **If a service asks for more than 60 seconds, the turn is over at once,** with a notice that says how long. Before M3.4
+  Hobha asked again after 60 seconds, which was certain to fail. OpenRouter counts failed requests, too.
+- **Google writes the time to wait into the answer** and not into its header, so Hobha reads both.
+
+**Claude's cache**
+
+- **Every request to Claude asks to keep the conversation for 5 minutes** (`cache_control`). Storing costs 1.25 times the
+  usual price, and reading it again a tenth or less. If a turn takes longer than that, the extra was for nothing.
+
+**Checked** against the pages of the services on 2026-12-26, which `model_prices.toml` names. **Not tried for real:** any
+price, Claude's cache, and every one of these errors. The answers in the tests were written by hand.
+
+**Left for later**
+
+- Google does not say yet how a reply will report stored input. When it does, `gemini-4-*` can have its usual price back.
+- Prices grow old. A new version of Hobha has to bring new ones.
+- CONV-06, as said above.
+
 ## 2026-12-26: Thoughts, and prompts that only grow (M3.3)
 
 **The owner's decisions**
@@ -52,8 +107,7 @@ returning thinking, with any service. That needs their keys. The replies in the 
 
 - M5.2: a summary of older turns changes what comes before later thinking. That thinking must then be left out.
 - LIV-06: while recording, the drawer stays closed unless the user wants it.
-- Claude reuses its work on a prompt only if a request asks for it, which Hobha does not do yet. It belongs to the prices
-  (M3.4).
+- Claude reuses its work on a prompt only if a request asks for it. Done in M3.4.
 
 ## 2026-12-26: Switching thinking off (M3.2)
 
@@ -131,8 +185,8 @@ DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were wri
 
 **Left for later**
 
-- M3.4: since GPT-5.6, writing to OpenAI's prompt cache costs 1.25 times the usual price.
-- M3.4: OpenAI answers an empty account like a rate limit, so Hobha tries again for nothing.
+- Since GPT-5.6, writing to OpenAI's prompt cache costs 1.25 times the usual price. OpenAI also answers an empty account
+  like a rate limit. Both are taken care of in M3.4.
 - MiniMax does not say where its older model `MiniMax-M3` puts its thinking. If that is in the answer itself,
   the other agents would read it (THK-03). Try it before using that model.
 - MiniMax has another address for the United States. It can be added as "Another service", but then the thinking is
