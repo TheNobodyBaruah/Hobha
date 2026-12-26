@@ -164,6 +164,38 @@ async fn sec_01_a_key_can_be_set_and_never_read() {
     assert!(row.contains("Trial") && !row.contains("SECRET"), "{row}");
 }
 
+/// Hobha knows where each of them is. Whatever address comes with the request is ignored, so that a key
+/// for OpenAI cannot be sent anywhere else.
+#[tokio::test]
+async fn llm_01_every_service_can_be_added() {
+    let desk = Desk::new().await;
+    for (kind, address, needs_key) in [
+        ("openai", "https://api.openai.com/v1", true),
+        ("anthropic", "https://api.anthropic.com/v1", true),
+        (
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta",
+            true,
+        ),
+        ("nvidia", "https://integrate.api.nvidia.com/v1", true),
+        ("deepseek", "https://api.deepseek.com", true),
+        ("minimax", "https://api.minimax.io/v1", true),
+        ("openrouter", "https://openrouter.ai/api/v1", true),
+        ("ollama", "http://localhost:11434/v1", false),
+    ] {
+        let new = json!({ "kind": kind, "label": kind, "address": "https://example.com/v1", "key": null });
+        let added: ProviderView = answer(desk.api.post("/api/providers", new).await).await;
+        assert_eq!(added.address, address);
+        // Nothing is asked for more than it needs: a conversation without a needed key does not start.
+        if needs_key {
+            let draft = desk.draft(&[&added]).await;
+            let start = desk.api.post(&path(draft.id, "/start"), json!({})).await;
+            let reason = refused(start, StatusCode::CONFLICT).await;
+            assert_eq!(reason, Reason::NoProvider, "{kind}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn sec_01_a_key_goes_to_its_own_provider_and_nowhere_else() {
     let desk = Desk::new().await;

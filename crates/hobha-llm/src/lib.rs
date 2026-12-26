@@ -2,17 +2,24 @@
 //!
 //! This crate knows nothing about Hobha's conversations, so that other projects can use it.
 
+mod chat_completions;
+mod generate_content;
 mod key;
-mod openai_compatible;
+mod messages;
+mod provider;
+mod reader;
+mod responses;
+mod service;
 mod sse;
 
 use std::time::Duration;
 
 use futures::stream::BoxStream;
-use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub use key::ApiKey;
-pub use openai_compatible::{OpenAiCompatible, base_address};
+pub use provider::{Provider, base_address};
+pub use service::Service;
 
 /// A service that runs chat models.
 pub trait ChatProvider: Send + Sync {
@@ -34,15 +41,27 @@ pub struct ChatRequest {
     pub max_output_tokens: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
     pub role: ChatRole,
-    #[serde(rename = "content")]
     pub text: String,
+    /// What came with this message as `StreamItem::ReasoningData`, unchanged. It is then sent in place of
+    /// `text`, but only to the model that it came from (THK-04).
+    pub reasoning: Option<Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+impl ChatMessage {
+    #[must_use]
+    pub fn new(role: ChatRole, text: impl Into<String>) -> ChatMessage {
+        ChatMessage {
+            role,
+            text: text.into(),
+            reasoning: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRole {
     /// Instructions for the model.
     System,
@@ -57,7 +76,13 @@ pub enum StreamItem {
     TextDelta(String),
     /// Part of the model's thinking. Never add this to a reply's text (THK-03).
     ThoughtDelta(String),
+    /// Part of a summary of its thinking, which is all that some providers show (THK-01). Never add
+    /// this to a reply's text either.
+    SummaryDelta(String),
     Usage(Usage),
+    /// Comes before `Done` if the provider needs this reply back as it was. Save it, show it to nobody,
+    /// and send it back unchanged in `ChatMessage::reasoning` (THK-04).
+    ReasoningData(Value),
     /// Always the last item of a complete reply.
     Done(StopReason),
 }

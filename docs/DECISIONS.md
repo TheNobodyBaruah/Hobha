@@ -2,6 +2,50 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: All model providers (M3.1)
+
+**The owner's decisions**
+
+- **Adapters can already receive and return what a provider needs back (THK-04), but Hobha does not send it
+  before M3.3.** The newest Claude models refuse a request if anything before their earlier thinking has changed.
+  Hobha's prompt changes at every turn, because "It is your turn" is added at the end and is gone the next time.
+  Without tools no provider requires the data, so nothing breaks until then.
+- **OpenAI is asked not to keep the replies** (`store: false`). It would otherwise keep each for at least 30
+  days. This changes neither the price nor OpenAI's prompt cache. Its logs against abuse stay, usually
+  for up to 30 days.
+- **The keys of the other providers come later.** Until then only NVIDIA and Ollama are tried for real.
+
+**How it works**
+
+- **One type, `Provider`, talks to every service,** and four small files know the four formats (LLM-02). So all
+  rules that keep a key safe are in one place, and the same tests run for every service (SEC-01).
+- **A reply is kept whole and exactly as it arrived,** not only its thinking. OpenAI and Google want it like that.
+  It is marked with its service and model, and no other model is ever sent it.
+- **A summary is not the thinking itself** (THK-01). They are different kinds of item, because Hobha saved every
+  thought as "Raw", and saved events never change.
+- **Thoughts are read from `reasoning_content` and from `reasoning`,** which Ollama and OpenRouter use.
+- **Anthropic wants a limit for every reply,** thinking included. Hobha sends 32,000 tokens; every model
+  Anthropic offers allows at least 64,000.
+- **Google's key is sent in a header,** never in the address, although both work. The name of a model becomes part
+  of the address there, so it is written in a way that cannot lead anywhere else.
+- **Hobha knows the addresses of eight services.** An address in a request for one of them is ignored, so a key
+  cannot be sent elsewhere. Providers saved before stay as they are.
+
+**Checked** against the official documentation on 2026-12-26. **Tried with real models:** Ollama in three formats (its
+own, OpenAI's and Anthropic's), also with a model that thinks. **Not tried for real:** OpenAI, Anthropic, Gemini,
+DeepSeek, MiniMax and OpenRouter themselves. Their replies in the tests were written by hand.
+
+**Left for later**
+
+- M3.2: asking for summaries. Until then OpenAI, Gemini and most Claude models show no thoughts, because Hobha
+  sends no thinking setting to a model it knows nothing about (THK-07).
+- M3.3: prompts that only ever grow. This is needed for THK-04, and should also make OpenAI's cache useful: it
+  ends with the newest message of the user, which today is different the next time. Since GPT-5.6, writing
+  to that cache costs 1.25 times the usual price.
+- M3.4: OpenAI answers an empty account like a rate limit, so Hobha tries again for nothing.
+- MiniMax has another address for the United States. It can be added as "Another service", but then the thinking is
+  not kept for it.
+
 ## 2026-12-25: The library (M2.5)
 
 - **An old conversation opens beside the running one,** in the Library and only for reading. The running one

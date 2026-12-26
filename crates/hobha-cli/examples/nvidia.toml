@@ -19,7 +19,9 @@ turns = 6
 last_speaker_seconds = 60
 
 [providers.nvidia]
-address = "https://integrate.api.nvidia.com/v1"
+# One of: openai, anthropic, gemini, nvidia, deepseek, minimax, openrouter, ollama. For any other service that
+# offers OpenAI's "Chat Completions" format, leave this out and write its `address` instead.
+service = "nvidia"
 # The NAME of the line in your `.env` file that holds the key. Never write the key itself here.
 key_name = "NVIDIA_API_KEY"
 

@@ -1,0 +1,312 @@
+use std::net::IpAddr;
+use std::time::Duration;
+
+use async_stream::try_stream;
+use futures::StreamExt;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::redirect::Policy;
+use reqwest::{Client, Response, StatusCode, Url};
+use serde_json::Value;
+
+use crate::reader::{End, Reader, keep};
+use crate::service::Format;
+use crate::sse::SseReader;
+use crate::{
+    ApiKey, ChatProvider, ChatRequest, ProviderError, ReplyStream, Service, StreamItem,
+    chat_completions, generate_content, messages, responses,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest silence allowed. A busy provider may take a while before the first word.
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Enough of a provider's error message to understand it.
+const ERROR_LENGTH: usize = 500;
+
+/// A service at one address, with one key. All rules that keep the key safe are here, and so they are the
+/// same for every service (SEC-01).
+#[derive(Debug, Clone)]
+pub struct Provider {
+    client: Client,
+    service: Service,
+    address: Url,
+    key: Option<ApiKey>,
+    silence_limit: Duration,
+}
+
+/// The part of a provider's address that stays the same. Its documentation often shows the whole address,
+/// with the ending that is added here.
+#[must_use]
+pub fn base_address(address: &str) -> &str {
+    let address = address.trim().trim_end_matches('/');
+    address
+        .strip_suffix("/chat/completions")
+        .unwrap_or(address)
+        .trim_end_matches('/')
+}
+
+impl Provider {
+    /// `address` is usually the one that `service` has itself. `key` is not needed for a model running on this
+    /// computer.
+    pub fn new(
+        service: Service,
+        address: &str,
+        key: Option<ApiKey>,
+    ) -> Result<Provider, ProviderError> {
+        Provider::with_silence_limit(service, address, key, SILENCE_TIMEOUT)
+    }
+
+    /// The same, with another limit for how long the provider may send nothing.
+    pub fn with_silence_limit(
+        service: Service,
+        address: &str,
+        key: Option<ApiKey>,
+        silence_limit: Duration,
+    ) -> Result<Provider, ProviderError> {
+        let address = Url::parse(base_address(address)).map_err(|_| ProviderError::BadAddress)?;
+        // A password or a key in the address would be saved and shown with it (SEC-01).
+        let has_secret = !address.username().is_empty() || address.password().is_some();
+        if has_secret || address.query().is_some() || address.fragment().is_some() {
+            return Err(ProviderError::BadAddress);
+        }
+        let this_computer = is_this_computer(&address);
+        match address.scheme() {
+            "https" => {}
+            "http" if key.is_none() || this_computer => {}
+            "http" => return Err(ProviderError::NotEncrypted),
+            _ => return Err(ProviderError::BadAddress),
+        }
+        // A redirect could lead the key or the conversation to somewhere the user never chose.
+        let mut client = Client::builder()
+            .redirect(Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(silence_limit);
+        if this_computer {
+            client = client.no_proxy();
+        }
+        let client = client.build().map_err(|error| unavailable(&error))?;
+        Ok(Provider {
+            client,
+            service,
+            address,
+            key,
+            silence_limit,
+        })
+    }
+
+    /// Where to send a request, what to send, and who can read the answer.
+    fn prepare(&self, request: &ChatRequest) -> (Url, Value, Box<dyn Reader>) {
+        match self.service.format() {
+            Format::Responses => (
+                self.url(&["responses"]),
+                responses::body(request),
+                Box::new(responses::Reply::default()),
+            ),
+            Format::Messages => (
+                self.url(&["messages"]),
+                messages::body(request),
+                Box::new(messages::Reply::default()),
+            ),
+            Format::GenerateContent => {
+                let model = request.model.trim_start_matches("models/");
+                let mut url = self.url(&["models", &format!("{model}:streamGenerateContent")]);
+                url.set_query(Some("alt=sse"));
+                let body = generate_content::body(request);
+                (url, body, Box::new(generate_content::Reply::default()))
+            }
+            Format::ChatCompletions => (
+                self.url(&["chat", "completions"]),
+                chat_completions::body(request, self.service),
+                Box::new(chat_completions::Reply::new(self.service)),
+            ),
+        }
+    }
+
+    /// Each part is written so that it stays one part, whatever letters it has. The name of a model comes
+    /// from the user, and must not be able to lead anywhere else.
+    fn url(&self, parts: &[&str]) -> Url {
+        let mut url = self.address.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend(parts);
+        }
+        url
+    }
+
+    fn headers(&self) -> Result<HeaderMap, ProviderError> {
+        let mut headers = HeaderMap::new();
+        if self.service == Service::Anthropic {
+            let version = HeaderValue::from_static(messages::VERSION);
+            headers.insert("anthropic-version", version);
+        }
+        if let Some(key) = &self.key {
+            let (name, value) = match self.service {
+                Service::Anthropic => ("x-api-key", key.reveal().to_owned()),
+                Service::Gemini => ("x-goog-api-key", key.reveal().to_owned()),
+                _ => (AUTHORIZATION.as_str(), format!("Bearer {}", key.reveal())),
+            };
+            let value = HeaderValue::from_str(&value);
+            let mut value = value.map_err(|_| ProviderError::KeyRefused)?;
+            value.set_sensitive(true); // so that no library prints it
+            headers.insert(name, value);
+        }
+        Ok(headers)
+    }
+
+    async fn send(&self, url: Url, body: &Value) -> Result<Response, ProviderError> {
+        let post = self.client.post(url).headers(self.headers()?).json(body);
+        let response = post.send().await.map_err(|error| {
+            // Being unable to connect in time is something else than a model that stays silent.
+            if error.is_timeout() && !error.is_connect() {
+                ProviderError::Silent(self.silence_limit)
+            } else {
+                unavailable(&error)
+            }
+        })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        Err(match status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::KeyRefused,
+            StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
+                retry_after: retry_after(&response),
+            },
+            _ if status.is_server_error() => ProviderError::Busy(status.to_string()),
+            _ => {
+                let text = response.text().await.unwrap_or_default();
+                match status {
+                    StatusCode::NOT_FOUND => ProviderError::NotFound(text),
+                    // Google answers a wrong key as it answers any other mistake.
+                    _ if text.contains("API_KEY_INVALID") => ProviderError::KeyRefused,
+                    _ => ProviderError::Refused {
+                        status: status.as_u16(),
+                        message: text,
+                    },
+                }
+            }
+        })
+    }
+
+    /// Makes text from the provider safe to show: without the key, and not too long.
+    fn readable(&self, error: ProviderError) -> ProviderError {
+        let tidy = |text: String| -> String {
+            let text = match &self.key {
+                Some(key) => key.hide_in(&text),
+                None => text,
+            };
+            text.chars().take(ERROR_LENGTH).collect()
+        };
+        match error {
+            ProviderError::NotFound(text) => ProviderError::NotFound(tidy(text)),
+            ProviderError::Refused { status, message } => ProviderError::Refused {
+                status,
+                message: tidy(message),
+            },
+            ProviderError::Unavailable(text) => ProviderError::Unavailable(tidy(text)),
+            ProviderError::Busy(text) => ProviderError::Busy(tidy(text)),
+            ProviderError::Broken(text) => ProviderError::Broken(tidy(text)),
+            other => other,
+        }
+    }
+
+    /// The reply as it arrives. Its errors may still repeat the key.
+    fn receive(self, request: ChatRequest) -> ReplyStream {
+        // `yield` hands one item to whoever reads the stream, and waits until the next one is wanted.
+        let items = try_stream! {
+            let (url, body, mut reader) = self.prepare(&request);
+            let mut pieces = self.send(url, &body).await?.bytes_stream();
+            let mut lines = SseReader::default();
+            let mut end = End::default();
+            'reply: while let Some(piece) = pieces.next().await {
+                let piece = match piece {
+                    Ok(piece) => piece,
+                    Err(_) if end.stopped.is_some() => break, // nothing important was lost
+                    Err(error) if error.is_timeout() => {
+                        Err(ProviderError::Silent(self.silence_limit))?
+                    }
+                    Err(error) => Err(ProviderError::Broken(describe(&error)))?,
+                };
+                let events = lines
+                    .push(&piece)
+                    .map_err(|_| ProviderError::Broken("a line is too long".into()))?;
+                for event in events {
+                    if event == "[DONE]" {
+                        break 'reply;
+                    }
+                    for item in reader.read(&event, &mut end)? {
+                        if let Some(item) = clean(item) {
+                            yield item;
+                        }
+                    }
+                    if end.complete {
+                        break 'reply;
+                    }
+                }
+            }
+            if let Some(usage) = end.usage {
+                yield StreamItem::Usage(usage);
+            }
+            let reason = end
+                .stopped
+                .ok_or_else(|| ProviderError::Broken("it ended without a reason".into()))?;
+            if let Some(reply) = reader.reply_to_keep().filter(can_be_saved) {
+                yield StreamItem::ReasoningData(keep(self.service, &request.model, reply));
+            }
+            yield StreamItem::Done(reason);
+        };
+        items.boxed()
+    }
+}
+
+impl ChatProvider for Provider {
+    fn stream(&self, request: ChatRequest) -> ReplyStream {
+        let provider = self.clone();
+        let items = self.clone().receive(request);
+        // The one place that every error passes, so that none can be forgotten.
+        items
+            .map(move |item| item.map_err(|error| provider.readable(error)))
+            .boxed()
+    }
+}
+
+/// Removes the invisible "null" character, which Postgres refuses. `None` if nothing is left.
+fn clean(item: StreamItem) -> Option<StreamItem> {
+    let tidy = |text: String| Some(text.replace('\0', "")).filter(|text| !text.is_empty());
+    match item {
+        StreamItem::TextDelta(text) => tidy(text).map(StreamItem::TextDelta),
+        StreamItem::ThoughtDelta(text) => tidy(text).map(StreamItem::ThoughtDelta),
+        StreamItem::SummaryDelta(text) => tidy(text).map(StreamItem::SummaryDelta),
+        other => Some(other),
+    }
+}
+
+/// Data that is sent back must not be changed, so a "null" character cannot be taken out of it. Going
+/// without the data is better than a conversation that cannot be saved.
+fn can_be_saved(reply: &Value) -> bool {
+    !reply.to_string().contains("\\u0000")
+}
+
+fn retry_after(response: &Response) -> Option<Duration> {
+    let seconds = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    seconds.parse().ok().map(Duration::from_secs)
+}
+
+fn is_this_computer(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let number = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost" || number.parse().is_ok_and(|ip: IpAddr| ip.is_loopback())
+}
+
+fn unavailable(error: &reqwest::Error) -> ProviderError {
+    ProviderError::Unavailable(describe(error))
+}
+
+/// The whole chain of causes, because the first one alone says little.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text = format!("{text}: {error}");
+        cause = error.source();
+    }
+    text
+}

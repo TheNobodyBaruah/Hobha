@@ -96,6 +96,8 @@ enum Next {
 struct Reply {
     text: String,
     thought: String,
+    /// The provider showed only a summary of the thinking (THK-01).
+    is_summary: bool,
     usage: Vec<Usage>,
 }
 
@@ -259,12 +261,13 @@ impl Actor {
     }
 
     fn hear(&self, agent: AgentId, turn: Seq, reply: &mut Reply, item: TurnItem) {
+        reply.is_summary |= matches!(item, TurnItem::Summary(_));
         match item {
             TurnItem::Text(text) => {
                 reply.text.push_str(&text);
                 self.log.send(Live::Text { agent, turn, text });
             }
-            TurnItem::Thought(text) => {
+            TurnItem::Thought(text) | TurnItem::Summary(text) => {
                 reply.thought.push_str(&text);
                 self.log.send(Live::Thought { agent, turn, text });
             }
@@ -272,6 +275,7 @@ impl Actor {
             TurnItem::Retrying { wait, why } => {
                 reply.text.clear();
                 reply.thought.clear();
+                reply.is_summary = false;
                 self.log.send(Live::Retrying {
                     agent,
                     turn,
@@ -292,7 +296,11 @@ impl Actor {
         end: TurnEnd,
     ) -> Result<(), Halt> {
         if !reply.thought.is_empty() {
-            let thought = Thought::Raw(reply.thought);
+            let thought = if reply.is_summary {
+                Thought::Summary(reply.thought)
+            } else {
+                Thought::Raw(reply.thought)
+            };
             self.log
                 .record(EventPayload::ThoughtRecorded {
                     agent,

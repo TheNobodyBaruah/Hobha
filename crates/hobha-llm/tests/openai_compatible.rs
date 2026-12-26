@@ -2,104 +2,39 @@
 //!
 //! `fixtures/nim_reasoning.txt` was written by hand from NVIDIA's description of its API.
 
+mod common;
+
 use std::time::Duration;
 
+use common::{KEY, body_of, error, kept, ok, read_request, serve, text_of};
 use futures::StreamExt;
 use hobha_llm::*;
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::net::TcpListener;
 
-const KEY: &str = "nvapi-very-secret";
 const REPLY: &str = include_str!("fixtures/nim_reasoning.txt");
 
-/// Answers one request with exactly these bytes, cut into pieces of `size`. Gives back the address,
-/// and what it was sent.
-async fn serve(response: String, size: usize) -> (String, JoinHandle<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let (mut connection, _) = listener.accept().await.unwrap();
-        connection.set_nodelay(true).unwrap();
-        let request = read_request(&mut connection).await;
-        for piece in response.as_bytes().chunks(size) {
-            connection.write_all(piece).await.unwrap();
-            tokio::task::yield_now().await;
-        }
-        request
-    });
-    (address, server)
-}
-
-async fn read_request(connection: &mut TcpStream) -> String {
-    let mut request = Vec::new();
-    loop {
-        let mut piece = [0; 4096];
-        let count = connection.read(&mut piece).await.unwrap();
-        request.extend_from_slice(&piece[..count]);
-        let text = String::from_utf8_lossy(&request).to_string();
-        if let Some((head, body)) = text.split_once("\r\n\r\n") {
-            let length = head.lines().find_map(|line| {
-                line.to_lowercase()
-                    .strip_prefix("content-length: ")?
-                    .parse()
-                    .ok()
-            });
-            if body.len() >= length.unwrap_or(0) {
-                return text;
-            }
-        }
-        assert_ne!(count, 0, "the request broke off");
-    }
-}
-
-fn ok(body: &str) -> String {
-    format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}")
-}
-
-fn error(status: &str, headers: &str, body: &str) -> String {
-    format!("HTTP/1.1 {status}\r\n{headers}connection: close\r\n\r\n{body}")
-}
-
 fn request() -> ChatRequest {
-    let message = |role, text: &str| ChatMessage {
-        role,
-        text: text.into(),
-    };
     ChatRequest {
         model: "thinkingmachines/inkling-2-small".into(),
         messages: vec![
-            message(ChatRole::System, "You like tea."),
-            message(ChatRole::Assistant, "Hello."),
-            message(ChatRole::User, "Tea or coffee?"),
+            ChatMessage::new(ChatRole::System, "You like tea."),
+            ChatMessage::new(ChatRole::Assistant, "Hello."),
+            ChatMessage::new(ChatRole::User, "Tea or coffee?"),
         ],
         reasoning_effort: None,
         max_output_tokens: None,
     }
 }
 
-type Items = Vec<Result<StreamItem, ProviderError>>;
-
-async fn ask(address: &str, request: ChatRequest) -> Items {
-    let provider = OpenAiCompatible::new(address, Some(ApiKey::new(KEY))).unwrap();
-    let reply = provider.stream(request).collect();
-    let limit = Duration::from_secs(10);
-    tokio::time::timeout(limit, reply)
-        .await
-        .expect("no hanging")
+async fn ask(address: &str, request: ChatRequest) -> common::Items {
+    let provider = Provider::new(Service::Other, address, Some(ApiKey::new(KEY))).unwrap();
+    common::ask(&provider, request).await
 }
 
-async fn ask_for(response: String) -> Items {
-    let (address, _server) = serve(response, 4096).await;
-    ask(&address, request()).await
-}
-
-fn text_of(items: &Items) -> String {
-    let text = items.iter().filter_map(|item| match item {
-        Ok(StreamItem::TextDelta(text)) => Some(text.as_str()),
-        _ => None,
-    });
-    text.collect()
+async fn ask_for(response: String) -> common::Items {
+    common::talk(Service::Other, response, request()).await.0
 }
 
 #[tokio::test]
@@ -170,45 +105,6 @@ async fn thk_05_a_thinking_setting_is_sent_when_asked_for() {
     assert!(sent.contains(r#""max_tokens":500"#));
 }
 
-#[tokio::test]
-async fn run_10_errors_say_whether_to_try_again() {
-    let wait = Some(Duration::from_secs(7));
-    let cases = [
-        (
-            error("401 Unauthorized", "", "no"),
-            ProviderError::KeyRefused,
-            false,
-        ),
-        (
-            error("403 Forbidden", "", "no"),
-            ProviderError::KeyRefused,
-            false,
-        ),
-        (
-            error("429 Too Many Requests", "retry-after: 7\r\n", ""),
-            ProviderError::RateLimited { retry_after: wait },
-            true,
-        ),
-        (
-            error("422 Unprocessable Entity", "", "unknown setting"),
-            ProviderError::Refused {
-                status: 422,
-                message: "unknown setting".into(),
-            },
-            false,
-        ),
-    ];
-    for (response, expected, retry) in cases {
-        assert_eq!(expected.worth_retrying(), retry);
-        assert_eq!(ask_for(response).await, [Err(expected)]);
-    }
-    let items = ask_for(error("503 Service Unavailable", "", "")).await;
-    let [Err(busy @ ProviderError::Busy(_))] = &items[..] else {
-        panic!("{items:?}");
-    };
-    assert!(busy.worth_retrying());
-}
-
 /// It was reached, so the user should not go looking for a wrong address or a broken network.
 #[tokio::test]
 async fn run_10_a_model_that_stays_silent_is_not_called_unreachable() {
@@ -226,9 +122,9 @@ async fn run_10_a_model_that_stays_silent_is_not_called_unreachable() {
             connection.write_all(start.as_bytes()).await.unwrap();
             std::future::pending::<()>().await;
         });
-        let provider = OpenAiCompatible::with_silence_limit(&address, None, limit).unwrap();
+        let provider = Provider::with_silence_limit(Service::Other, &address, None, limit).unwrap();
         let reply = provider.stream(request()).collect();
-        let items: Items = tokio::time::timeout(Duration::from_secs(10), reply)
+        let items: common::Items = tokio::time::timeout(Duration::from_secs(10), reply)
             .await
             .expect("no hanging");
         server.abort();
@@ -306,7 +202,7 @@ async fn run_06_dropping_the_reply_cancels_the_request() {
         let mut more = [0; 16];
         connection.read(&mut more).await // waits until the other side hangs up
     });
-    let provider = OpenAiCompatible::new(&address, None).unwrap();
+    let provider = Provider::new(Service::Other, &address, None).unwrap();
     let mut reply = provider.stream(request());
     assert!(reply.next().await.unwrap().is_ok());
     drop(reply);
@@ -315,50 +211,6 @@ async fn run_06_dropping_the_reply_cancels_the_request() {
     assert!(matches!(read, Ok(0) | Err(_)));
 }
 
-#[test]
-fn sec_01_a_key_is_never_printed() {
-    let key = ApiKey::new(KEY);
-    assert!(!format!("{key:?}").contains("secret"));
-    let provider = OpenAiCompatible::new("https://example.com/v1", Some(key)).unwrap();
-    assert!(!format!("{provider:?}").contains("secret"));
-}
-
-#[tokio::test]
-async fn sec_01_a_key_repeated_by_the_provider_is_hidden() {
-    let body = format!("bad request with key {KEY}");
-    let refused = ask_for(error("400 Bad Request", "", &body)).await;
-    let inside = format!("data: {{\"error\":{{\"message\":\"key {KEY} expired\"}}}}\n\n");
-    let broken = ask_for(ok(&inside)).await;
-    for items in [refused, broken] {
-        let Err(error) = &items[0] else {
-            panic!("expected an error")
-        };
-        assert!(!format!("{error} {error:?}").contains("secret"));
-    }
-}
-
-#[test]
-fn sec_01_a_key_is_only_sent_over_an_encrypted_connection() {
-    let with_key = |address: &str| OpenAiCompatible::new(address, Some(ApiKey::new(KEY))).err();
-    let not_encrypted = Some(ProviderError::NotEncrypted);
-    assert_eq!(with_key("http://example.com/v1"), not_encrypted);
-    assert_eq!(with_key("http://192.168.1.5:11434/v1"), not_encrypted);
-    assert_eq!(with_key("http://127.0.0.1.example.com/v1"), not_encrypted);
-    assert_eq!(with_key("https://integrate.api.nvidia.com/v1"), None);
-    // These never leave this computer.
-    for local in ["localhost:11434", "127.0.0.1:11434", "[::1]:11434"] {
-        assert_eq!(with_key(&format!("http://{local}/v1")), None);
-    }
-    // Without a key there is nothing to steal.
-    assert!(OpenAiCompatible::new("http://192.168.1.5:11434/v1", None).is_ok());
-    assert_eq!(with_key("not an address"), Some(ProviderError::BadAddress));
-    assert_eq!(
-        with_key("file:///etc/passwd"),
-        Some(ProviderError::BadAddress)
-    );
-}
-
-/// A redirect could lead the key, or the conversation, to somewhere the user never chose.
 /// Many providers show the whole address in their examples, so people paste all of it.
 #[test]
 fn llm_01_the_end_of_a_pasted_address_is_left_out() {
@@ -392,15 +244,52 @@ async fn llm_01_a_404_says_where_to_look() {
     assert!(text.contains("model") && text.contains("address"), "{text}");
 }
 
+/// Ollama and OpenRouter call it `reasoning`. If both names are there, they mean the same thoughts.
 #[tokio::test]
-async fn sec_01_redirects_are_not_followed() {
-    let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let location = format!("location: http://{}/\r\n", elsewhere.local_addr().unwrap());
-    let items = ask_for(error("307 Temporary Redirect", &location, "")).await;
-    assert!(matches!(
-        items[..],
-        [Err(ProviderError::Refused { status: 307, .. })]
-    ));
-    let visit = tokio::time::timeout(Duration::from_millis(100), elsewhere.accept()).await;
-    assert!(visit.is_err(), "nobody should connect");
+async fn thk_01_thoughts_are_found_under_either_name() {
+    for delta in [
+        r#"{"reasoning":"Hmm."}"#,
+        r#"{"reasoning_content":"Hmm."}"#,
+        r#"{"reasoning":"Hmm.","reasoning_content":"Hmm."}"#,
+        r#"{"reasoning":"Hmm.","reasoning_content":""}"#,
+        r#"{"reasoning":"Hmm.","reasoning_content":null}"#,
+    ] {
+        let body = format!(
+            "data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n\
+             data: {{\"choices\":[{{\"delta\":{{\"content\":\"Tea\"}},\"finish_reason\":\"stop\"}}]}}\n\n"
+        );
+        let expected = [
+            Ok(StreamItem::ThoughtDelta("Hmm.".into())),
+            Ok(StreamItem::TextDelta("Tea".into())),
+            Ok(StreamItem::Done(StopReason::Finished)),
+        ];
+        assert_eq!(ask_for(ok(&body)).await, expected, "{delta}");
+    }
+}
+
+/// Each of these wants its thinking back in another field, and the rest do not want it at all.
+#[tokio::test]
+async fn thk_04_each_service_gets_its_thinking_back_as_it_was() {
+    let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"H\",\"reasoning_details\":[{\"id\":1}]}}]}\n\n\
+        data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"m\",\"reasoning_details\":[{\"id\":2}]}}]}\n\n\
+        data: {\"choices\":[{\"delta\":{\"content\":\"Tea\"},\"finish_reason\":\"stop\"}]}\n\n";
+    let thought = json!({ "role": "assistant", "content": "Tea", "reasoning_content": "Hm" });
+    let details = json!({ "role": "assistant", "content": "Tea", "reasoning_details": [{ "id": 1 }, { "id": 2 }] });
+    for (service, expected) in [
+        (Service::DeepSeek, Some(&thought)),
+        (Service::MiniMax, Some(&thought)),
+        (Service::OpenRouter, Some(&details)),
+        (Service::Nvidia, None),
+        (Service::Ollama, None),
+        (Service::Other, None),
+    ] {
+        let (items, _) = common::talk(service, ok(body), common::request("m")).await;
+        let data = kept(&items);
+        assert_eq!(data.is_some(), expected.is_some(), "{service:?}");
+        if let (Some(data), Some(expected)) = (data, expected) {
+            let again = common::request_with("m", data);
+            let (_, sent) = common::talk(service, ok(body), again).await;
+            assert_eq!(&body_of(&sent)["messages"][2], expected, "{service:?}");
+        }
+    }
 }

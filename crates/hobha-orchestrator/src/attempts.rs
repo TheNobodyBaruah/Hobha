@@ -23,6 +23,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 pub enum TurnItem {
     Text(String),
     Thought(String),
+    /// Part of a summary of its thinking.
+    Summary(String),
     Usage(Usage),
     /// Everything said and thought so far is void. Usage is not: it was spent.
     Retrying {
@@ -52,6 +54,10 @@ pub fn attempts(
                         yield TurnItem::Text(text);
                     }
                     Some(Ok(StreamItem::ThoughtDelta(thought))) => yield TurnItem::Thought(thought),
+                    Some(Ok(StreamItem::SummaryDelta(summary))) => yield TurnItem::Summary(summary),
+                    // M3.3 saves it and sends it back, once a prompt only ever grows. Until then the
+                    // newest Claude models would refuse it, because the lines before it have changed.
+                    Some(Ok(StreamItem::ReasoningData(_))) => {}
                     Some(Ok(StreamItem::Usage(usage))) => yield TurnItem::Usage(usage),
                     Some(Ok(StreamItem::Done(reason))) => {
                         // Thinking counts towards the longest reply allowed, so it can use up all of
