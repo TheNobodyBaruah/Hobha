@@ -173,3 +173,9 @@ levels = ["low", "medium", "high"]
 names = ["deepseek/deepseek-v4.1-flash"]
 off = { effort = "none" }
 levels = ["low", "high"]
+
+# If it is told nothing, it thinks as much as it can (`max`).
+[[openrouter]]
+names = ["z-ai/glm-5.3"]
+lowest = "low"
+levels = ["low", "high"]

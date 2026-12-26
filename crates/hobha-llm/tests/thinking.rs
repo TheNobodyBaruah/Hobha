@@ -135,6 +135,10 @@ async fn thk_06_each_model_gets_only_settings_it_accepts() {
             High,
             router("high"),
         ),
+        // It always thinks, and has no level `medium`.
+        (OpenRouter, "z-ai/glm-5.3:free", Off, router("low")),
+        (OpenRouter, "z-ai/glm-5.3:free", Medium, nothing.clone()),
+        (OpenRouter, "z-ai/glm-5.3:free", High, router("high")),
         (
             Nvidia,
             "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -208,6 +212,12 @@ async fn thk_06_it_says_what_a_model_can_do() {
             "claude-haiku-5-5",
             CanTurnOff,
             vec![Usual, Off, Low, Medium, High],
+        ),
+        (
+            Service::OpenRouter,
+            "z-ai/glm-5.3:free",
+            LowestIs("low".into()),
+            vec![Usual, Low, High],
         ),
         (
             Service::Anthropic,

@@ -2,6 +2,29 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: A free model for the test of Phase 3 (M3.5)
+
+- **GLM 5.3 at OpenRouter is now in `model_capabilities.toml`** (owner's decision). None of OpenRouter's free models was
+  in it. Hobha would have sent them no setting, so the test with four providers would have proved nothing about
+  OpenRouter. The PRD has no milestone M3.5; it is only the name of this small addition.
+- **It always thinks,** and accepts `low`, `high` and `max`. If it is told nothing, it uses `max`. Hobha has no such
+  level, so "as usual" is the most that this model can do.
+- **Why this one:** OpenRouter says that the company behind its free version neither keeps nor trains on what it is sent.
+
+**The owner's decisions at the end of Phase 3**
+
+- **The cost limit is checked before each turn, but not before a retry** (RUN-09). A failed attempt rarely says what it
+  cost. The PRD is changed.
+- **The estimate before the start (CONV-06) is now M9.4.**
+
+**Checked** against https://openrouter.ai/api/v1/models and the page of the model on 2026-12-26. The free models at
+OpenRouter change often, so this one may disappear.
+
+**Tried with real models by the owner** on 2026-12-26, in the Windows app: agents from NVIDIA, Ollama, Google Gemini and
+OpenRouter at the same time, without a problem. So Gemini and OpenRouter have now answered for real, which M3.1 and M3.2
+still list as not tried. Hobha does not show it when a service refuses kept thinking and is asked again without, so
+that part stays unproven.
+
 ## 2026-12-26: Prices, the cost limit and retries (M3.4)
 
 **The owner's decisions**
