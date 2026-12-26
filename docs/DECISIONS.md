@@ -16,6 +16,8 @@ Newest first. Each entry says what was decided and why.
   owner can judge whether they are recognisable and original (STG-12, STG-15).
 - **One sheet of 16 pictures holds a face**, ten for the eyes and six for the mouth, drawn in code when a creature is
   made. No picture files are loaded, so the page's content security policy stays as strict as it is.
+- **The user's figure has glasses, a beard and an open jacket** (owner's decision), in 3D and as the small picture in
+  the chat. It is the same for everyone who uses Hobha.
 - **Until there are voices (Phase 7) the mouth moves while words arrive**, not with the loudness.
 - **Four states cannot happen yet**: using a tool (Phase 5), and firing, hit and silenced or eliminated (Phase 6).
   Their poses and faces are there, and were checked with pictures.

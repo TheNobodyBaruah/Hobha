@@ -15,6 +15,7 @@ import {
   Mesh,
   type Object3D,
   OctahedronGeometry,
+  Path,
   Quaternion,
   Shape,
   SphereGeometry,
@@ -82,6 +83,25 @@ export function plate(outline: [number, number][], thick = 0.03, round = true): 
     bevelThickness: edge,
   }).translate(0, 0, -thick / 2)
 }
+
+/** A flat square with round corners and a hole, such as one half of a pair of glasses. */
+export function frame(half: number, corner: number, wide: number, thick: number): BufferGeometry {
+  const square = <S extends Path>(path: S, size: number, round: number): S => {
+    const edge = size - round
+    path.moveTo(size, -edge)
+    for (const [x, y, start] of [[edge, edge, 0], [-edge, edge, 1], [-edge, -edge, 2], [edge, -edge, 3]] as const) {
+      path.absarc(x, y, round, (start * Math.PI) / 2, ((start + 1) * Math.PI) / 2, false)
+    } // prettier-ignore
+    return path
+  }
+  const shape = square(new Shape(), half, corner)
+  shape.holes.push(square(new Path(), half - wide, Math.max(0.01, corner - wide / 2)))
+  return new ExtrudeGeometry(shape, { depth: thick, curveSegments: 5, bevelEnabled: false }).translate(0, 0, -thick / 2)
+}
+
+/** A round shape that is open at the front, such as a jacket. `open` is how far, to each side. */
+export const shell = (open: number, high: number, low: number) =>
+  new SphereGeometry(1, 22, 11, Math.PI / 2 + open, 2 * (Math.PI - open), Math.acos(high), Math.acos(low) - Math.acos(high))
 
 export class Clay {
   private readonly pieces = new Map<Object3D, BufferGeometry[]>()

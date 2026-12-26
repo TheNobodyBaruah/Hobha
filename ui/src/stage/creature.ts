@@ -48,7 +48,7 @@ export class Creature {
     if (who !== 'user') clay.add(this.head, ball(true), look.soft, look.muzzle.at, look.muzzle.size)
     clay.add(this.body, ball(true), look.main, [0, 0.33, 0], look.body)
     // The arms of the user are in sleeves, and the feet in shoes.
-    const [sleeve, shoe] = who === 'user' ? [look.accent, 0x5b4a42] : [look.main, look.main]
+    const [sleeve, shoe, toe] = who === 'user' ? [look.accent, 0x4a4650, 0xf1ece4] : [look.main, look.main, look.soft]
     const arm = (side: number) => {
       const group = new Group()
       group.position.set(side * (look.body[0] - 0.05), 0.5, 0.05)
@@ -56,7 +56,7 @@ export class Creature {
       clay.add(group, ball(), look.soft, [side * 0.08, -0.28, 0.02], [0.07, 0.07, 0.07])
       this.body.add(group)
       clay.add(this.group, ball(), shoe, [side * 0.17, STOOL + 0.04, 0.34], [0.12, 0.1, 0.19])
-      clay.add(this.group, ball(), look.soft, [side * 0.17, STOOL + 0.04, 0.47], [0.085, 0.075, 0.075])
+      clay.add(this.group, ball(), toe, [side * 0.17, STOOL + 0.04, 0.47], [0.085, 0.075, 0.075])
       return group
     }
     this.arms = { left: arm(1), right: arm(-1) }

@@ -5,7 +5,7 @@
 
 import { type BufferGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three'
 import type { Avatar } from '../generated/Avatar'
-import { ball, band, type Clay, cone, diamond, drop, horn, plate, type Point, post, ring } from './clay'
+import { ball, band, type Clay, cone, diamond, drop, frame, horn, plate, type Point, post, ring, shell } from './clay'
 import type { FaceColours, Round } from './faces'
 import type { Moment } from './moods'
 import { withoutOutline } from './toon'
@@ -415,28 +415,48 @@ export const CAST: Record<Who, Look> = {
     },
   },
 
-  // The user: a smiling person in the same style.
+  // The user: a smiling person in the same style, with big glasses, thick hair and an open jacket.
   user: {
-    main: 0xf0c19a,
-    soft: 0xf0c19a,
-    accent: 0x3f8f8a,
+    main: 0xe3ae80,
+    soft: 0xe3ae80,
+    accent: 0x8b9096,
     head: [0.35, 0.36, 0.34],
     body: [0.33, 0.37, 0.29],
-    eyes: { apart: 0.13, high: 0.01, size: [0.15, 0.18] },
+    eyes: { apart: 0.135, high: 0.01, size: [0.18, 0.21] },
     muzzle: { at: [0, 0.32, 0], size: [0.35, 0.36, 0.34] },
-    mouth: { high: -0.17, size: [0.22, 0.19] },
+    mouth: { high: -0.2, size: [0.19, 0.17] },
     dress: ({ clay, head, body }, { main, accent }) => {
-      const hair = 0x5b3b2a
-      clay.add(head, ball(true), hair, [0, 0.41, -0.07], [0.385, 0.34, 0.34])
-      clay.add(head, ball(), hair, [-0.12, 0.62, 0.15], [0.21, 0.1, 0.16], [0.35, 0, 0.25])
-      clay.add(head, ball(), hair, [0.16, 0.62, 0.13], [0.17, 0.09, 0.16], [0.35, 0, -0.35])
-      for (const side of SIDES) clay.add(head, ball(), main, [side * 0.35, 0.3, 0], [0.05, 0.08, 0.05])
-      clay.add(head, ball(), main, [0, 0.27, 0.345], [0.04, 0.035, 0.04])
-      // A pullover, over the body.
-      clay.add(body, ball(true), accent, [0, 0.33, 0], [0.345, 0.375, 0.305])
-      clay.add(body, ring(0.25), 0x357a75, [0, 0.63, 0], [0.16, 0.15, 0.2], [Math.PI / 2, 0, 0])
+      const [hair, beard, glasses, pullover] = [0x25232b, 0x3a302e, 0x5f8570, 0x434a72]
+      // Hair: full at the back, high at the top, and locks that fall over one side of the forehead.
+      clay.add(head, ball(true), hair, [0, 0.42, -0.08], [0.385, 0.36, 0.33])
+      clay.add(head, ball(), hair, [0, 0.24, -0.14], [0.27, 0.23, 0.2], [0.35, 0, 0])
+      clay.add(head, ball(), hair, [-0.1, 0.7, 0.1], [0.24, 0.13, 0.2], [0.2, 0, 0.2])
+      clay.add(head, ball(), hair, [0.13, 0.7, 0.07], [0.21, 0.11, 0.19], [0.25, 0, -0.3])
+      const locks: [Point[], number][] = [
+        [[[0.04, 0.73, 0.18], [-0.1, 0.67, 0.29], [-0.19, 0.56, 0.31], [-0.2, 0.48, 0.32]], 0.075],
+        [[[-0.06, 0.73, 0.16], [-0.21, 0.65, 0.23], [-0.29, 0.54, 0.22], [-0.3, 0.45, 0.2]], 0.075],
+        [[[0.08, 0.73, 0.18], [0, 0.66, 0.3], [-0.07, 0.58, 0.33], [-0.11, 0.5, 0.34]], 0.055],
+      ] // prettier-ignore
+      for (const [line, thick] of locks) clay.add(head, horn(line, thick, 0.012), hair, [0, 0, 0])
+
+      for (const side of SIDES) {
+        clay.add(head, ball(), main, [side * 0.355, 0.3, -0.01], [0.05, 0.085, 0.055])
+        clay.add(head, ball(), hair, [side * 0.135, 0.475, 0.3], [0.075, 0.017, 0.02], [0, side * 0.35, -side * 0.1])
+        clay.add(head, frame(0.115, 0.04, 0.025, 0.03), glasses, [side * 0.137, 0.335, 0.335], 1, [0, side * 0.24, 0])
+        clay.add(head, horn([[side * 0.245, 0.39, 0.305], [side * 0.33, 0.385, 0.17], [side * 0.375, 0.36, -0.01]], 0.018, 0.016), glasses, [0, 0, 0]) // prettier-ignore
+        const cheek = glow(head, ball(), 0xe5977a, [side * 0.235, 0.195, 0.224], [0.048, 0.03, 0.012])
+        cheek.mesh.rotation.set(0.25, side * 0.8, 0)
+        clay.add(head, ball(), beard, [side * 0.052, 0.2, 0.322], [0.062, 0.02, 0.022], [0, side * 0.2, -side * 0.28])
+      }
+      clay.add(head, ball(), glasses, [0, 0.37, 0.355], [0.035, 0.016, 0.016])
+      clay.add(head, ball(), main, [0, 0.265, 0.35], [0.042, 0.036, 0.04])
+      clay.add(head, ball(), beard, [0, 0.03, 0.17], [0.095, 0.04, 0.075], [-0.75, 0, 0])
+
+      // The jacket lies over the pullover, and is open.
+      clay.add(body, ball(), pullover, [0, 0.33, 0], [0.34, 0.375, 0.3])
+      clay.add(body, ring(0.22), 0x373d61, [0, 0.62, 0], [0.17, 0.16, 0.2], [Math.PI / 2, 0, 0])
+      clay.add(body, shell(0.55, 0.86, -0.85), accent, [0, 0.33, -0.005], [0.365, 0.395, 0.325])
       return () => {}
     },
   },
 }
-
