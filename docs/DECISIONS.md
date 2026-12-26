@@ -2,6 +2,28 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: All creatures and the user finished (M4.5)
+
+**The owner's decisions**
+
+- **Pebblepuff's crystals sit on its shoulders and back** and are uneven. Two of them looked like the ears of a cat when
+  only the outline was visible (STG-12).
+- **The user's picture in the chat comes from the model,** like everyone else's. So all drawings of heads are gone, and
+  one component shows them all. The model was made from the figure of M4.2. No photo is in the repository.
+
+**How it works**
+
+- **`lives.ts` says how each creature moves,** once for the model and the simple shapes. Both have parts with the same
+  names. Before, a movement had to be written twice.
+- **Stone, ice and bolts are closed shapes with flat sides and a narrow strip along each edge** (`solid`). The tool for
+  soft shapes makes ragged edges there, and separate sides would leave gaps in the dark outline.
+- **Wires, glasses and the veins of leaves are thin tubes** (`tube`). They were lost between the triangles otherwise.
+- **To stay unlike well-known characters** (STG-15): Voltkit has a badger's stripe and a loop of wire, and neither red
+  cheeks nor lightning. Dewdrop has an otter's throat and tail, and neither a frill nor the tail of a fish.
+- **A test checks that all eleven have a model.** Without a file, the simple shapes would be used without a word.
+
+**No new packages.** 9,850 to 14,882 triangles each, of 15,000 allowed, and 137,642 together. All files: 5.0 MB.
+
 ## 2026-12-26: Finished creatures from Blender (M4.4)
 
 **The owner's decisions**
@@ -10,8 +32,8 @@ Newest first. Each entry says what was decided and why.
   creatures, blend into each other, and follow the setting for less movement (UI-07).
 - **The page may read files of the app itself:** `connect-src` in the content security policy now has `'self'`. Without
   it, no model can be read. Nothing from the internet is allowed by it (SEC-07).
-- **The chat shows the heads of the finished models.** The others keep their drawings until M4.5.
-- **Emberling and Petalmoth are approved without changes** (STG-15). The other eight get the same style in M4.5.
+- **The chat shows the heads of the finished models.** The others kept their drawings until M4.5.
+- **Emberling and Petalmoth are approved without changes** (STG-15). The other eight got the same style in M4.5.
 
 **How it works**
 

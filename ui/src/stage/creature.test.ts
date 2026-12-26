@@ -37,6 +37,10 @@ test('agt-03 there is a figure for each of the ten avatars, and one for the user
   expect(new Set(everyone)).toEqual(new Set([...AVATARS, 'user']))
 })
 
+test('stg-11 all ten creatures and the user have a finished model', () => {
+  expect(new Set(withModel)).toEqual(new Set(everyone)) // without a file, the simple shapes would be used silently
+})
+
 test('stg-03 no creature is wider than its seat allows, whatever it does', () => {
   const tooWide: string[] = []
   for (const [name, who, model] of all) {
@@ -200,8 +204,7 @@ test('stg-11 a missing or damaged model is replaced by simple shapes, and nobody
   expect(modelOf(broken!)).toBeDefined()
 
   const incomplete = models.get(broken!)!.clone()
-  incomplete.getObjectByName('tail')?.removeFromParent()
-  incomplete.getObjectByName('wing_left')?.removeFromParent()
-  expect(() => finished(broken!, incomplete)).toThrow('has no part')
+  incomplete.getObjectByName('head')!.removeFromParent()
+  expect(() => finished(broken!, incomplete)).toThrow('there is no part')
   complain.mockRestore()
 })

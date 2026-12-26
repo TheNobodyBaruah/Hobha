@@ -2,8 +2,9 @@
 // model or made of simple shapes.
 
 import { Box3, Group, type Texture } from 'three'
-import { CAST, towards, type Who } from './cast'
+import { CAST, type Who } from './cast'
 import { drawFaces, Face, type FaceColours } from './faces'
+import { towards } from './lives'
 import { finished, modelOf } from './model'
 import { face, pose, type Moment, type Pose } from './moods'
 import type { Place } from './seats'
