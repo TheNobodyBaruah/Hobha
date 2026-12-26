@@ -58,6 +58,9 @@
     const same = (['limit', 'minutes', 'clock'] as const).every((field) => limits[field] === formBefore[field])
     if (!same) changes.push({ name: 'time_limit', value: after.time_limit })
     if (after.turn_limit !== before.turn_limit) changes.push({ name: 'turn_limit', value: after.turn_limit })
+    if (after.cost_limit_micros !== before.cost_limit_micros) {
+      changes.push({ name: 'cost_limit_micros', value: after.cost_limit_micros })
+    }
     if (after.last_speaker_seconds !== before.last_speaker_seconds) {
       changes.push({ name: 'last_speaker_seconds', value: after.last_speaker_seconds })
     }

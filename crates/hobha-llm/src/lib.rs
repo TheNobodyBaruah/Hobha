@@ -6,6 +6,7 @@ mod chat_completions;
 mod generate_content;
 mod key;
 mod messages;
+mod prices;
 mod provider;
 mod reader;
 mod responses;
@@ -28,6 +29,9 @@ pub trait ChatProvider: Send + Sync {
     /// Asks the model for a reply, which arrives piece by piece. Nothing is sent until the stream is
     /// read, and dropping the stream cancels the request.
     fn stream(&self, request: ChatRequest) -> ReplyStream;
+
+    /// Will the cost of this model's replies be known (RUN-09)?
+    fn price_is_known(&self, model: &str) -> bool;
 }
 
 pub type ReplyStream = BoxStream<'static, Result<StreamItem, ProviderError>>;
@@ -88,11 +92,19 @@ pub enum StreamItem {
     Done(StopReason),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What one reply used. Services count in different ways, but here each number means the same for all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
+    /// Everything the model read, with the two parts below.
     pub input_tokens: u64,
+    /// The service still had this from an earlier request, so it costs much less.
+    pub cached_input_tokens: u64,
+    /// The service keeps this for the next request. With some models that costs extra.
+    pub stored_input_tokens: u64,
     /// Includes thinking.
     pub output_tokens: u64,
+    /// In millionths of a US dollar. `None` when the price is not known.
+    pub cost_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +128,9 @@ pub enum ProviderError {
     KeyRefused,
     #[error("the provider's rate limit was reached")]
     RateLimited { retry_after: Option<Duration> },
+    /// Waiting does not help. The text is the provider's own.
+    #[error("the account has no credit left, or has reached a spending limit: {0}")]
+    NoCredit(String),
     #[error("the provider does not know this model, or its address is wrong (404): {0}")]
     NotFound(String),
     #[error("the provider refused the request ({status}): {message}")]
@@ -145,6 +160,7 @@ impl ProviderError {
             ProviderError::BadAddress
             | ProviderError::NotEncrypted
             | ProviderError::KeyRefused
+            | ProviderError::NoCredit(_)
             | ProviderError::NotFound(_)
             | ProviderError::Refused { .. } => false,
         }

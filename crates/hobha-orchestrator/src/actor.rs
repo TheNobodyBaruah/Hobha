@@ -175,11 +175,13 @@ impl Actor {
         }
         let progress = &self.log.progress;
         let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
-        if self.pause_after_turn || after_failures {
+        let cost_unknown = progress.cost_limit_fails();
+        if self.pause_after_turn || after_failures || cost_unknown {
             self.pause_after_turn = false;
             let pause = EventPayload::SessionPaused {
                 interrupted: false,
                 after_failures,
+                cost_unknown,
             };
             self.log.record(pause).await?;
             return Ok(());
@@ -187,6 +189,9 @@ impl Actor {
         // Asked after the pause, because the end is final and a paused limit can still be raised.
         if progress.turns_used_up() {
             return Ok(self.end(EndReason::TurnLimit).await?);
+        }
+        if progress.cost_limit_reached() {
+            return Ok(self.end(EndReason::BudgetLimit).await?);
         }
         match progress.next_speaker(&self.log.session) {
             FloorDecision::Speak(agent) => self.take_turn(agent).await,
@@ -276,7 +281,11 @@ impl Actor {
             }
             TurnItem::Data(data) => reply.data = Some(data),
             TurnItem::Usage(usage) => reply.usage.push(usage),
-            TurnItem::Retrying { wait, why } => {
+            TurnItem::Retrying {
+                wait,
+                rate_limit,
+                why,
+            } => {
                 reply.text.clear();
                 reply.thought.clear();
                 reply.is_summary = false;
@@ -284,7 +293,8 @@ impl Actor {
                 self.log.send(Live::Retrying {
                     agent,
                     turn,
-                    seconds: wait.as_secs(),
+                    seconds: wait.as_secs_f64().ceil() as u64,
+                    rate_limit,
                     why,
                 });
             }
@@ -319,8 +329,10 @@ impl Actor {
                 agent: Some(agent),
                 model: self.model(agent),
                 input_tokens: usage.input_tokens,
+                cached_input_tokens: usage.cached_input_tokens,
+                stored_input_tokens: usage.stored_input_tokens,
                 output_tokens: usage.output_tokens,
-                cost_micros: None, // prices come with M3.4
+                cost_micros: usage.cost_micros,
             };
             self.log.record(usage).await?;
         }
@@ -401,6 +413,9 @@ impl Actor {
                 if let Some(seat) = seats.find(|seat| !self.providers.contains_key(&seat.id)) {
                     return Err(Refused::NoProvider(seat.id));
                 }
+                if self.log.progress.settings.cost_limit_micros.is_some() {
+                    self.check_costs_are_known()?;
+                }
                 if request == Control::Start {
                     EventPayload::SessionStarted {}
                 } else {
@@ -410,6 +425,7 @@ impl Actor {
             Control::Pause => EventPayload::SessionPaused {
                 interrupted: false,
                 after_failures: false,
+                cost_unknown: false,
             },
             Control::End => return Ok(self.end(EndReason::UserStopped).await?),
         };
@@ -478,8 +494,15 @@ impl Actor {
                     return Err(Refused::LimitReached);
                 }
             }
+            Setting::CostLimitMicros(Some(limit)) => {
+                self.check_costs_are_known()?;
+                if limit <= self.log.progress.cost_micros {
+                    return Err(Refused::LimitReached);
+                }
+            }
             Setting::TimeLimit(None)
             | Setting::TurnLimit(None)
+            | Setting::CostLimitMicros(None)
             | Setting::LastSpeakerSeconds(_)
             | Setting::FloorPolicy(_)
             | Setting::WaitingCounts(_)
@@ -490,6 +513,24 @@ impl Actor {
             .await?;
         if matches!(setting, Setting::TimeLimit(_)) {
             self.announced_end = None;
+        }
+        Ok(())
+    }
+
+    /// Would a cost limit count everything (RUN-09)? Before the first start and after opening, it is not
+    /// known yet how to reach the models. Then this is asked again at the start.
+    fn check_costs_are_known(&self) -> Result<(), Refused> {
+        if self.log.progress.cost_unknown {
+            return Err(Refused::CostNotKnown);
+        }
+        for agent in &self.log.setup.agents {
+            let provider = self.providers.get(&agent.id);
+            if provider.is_some_and(|provider| !provider.price_is_known(&agent.model)) {
+                return Err(Refused::PriceNotKnown {
+                    agent: agent.id,
+                    model: agent.model.clone(),
+                });
+            }
         }
         Ok(())
     }

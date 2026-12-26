@@ -11,7 +11,8 @@ use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use crate::reader::{End, Reader, keep, with_kept};
+use crate::prices;
+use crate::reader::{End, Reader, asked_wait, keep, no_credit, take, with_kept};
 use crate::service::Format;
 use crate::sse::SseReader;
 use crate::thinking::{Known, Plan, from_ollama, listed};
@@ -205,15 +206,22 @@ impl Provider {
         if status.is_success() {
             return Ok(response);
         }
+        let retry_after = retry_after(&response);
         Err(match status {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::KeyRefused,
-            StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
-                retry_after: retry_after(&response),
-            },
             _ if status.is_server_error() => ProviderError::Busy(status.to_string()),
             _ => {
                 let text = response.text().await.unwrap_or_default();
+                let mut answer: Value = serde_json::from_str(&text).unwrap_or_default();
+                let error = take(&mut answer, "/error");
                 match status {
+                    _ if status == StatusCode::PAYMENT_REQUIRED || no_credit(&error) => {
+                        let message = error["message"].as_str().map(str::to_owned);
+                        ProviderError::NoCredit(message.unwrap_or(text))
+                    }
+                    StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
+                        retry_after: retry_after.or_else(|| asked_wait(&error)),
+                    },
                     StatusCode::NOT_FOUND => ProviderError::NotFound(text),
                     // Google answers a wrong key as it answers any other mistake.
                     _ if text.contains("API_KEY_INVALID") => ProviderError::KeyRefused,
@@ -245,6 +253,7 @@ impl Provider {
             text.chars().take(ERROR_LENGTH).collect()
         };
         match error {
+            ProviderError::NoCredit(text) => ProviderError::NoCredit(tidy(text)),
             ProviderError::NotFound(text) => ProviderError::NotFound(tidy(text)),
             ProviderError::Refused { status, message } => ProviderError::Refused {
                 status,
@@ -309,7 +318,9 @@ impl Provider {
                     }
                 }
             }
-            if let Some(usage) = end.usage {
+            if let Some(mut usage) = end.usage {
+                let listed = || prices::cost(self.service, &request.model, &usage);
+                usage.cost_micros = usage.cost_micros.or_else(listed);
                 yield StreamItem::Usage(usage);
             }
             let reason = end
@@ -334,6 +345,10 @@ impl ChatProvider for Provider {
         items
             .map(move |item| item.map_err(|error| provider.readable(error)))
             .boxed()
+    }
+
+    fn price_is_known(&self, model: &str) -> bool {
+        prices::is_known(self.service, model)
     }
 }
 

@@ -21,6 +21,8 @@ pub struct MockProvider {
     open: Arc<AtomicUsize>,
     /// How long each word takes once the script has run out.
     word_time: Duration,
+    /// What each reply costs. Without it, its price is not known.
+    cost_micros: Option<u64>,
 }
 
 /// Counts one request for as long as it exists, however it ends.
@@ -47,6 +49,8 @@ pub struct MockReply {
     pub text: String,
     /// What the model needs back with this reply.
     pub reasoning: Option<Value>,
+    /// The provider does not say what this reply cost, although it usually does.
+    pub hides_cost: bool,
     /// How long it takes to say each word.
     pub word_time: Duration,
     /// It never finishes, and has to be cancelled.
@@ -89,6 +93,13 @@ impl MockProvider {
             word_time,
             ..MockProvider::default()
         }
+    }
+
+    /// The same model, but with a price.
+    #[must_use]
+    pub fn with_cost(mut self, micros: u64) -> MockProvider {
+        self.cost_micros = Some(micros);
+        self
     }
 
     /// Everything it has been asked so far, to check what an agent was shown.
@@ -145,6 +156,8 @@ impl ChatProvider for MockProvider {
             yield Ok(StreamItem::Usage(Usage {
                 input_tokens: input as u64,
                 output_tokens: output as u64,
+                cost_micros: mock.cost_micros.filter(|_| !reply.hides_cost),
+                ..Usage::default()
             }));
             if let Some(data) = reply.reasoning {
                 yield Ok(StreamItem::ReasoningData(data));
@@ -152,6 +165,10 @@ impl ChatProvider for MockProvider {
             yield Ok(StreamItem::Done(StopReason::Finished));
         };
         items.boxed()
+    }
+
+    fn price_is_known(&self, _: &str) -> bool {
+        self.cost_micros.is_some()
     }
 }
 
@@ -197,6 +214,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 3,
             output_tokens: 3,
+            ..Usage::default()
         };
         let first = [
             Ok(StreamItem::ThoughtDelta("Hmm.".into())),

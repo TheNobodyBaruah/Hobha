@@ -98,6 +98,7 @@ fn pause(interrupted: bool) -> EventPayload {
     EventPayload::SessionPaused {
         interrupted,
         after_failures: false,
+        cost_unknown: false,
     }
 }
 
@@ -254,6 +255,45 @@ fn run_09_failed_and_interrupted_turns_count_towards_the_limit() {
     assert!(!run.progress.turns_used_up());
     run.cancelled_turn(1, CancelReason::Interrupted);
     assert!(run.progress.turns_used_up());
+}
+
+fn costs(cost_micros: Option<u64>) -> EventPayload {
+    EventPayload::UsageRecorded {
+        agent: Some(agent(1)),
+        model: "m".into(),
+        input_tokens: 10,
+        cached_input_tokens: 0,
+        stored_input_tokens: 0,
+        output_tokens: 10,
+        cost_micros,
+    }
+}
+
+#[test]
+fn run_09_the_cost_of_every_reply_counts_towards_the_limit() {
+    let mut run = Run::new(Log::running(2), false);
+    run.add(costs(Some(600)));
+    assert!(!run.progress.cost_limit_reached(), "there is no limit yet");
+    let limit = |micros| EventPayload::SettingChanged(Setting::CostLimitMicros(micros));
+    run.add(limit(Some(1000)));
+    run.add(costs(Some(399)));
+    assert!(!run.progress.cost_limit_reached());
+    run.add(costs(Some(1)));
+    assert!(run.progress.cost_limit_reached());
+    run.add(limit(None));
+    assert!(!run.progress.cost_limit_reached());
+}
+
+/// A limit that does not count everything is worse than none.
+#[test]
+fn run_09_a_limit_does_not_work_with_an_unknown_cost() {
+    let mut run = Run::new(Log::running(2), false);
+    run.add(costs(None));
+    assert!(!run.progress.cost_limit_fails(), "there is no limit yet");
+    let limit = Setting::CostLimitMicros(Some(1000));
+    run.add(EventPayload::SettingChanged(limit));
+    assert!(run.progress.cost_limit_fails());
+    assert!(!run.progress.cost_limit_reached());
 }
 
 #[test]

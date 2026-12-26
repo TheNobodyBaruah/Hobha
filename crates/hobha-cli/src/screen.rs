@@ -89,6 +89,10 @@ impl Screen {
                 reason: Some(CancelReason::Failed(why)),
                 ..
             } => format!("[{} is skipped: {why}]", self.name(*agent)),
+            EventPayload::SessionPaused {
+                cost_unknown: true, ..
+            } => "[Paused, because the cost of a reply is not known, and there is a cost limit]"
+                .to_owned(),
             EventPayload::SessionPaused { after_failures, .. } => if *after_failures {
                 "[Paused, because three turns failed in a row. /resume tries again]"
             } else {

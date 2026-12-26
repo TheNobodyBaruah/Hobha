@@ -1,0 +1,230 @@
+# What each model costs, in US dollars per million tokens, as its own service writes it (UI-03, RUN-09).
+# A model that is not listed here has the price "not known". A wrong price is worse than none.
+#
+#   names    as in `model_capabilities.toml`.
+#   price    input    what the model reads.
+#            cached   what it reads again and the service still had. Left out if that costs the same.
+#            stored   what the service keeps for next time. Left out if that costs the same as `input`.
+#            output   what it writes, thinking included.
+#   long     the price of the whole request when the model reads more tokens than `above`.
+#
+# If a price depends on the time of day, or is about to rise, the higher one is here: a limit should rather
+# stop too early than too late.
+#
+# Not here: NVIDIA's free trial and models on this computer cost nothing, and OpenRouter reports the cost of
+# each reply itself.
+#
+# Checked on 2026-12-26.
+
+# https://platform.claude.com/docs/en/about-claude/pricing (stored for 5 minutes)
+
+[[anthropic]]
+names = ["claude-fable-5-2", "claude-mythos-5-2"]
+price = { input = 8.00, cached = 0.20, stored = 10.00, output = 40.00 }
+
+[[anthropic]]
+names = ["claude-fable-5-1", "claude-mythos-5-1"]
+price = { input = 10.00, cached = 0.25, stored = 12.50, output = 50.00 }
+
+[[anthropic]]
+names = ["claude-fable-5", "claude-mythos-5"]
+price = { input = 10.00, cached = 1.00, stored = 12.50, output = 50.00 }
+
+[[anthropic]]
+names = ["claude-opus-5-6", "claude-opus-5-5"]
+price = { input = 4.00, cached = 0.20, stored = 5.00, output = 20.00 }
+
+[[anthropic]]
+names = ["claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5"]
+price = { input = 5.00, cached = 0.50, stored = 6.25, output = 25.00 }
+
+[[anthropic]]
+names = ["claude-sonnet-5-6", "claude-sonnet-5-5"]
+price = { input = 2.00, cached = 0.10, stored = 2.50, output = 10.00 }
+
+[[anthropic]]
+names = ["claude-sonnet-5"]
+price = { input = 2.00, cached = 0.20, stored = 2.50, output = 10.00 }
+
+[[anthropic]]
+names = ["claude-sonnet-4-6"]
+price = { input = 3.00, cached = 0.30, stored = 3.75, output = 15.00 }
+
+[[anthropic]]
+names = ["claude-haiku-5-5"]
+price = { input = 0.10, cached = 0.01, stored = 0.125, output = 0.50 }
+long = { above = 100_000, price = { input = 0.50, cached = 0.05, stored = 0.625, output = 2.50 } }
+
+[[anthropic]]
+names = ["claude-haiku-4-5"]
+price = { input = 1.00, cached = 0.10, stored = 1.25, output = 5.00 }
+
+# https://developers.openai.com/api/docs/pricing ("Standard", stored for 30 minutes) and the page of each model
+
+[[openai]]
+names = ["gpt-6.3-astra", "gpt-6.2-astra"]
+price = { input = 8.00, cached = 0.40, stored = 10.00, output = 40.00 }
+long = { above = 272_000, price = { input = 16.00, cached = 0.80, stored = 20.00, output = 60.00 } }
+
+[[openai]]
+names = ["gpt-6-astra"]
+price = { input = 10.00, cached = 1.00, stored = 12.50, output = 50.00 }
+long = { above = 272_000, price = { input = 20.00, cached = 2.00, stored = 25.00, output = 75.00 } }
+
+[[openai]]
+names = ["gpt-6.2-sol", "gpt-6.1-sol"]
+price = { input = 2.00, cached = 0.10, stored = 2.50, output = 10.00 }
+long = { above = 272_000, price = { input = 4.00, cached = 0.20, stored = 5.00, output = 15.00 } }
+
+[[openai]]
+names = ["gpt-6-sol"]
+price = { input = 2.00, cached = 0.20, stored = 2.50, output = 10.00 }
+long = { above = 272_000, price = { input = 4.00, cached = 0.40, stored = 5.00, output = 15.00 } }
+
+[[openai]]
+names = ["gpt-6.1-terra"]
+price = { input = 1.00, cached = 0.05, stored = 1.25, output = 5.00 }
+long = { above = 272_000, price = { input = 2.00, cached = 0.10, stored = 2.50, output = 7.50 } }
+
+[[openai]]
+names = ["gpt-6-luna"]
+price = { input = 0.10, cached = 0.01, stored = 0.125, output = 0.50 }
+long = { above = 272_000, price = { input = 0.20, cached = 0.02, stored = 0.25, output = 0.75 } }
+
+[[openai]]
+names = ["gpt-5.6", "gpt-5.6-sol"]
+price = { input = 5.00, cached = 0.50, stored = 6.25, output = 30.00 }
+long = { above = 272_000, price = { input = 10.00, cached = 1.00, stored = 12.50, output = 45.00 } }
+
+[[openai]]
+names = ["gpt-5.6-terra"]
+price = { input = 2.00, cached = 0.20, stored = 2.50, output = 12.00 }
+long = { above = 272_000, price = { input = 4.00, cached = 0.40, stored = 5.00, output = 18.00 } }
+
+[[openai]]
+names = ["gpt-5.6-luna"]
+price = { input = 0.20, cached = 0.02, stored = 0.25, output = 1.20 }
+long = { above = 272_000, price = { input = 0.40, cached = 0.04, stored = 0.50, output = 1.80 } }
+
+[[openai]]
+names = ["gpt-5.5"]
+price = { input = 5.00, cached = 0.50, output = 30.00 }
+long = { above = 272_000, price = { input = 10.00, cached = 1.00, output = 45.00 } }
+
+[[openai]]
+names = ["gpt-5.4"]
+price = { input = 2.50, cached = 0.25, output = 15.00 }
+long = { above = 272_000, price = { input = 5.00, cached = 0.50, output = 22.50 } }
+
+[[openai]]
+names = ["gpt-5.4-mini"]
+price = { input = 0.75, cached = 0.075, output = 4.50 }
+
+[[openai]]
+names = ["gpt-5.4-nano"]
+price = { input = 0.20, cached = 0.02, output = 1.25 }
+
+[[openai]]
+names = ["gpt-5.2"]
+price = { input = 1.75, cached = 0.175, output = 14.00 }
+
+[[openai]]
+names = ["gpt-5.1", "gpt-5"]
+price = { input = 1.25, cached = 0.125, output = 10.00 }
+
+[[openai]]
+names = ["gpt-5-mini"]
+price = { input = 0.25, cached = 0.025, output = 2.00 }
+
+[[openai]]
+names = ["gpt-5-nano"]
+price = { input = 0.05, cached = 0.005, output = 0.40 }
+
+[[openai]]
+names = ["gpt-4.1"]
+price = { input = 2.00, cached = 0.50, output = 8.00 }
+
+[[openai]]
+names = ["gpt-4.1-mini"]
+price = { input = 0.40, cached = 0.10, output = 1.60 }
+
+[[openai]]
+names = ["gpt-4.1-nano"]
+price = { input = 0.10, cached = 0.025, output = 0.40 }
+
+[[openai]]
+names = ["gpt-4o"]
+price = { input = 2.50, cached = 1.25, output = 10.00 }
+
+[[openai]]
+names = ["gpt-4o-mini"]
+price = { input = 0.15, cached = 0.075, output = 0.60 }
+
+# https://ai.google.dev/gemini-api/docs/pricing ("Standard", paid tier: a key does not say whether it is free)
+#
+# From 2027-01-12 Google stores most of what the Gemini 4 models read for the first time, and charges 1.25 times
+# the usual price for it. It does not say yet how a reply will report that. So `input` is 1.25 times the 4.00,
+# 3.00 and 1.50 on Google's page.
+
+[[gemini]]
+names = ["gemini-4-carbon"]
+price = { input = 5.00, cached = 0.20, output = 20.00 }
+
+[[gemini]]
+names = ["gemini-4-neon"]
+price = { input = 3.75, cached = 0.15, output = 15.00 }
+
+[[gemini]]
+names = ["gemini-4-hydrogen", "gemini-helium"]
+price = { input = 1.875, cached = 0.075, output = 7.50 }
+
+# The price from 2027-01-01 on. Until then it is half of this.
+[[gemini]]
+names = ["gemini-3.8-flash", "gemini-3.6-flash"]
+price = { input = 1.50, cached = 0.15, output = 7.50 }
+
+[[gemini]]
+names = ["gemini-3.5-flash-lite"]
+price = { input = 0.30, cached = 0.03, output = 2.50 }
+
+[[gemini]]
+names = ["gemini-3.1-flash-lite"]
+price = { input = 0.25, cached = 0.025, output = 1.50 }
+
+[[gemini]]
+names = ["gemini-3-flash-preview"]
+price = { input = 0.50, cached = 0.05, output = 3.00 }
+
+[[gemini]]
+names = ["gemini-3.1-pro-preview"]
+price = { input = 2.00, cached = 0.20, output = 12.00 }
+long = { above = 200_000, price = { input = 4.00, cached = 0.40, output = 18.00 } }
+
+# https://api-docs.deepseek.com/quick_start/pricing (the price at busy hours, twice the usual one)
+
+[[deepseek]]
+names = ["deepseek-flash", "deepseek-v4-flash"]
+price = { input = 0.30, cached = 0.006, output = 1.20 }
+
+[[deepseek]]
+names = ["deepseek-v4-pro"]
+price = { input = 1.32, cached = 0.044, output = 3.96 }
+
+# https://platform.minimax.io/docs/guides/pricing-paygo
+
+[[minimax]]
+names = ["MiniMax-M4"]
+price = { input = 0.80, cached = 0.05, output = 3.10 }
+
+[[minimax]]
+names = ["MiniMax-M4-Highspeed"]
+price = { input = 1.60, cached = 0.10, output = 6.20 }
+
+[[minimax]]
+names = ["MiniMax-M3.1-Flash"]
+price = { input = 0.15, cached = 0.015, output = 0.60 }
+
+[[minimax]]
+names = ["MiniMax-M3"]
+price = { input = 0.30, cached = 0.06, output = 1.20 }
+long = { above = 512_000, price = { input = 0.60, cached = 0.12, output = 2.40 } }

@@ -54,6 +54,7 @@ async fn llm_02_a_reply_arrives_whole_however_it_is_cut() {
             StreamItem::Usage(Usage {
                 input_tokens: 21,
                 output_tokens: 34,
+                ..Usage::default()
             }),
             StreamItem::Done(StopReason::Finished),
         ];

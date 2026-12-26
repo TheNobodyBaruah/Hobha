@@ -19,7 +19,11 @@ interrupted: boolean,
 /**
  * Too many turns failed one after another (RUN-10).
  */
-after_failures: boolean, } } | { "kind": "SessionResumed", "payload": Record<symbol, never> } | { "kind": "SessionEnding", "payload": { reason: EndReason, } } | { "kind": "SessionEnded", "payload": Record<symbol, never> } | { "kind": "TurnStarted", "payload": { agent: AgentId, } } | { "kind": "TurnCancelled", "payload": { agent: AgentId, turn: Seq, reason: CancelReason | null, } } | { "kind": "MessageCommitted", "payload": { author: Author, 
+after_failures: boolean, 
+/**
+ * There is a cost limit, but the cost of a reply is not known (RUN-09).
+ */
+cost_unknown: boolean, } } | { "kind": "SessionResumed", "payload": Record<symbol, never> } | { "kind": "SessionEnding", "payload": { reason: EndReason, } } | { "kind": "SessionEnded", "payload": Record<symbol, never> } | { "kind": "TurnStarted", "payload": { agent: AgentId, } } | { "kind": "TurnCancelled", "payload": { agent: AgentId, turn: Seq, reason: CancelReason | null, } } | { "kind": "MessageCommitted", "payload": { author: Author, 
 /**
  * The search index reads this field by name.
  */
@@ -39,7 +43,19 @@ up_to: Seq, text: string, } } | { "kind": "UsageRecorded", "payload": {
 /**
  * `None` for work done for nobody in particular, such as a summary.
  */
-agent: AgentId | null, model: string, input_tokens: number, output_tokens: number, 
+agent: AgentId | null, model: string, 
+/**
+ * Everything the model read, with the two parts below.
+ */
+input_tokens: number, 
+/**
+ * What the service still had from an earlier request. 0 in conversations from before M3.4.
+ */
+cached_input_tokens: number, 
+/**
+ * What the service keeps for the next one.
+ */
+stored_input_tokens: number, output_tokens: number, 
 /**
  * Millionths of a US dollar. `None` when the price is not known.
  */

@@ -17,6 +17,8 @@ pub struct Settings {
     pub user_takes_part: bool,
     pub time_limit: Option<TimeLimit>,
     pub turn_limit: Option<u32>,
+    /// In millionths of a US dollar. The last reply can go over it, because its cost is known only afterwards.
+    pub cost_limit_micros: Option<u64>,
     /// How long the last speaker may go on after the time is up (Q4). With 0 it is cut off at once.
     pub last_speaker_seconds: u32,
     pub floor_policy: FloorPolicy,
@@ -57,6 +59,7 @@ impl Default for Settings {
             user_takes_part: false,
             time_limit: None,
             turn_limit: None,
+            cost_limit_micros: None,
             last_speaker_seconds: 60,
             floor_policy: FloorPolicy::RoundRobin,
             waiting_counts: true,
@@ -82,6 +85,7 @@ pub enum Setting {
     UserTakesPart(bool),
     TimeLimit(Option<TimeLimit>),
     TurnLimit(Option<u32>),
+    CostLimitMicros(Option<u64>),
     LastSpeakerSeconds(u32),
     FloorPolicy(FloorPolicy),
     WaitingCounts(bool),
@@ -105,6 +109,7 @@ impl Settings {
             Setting::UserTakesPart(takes_part) => self.user_takes_part = takes_part,
             Setting::TimeLimit(limit) => self.time_limit = limit,
             Setting::TurnLimit(limit) => self.turn_limit = limit,
+            Setting::CostLimitMicros(limit) => self.cost_limit_micros = limit,
             Setting::LastSpeakerSeconds(seconds) => self.last_speaker_seconds = seconds,
             Setting::FloorPolicy(policy) => self.floor_policy = policy,
             Setting::WaitingCounts(counts) => self.waiting_counts = counts,
@@ -170,7 +175,7 @@ pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefus
         return Err(SetupRefused::NotEnoughSpeakers);
     }
     let no_time = settings.time_limit == Some(TimeLimit::RunningSeconds(0));
-    if no_time || settings.turn_limit == Some(0) {
+    if no_time || settings.turn_limit == Some(0) || settings.cost_limit_micros == Some(0) {
         return Err(SetupRefused::LimitIsZero);
     }
     Ok(())

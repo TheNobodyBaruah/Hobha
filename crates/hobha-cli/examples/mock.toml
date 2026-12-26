@@ -11,6 +11,8 @@ user_takes_part = true
 # With this line, the time spent waiting for you does not count towards `minutes`.
 # waiting_counts = false
 turns = 9
+# With this line it ends when the replies have cost this much. Hobha must know the price of every model.
+# most_dollars = 0.50
 
 [[agents]]
 name = "Sam"

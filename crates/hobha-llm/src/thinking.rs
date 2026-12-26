@@ -88,22 +88,18 @@ static FILE: LazyLock<HashMap<Service, Vec<Known>>> = LazyLock::new(|| {
 
 /// What the file says about a model.
 pub(crate) fn listed(service: Service, model: &str) -> Option<&'static Known> {
-    let model = match service {
-        Service::Gemini => model.trim_start_matches("models/"),
-        // What follows is how it is run, such as `:free`.
-        Service::OpenRouter => model.split(':').next().unwrap_or_default(),
-        _ => model,
-    };
-    let is_it = |name: &String| model.strip_prefix(name.as_str()).is_some_and(is_date);
+    let is_it = |name: &String| service.is_model(model, name);
     let mut entries = FILE.get(&service)?.iter();
     entries.find(|known| known.names.iter().any(is_it))
 }
 
-/// Nothing, or a date such as `-2026-04-23` or `-20260423`. Any other ending is another model.
-fn is_date(ending: &str) -> bool {
-    let numbers = ending.replace('-', "");
-    let is_number = numbers.len() == 8 && numbers.bytes().all(|b| b.is_ascii_digit());
-    ending.is_empty() || (ending.starts_with('-') && is_number)
+#[cfg(test)]
+pub(crate) fn all_listed() -> impl Iterator<Item = (Service, &'static str)> {
+    let names = |known: &'static Known| known.names.iter().map(String::as_str);
+    FILE.iter().flat_map(move |(service, entries)| {
+        let names = entries.iter().flat_map(names);
+        names.map(|name| (*service, name))
+    })
 }
 
 /// What Ollama says about a model on this computer. `None` if it says nothing that can be used.

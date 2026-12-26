@@ -18,7 +18,7 @@ const WAITS: [Duration; 3] = [
 ];
 /// How often a model may stay silent in one turn. Each time takes minutes.
 const MOST_SILENCES: u32 = 2;
-/// The longest a provider may ask us to wait.
+/// The longest a provider may ask us to wait. If it wants more, the turn is over.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 pub enum TurnItem {
@@ -32,6 +32,7 @@ pub enum TurnItem {
     /// Everything said and thought so far is void. Usage is not: it was spent.
     Retrying {
         wait: Duration,
+        rate_limit: bool,
         why: String,
     },
     /// Always the last item, as is `Failed`.
@@ -84,14 +85,29 @@ pub fn attempts(
                 yield TurnItem::Failed(error.to_string());
                 return;
             };
-            let asked_for = match &error {
-                ProviderError::RateLimited { retry_after } => retry_after.unwrap_or_default(),
-                _ => Duration::ZERO,
+            let (rate_limit, asked_for) = match &error {
+                ProviderError::RateLimited { retry_after } => (true, retry_after.unwrap_or_default()),
+                _ => (false, Duration::ZERO),
             };
-            let wait = wait.max(asked_for.min(LONGEST_WAIT));
-            yield TurnItem::Retrying { wait, why: error.to_string() };
+            if asked_for > LONGEST_WAIT {
+                // Before that time every attempt would fail, and some services count them.
+                yield TurnItem::Failed(format!("{error}. It asks to wait {}", in_words(asked_for)));
+                return;
+            }
+            let wait = wait.max(asked_for);
+            yield TurnItem::Retrying { wait, rate_limit, why: error.to_string() };
             sleep(wait).await;
         }
     };
     items.boxed()
+}
+
+/// Rounded up, so that nobody comes back too early.
+fn in_words(wait: Duration) -> String {
+    let seconds = wait.as_secs_f64().ceil() as u64;
+    match seconds {
+        0..120 => format!("{seconds} seconds"),
+        120..7200 => format!("{} minutes", seconds.div_ceil(60)),
+        _ => format!("{} hours", seconds.div_ceil(3600)),
+    }
 }

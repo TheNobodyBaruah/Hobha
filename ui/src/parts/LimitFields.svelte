@@ -45,6 +45,11 @@
     <input type="number" min="1" bind:value={limits.turns} />
     <span class="soft">Leave it empty for no limit.</span>
   </label>
+  <label class="field">
+    Most it may cost, in US dollars
+    <input type="number" min="0" step="any" bind:value={limits.dollars} />
+    <span class="soft">Empty for no limit. The last reply can go a little over it.</span>
+  </label>
   {#if limits.limit !== 'none'}
     <label class="field">
       Seconds the last speaker may go on

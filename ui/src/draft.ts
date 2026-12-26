@@ -79,6 +79,7 @@ export interface Limits {
   clock: string
   waitingCounts: boolean
   turns: number | null
+  dollars: number | null
   lastSpeakerSeconds: number | null
 }
 
@@ -112,6 +113,7 @@ export function newDraft(): Draft {
     clock: '',
     waitingCounts: true,
     turns: null,
+    dollars: null,
     lastSpeakerSeconds: 60,
     saved: null,
   }
@@ -174,7 +176,10 @@ export function nextTime(clock: string, now: Date): Date | null {
   return time
 }
 
-type LimitSettings = Pick<Settings, 'time_limit' | 'turn_limit' | 'last_speaker_seconds' | 'waiting_counts'>
+type LimitSettings = Pick<
+  Settings,
+  'time_limit' | 'turn_limit' | 'cost_limit_micros' | 'last_speaker_seconds' | 'waiting_counts'
+>
 
 /** What to send to Hobha, or what is wrong. */
 export function toLimits(limits: Limits, now: Date): LimitSettings | string {
@@ -193,12 +198,17 @@ export function toLimits(limits: Limits, now: Date): LimitSettings | string {
   if (limits.turns !== null && !whole(limits.turns, 1)) {
     return 'The number of turns must be a whole number above 0. Leave it empty for no limit.'
   }
+  const micros = limits.dollars === null ? null : Math.round(limits.dollars * 1_000_000)
+  if (micros !== null && !(micros > 0 && micros <= 1_000_000_000_000)) {
+    return 'The cost limit must be above 0 and at most 1,000,000 dollars. Leave it empty for no limit.'
+  }
   if (!whole(limits.lastSpeakerSeconds, 0)) {
     return 'The seconds for the last speaker must be a whole number, or 0.'
   }
   return {
     time_limit,
     turn_limit: limits.turns,
+    cost_limit_micros: micros,
     last_speaker_seconds: limits.lastSpeakerSeconds!,
     waiting_counts: limits.waitingCounts,
   }
@@ -215,6 +225,7 @@ export function toForm(settings: Settings): Limits {
     clock: until ? `${two(until.getHours())}:${two(until.getMinutes())}` : '',
     waitingCounts: settings.waiting_counts,
     turns: settings.turn_limit,
+    dollars: settings.cost_limit_micros === null ? null : settings.cost_limit_micros / 1_000_000,
     lastSpeakerSeconds: settings.last_speaker_seconds,
   }
 }

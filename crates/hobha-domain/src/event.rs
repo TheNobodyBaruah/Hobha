@@ -98,6 +98,9 @@ pub enum EventPayload {
         /// Too many turns failed one after another (RUN-10).
         #[serde(default)]
         after_failures: bool,
+        /// There is a cost limit, but the cost of a reply is not known (RUN-09).
+        #[serde(default)]
+        cost_unknown: bool,
     },
     SessionResumed {},
     SessionEnding {
@@ -155,7 +158,14 @@ pub enum EventPayload {
         /// `None` for work done for nobody in particular, such as a summary.
         agent: Option<AgentId>,
         model: String,
+        /// Everything the model read, with the two parts below.
         input_tokens: u64,
+        /// What the service still had from an earlier request. 0 in conversations from before M3.4.
+        #[serde(default)]
+        cached_input_tokens: u64,
+        /// What the service keeps for the next one.
+        #[serde(default)]
+        stored_input_tokens: u64,
         output_tokens: u64,
         /// Millionths of a US dollar. `None` when the price is not known.
         cost_micros: Option<u64>,

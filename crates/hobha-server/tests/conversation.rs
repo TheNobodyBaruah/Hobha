@@ -131,6 +131,15 @@ async fn prd_10_refusals_say_why() {
     let refused = problem(start, conflict).await;
     assert_eq!(refused.reason, Reason::NoProvider);
     assert_eq!(refused.agent, Some(keyless.agents[1].id));
+
+    // RUN-09: nobody knows what these pretend models cost.
+    let mut limited = new_session(&["Tom", "Mei"]);
+    limited["settings"]["cost_limit_micros"] = json!(1000);
+    let limited = api.create(limited).await;
+    let start = api.post(&path(limited.id, "/start"), json!(null)).await;
+    let refused = problem(start, conflict).await;
+    assert_eq!(refused.reason, Reason::PriceNotKnown);
+    assert_eq!(refused.agent, Some(limited.agents[0].id));
 }
 
 #[tokio::test]

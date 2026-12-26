@@ -96,6 +96,25 @@ export const ENDINGS: Record<EndReason, string> = {
   error: 'Something went wrong.',
 }
 
+/** A cost limit as it was set: `$0.50`, or `$0.005`. */
+const exactly = (micros: number): string =>
+  '$' + (micros / 1_000_000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+
+/** What the replies have cost. `unknown` names those whose price Hobha does not know (UI-03). */
+export function costSoFar(tokens: number, micros: number, unknown: string[], limit: number | null): string {
+  const end = limit === null ? '' : ` (limit ${exactly(limit)})`
+  if (tokens === 0) return `no cost yet${end}`
+  const small = micros < 5_000
+  const amount = `$${(micros / 1_000_000).toFixed(2)}`
+  if (unknown.length > 0) {
+    if (small) return 'price not known' // `$0.00` would look like free
+    const whose = unknown.length === 1 ? `${unknown[0]}'s price is` : `${unknown.length} prices are`
+    return `at least ${amount} (${whose} not known)`
+  }
+  if (micros === 0) return `free so far${end}`
+  return (small ? 'less than $0.01' : `about ${amount}`) + end
+}
+
 export function settingChanged(setting: Setting): string {
   switch (setting.name) {
     case 'user_takes_part':
@@ -106,6 +125,9 @@ export function settingChanged(setting: Setting): string {
       return `It now runs for ${clock(setting.value.running_seconds * 1000)} in all.`
     case 'turn_limit':
       return setting.value === null ? 'There is no limit on turns any more.' : `It now ends after ${setting.value} turns.`
+    case 'cost_limit_micros':
+      if (setting.value === null) return 'There is no cost limit any more.'
+      return `It now ends when it has cost ${exactly(setting.value)}.`
     case 'last_speaker_seconds':
       return `The last speaker may now go on for ${setting.value} seconds after the time is up.`
     case 'floor_policy':

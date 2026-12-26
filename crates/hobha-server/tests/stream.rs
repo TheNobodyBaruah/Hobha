@@ -175,6 +175,7 @@ async fn thk_04_internal_events_never_leave_the_backend() {
         EventPayload::SessionPaused {
             interrupted: true,
             after_failures: false,
+            cost_unknown: false,
         },
     )
     .await;

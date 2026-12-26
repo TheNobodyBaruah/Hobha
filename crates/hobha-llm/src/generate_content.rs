@@ -67,7 +67,7 @@ impl Reader for Reply {
         if event["error"].is_object() {
             let error = &event["error"];
             let kind = error["status"].as_str().unwrap_or_default();
-            return Err(problem(kind, error["message"].as_str()));
+            return Err(problem(kind, error));
         }
         let mut items = Vec::new();
         // Hobha never asks for more than one answer.
@@ -103,7 +103,10 @@ impl Reader for Reply {
             let count = |name: &str| usage[name].as_u64().unwrap_or_default();
             end.usage = Some(Usage {
                 input_tokens: count("promptTokenCount"),
+                cached_input_tokens: count("cachedContentTokenCount"),
+                stored_input_tokens: 0, // Google does not say
                 output_tokens: count("candidatesTokenCount") + count("thoughtsTokenCount"),
+                cost_micros: None,
             });
         }
         Ok(items)

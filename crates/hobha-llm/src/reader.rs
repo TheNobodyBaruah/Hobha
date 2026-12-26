@@ -1,5 +1,7 @@
 //! What the four formats have in common when a reply arrives.
 
+use std::time::Duration;
+
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -31,12 +33,19 @@ pub(crate) fn parse<T: DeserializeOwned>(event: &str) -> Result<T, ProviderError
 }
 
 /// Turns an error in the middle of a reply into one of ours. `kind` is the service's own word for it.
-pub(crate) fn problem(kind: &str, message: Option<&str>) -> ProviderError {
+pub(crate) fn problem(kind: &str, error: &Value) -> ProviderError {
+    let message = error["message"].as_str();
     let message = message.unwrap_or("no reason given").to_owned();
+    if no_credit(error) {
+        return ProviderError::NoCredit(message);
+    }
     match kind {
         "rate_limit_error" | "rate_limit_exceeded" | "slow_down" | "RESOURCE_EXHAUSTED" => {
-            ProviderError::RateLimited { retry_after: None }
+            ProviderError::RateLimited {
+                retry_after: asked_wait(error),
+            }
         }
+        _ if error["code"] == 429 => ProviderError::RateLimited { retry_after: None },
         "overloaded_error"
         | "api_error"
         | "server_error"
@@ -45,6 +54,35 @@ pub(crate) fn problem(kind: &str, message: Option<&str>) -> ProviderError {
         | "INTERNAL" => ProviderError::Busy(message),
         _ => ProviderError::Broken(message),
     }
+}
+
+/// Is it about money? Services often answer that like a rate limit, but waiting does not help (RUN-10).
+pub(crate) fn no_credit(error: &Value) -> bool {
+    let words = [
+        &error["type"],
+        &error["code"],
+        &error["details"]["error_code"],
+    ];
+    let mut words = words.into_iter().filter_map(Value::as_str);
+    let is_about_money = |word: &str| {
+        let known = [
+            "insufficient_quota",
+            "credit_balance_exhausted",
+            "organization_usage_limit_exceeded",
+            "billing_error",
+            "enforced_spend_limit_reached",
+        ];
+        known.contains(&word) || word.ends_with("_spend_limit_exceeded")
+    };
+    error["code"] == 402 || words.any(is_about_money)
+}
+
+/// How long to wait, if the error itself says so. Google writes it like `"34.5s"`.
+pub(crate) fn asked_wait(error: &Value) -> Option<Duration> {
+    let mut details = error["details"].as_array()?.iter();
+    let delay = details.find_map(|detail| detail["retryDelay"].as_str())?;
+    let seconds = delay.strip_suffix('s')?.parse().ok()?;
+    Duration::try_from_secs_f64(seconds).ok()
 }
 
 /// Takes a part out of an event, for example `/candidates/0`. A part that is not there is `Null`. Writing
