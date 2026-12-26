@@ -25,12 +25,14 @@ Newest first. Each entry says what was decided and why.
   themselves (THK-05). It is read when a turn begins.
 - **OpenAI may refuse summaries to organizations that it has not verified.** Hobha then asks again without one, and
   remembers that until the conversation is opened again. Otherwise no turn would succeed.
-- **`inkling-2-small` counts as a model that always thinks.** NVIDIA lists `none` for it, but it went on thinking, and
-  OpenRouter says that its thinking cannot be turned off.
+- **The two Inkling models count as models that always think** at NVIDIA. It lists `none` for both, but both went on
+  thinking. The owner's test of `inkling-2-mini` gave 518 and 645 letters of thinking, after 839 without the setting.
+  OpenRouter says the same about `inkling-2-small`, but that thinking can be turned off for mini. That is not tried.
 - **`toml` and `tokio` are now used by `hobha-llm` itself.** The project had both already.
 
-**Checked** against the documentation of each service on 2026-12-26. **Tried with real models:** Ollama, where the
-switch stopped a model that thinks. **Not tried for real:** every other service.
+**Checked** against the documentation of each service on 2026-12-26. **Tried with real models:** Ollama, and
+Nemotron 3.5 Lightning at NVIDIA by the owner. The switch stopped the thinking of both. **Not tried for real:** the level
+`minimal` at NVIDIA, and every other service.
 
 **Good to know**
 

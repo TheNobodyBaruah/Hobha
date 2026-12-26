@@ -129,14 +129,9 @@ names = ["nvidia/nemotron-3.5-super-vl-120b-a12b"]
 off = { effort = "none" }
 levels = ["low", "high"]
 
+# NVIDIA lists `none` for both, but they went on thinking when Hobha sent that.
 [[nvidia]]
-names = ["thinkingmachines/inkling-2-mini"]
-off = { effort = "none" }
-levels = ["low", "medium", "high"]
-
-# NVIDIA lists `none` for it as well, but it went on thinking when Hobha sent that.
-[[nvidia]]
-names = ["thinkingmachines/inkling-2-small"]
+names = ["thinkingmachines/inkling-2-mini", "thinkingmachines/inkling-2-small"]
 lowest = "minimal"
 levels = ["low", "medium", "high"]
 

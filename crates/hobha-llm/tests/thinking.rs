@@ -153,13 +153,13 @@ async fn thk_06_each_model_gets_only_settings_it_accepts() {
             Off,
             effort("none"),
         ),
+        // Both went on thinking when they were sent `none`.
         (
             Nvidia,
             "thinkingmachines/inkling-2-mini",
             Off,
-            effort("none"),
+            effort("minimal"),
         ),
-        // It went on thinking when it was sent `none`.
         (
             Nvidia,
             "thinkingmachines/inkling-2-small",
