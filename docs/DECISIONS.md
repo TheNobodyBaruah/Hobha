@@ -2,6 +2,18 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-26: A free model for the test of Phase 3 (M3.5)
+
+- **GLM 5.3 at OpenRouter is now in `model_capabilities.toml`** (owner's decision). None of OpenRouter's free models was
+  in it. Hobha would have sent them no setting, so the test with four providers would have proved nothing about
+  OpenRouter. The PRD has no milestone M3.5; it is only the name of this small addition.
+- **It always thinks,** and accepts `low`, `high` and `max`. If it is told nothing, it uses `max`. Hobha has no such
+  level, so "as usual" is the most that this model can do.
+- **Why this one:** OpenRouter says that the company behind its free version neither keeps nor trains on what it is sent.
+
+**Checked** against https://openrouter.ai/api/v1/models and the page of the model on 2026-12-26. **Not tried for real
+yet.** The free models at OpenRouter change often, so this one may disappear.
+
 ## 2026-12-26: Prices, the cost limit and retries (M3.4)
 
 **The owner's decisions**
