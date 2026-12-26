@@ -3,7 +3,7 @@
   import type { Api } from '../api'
   import type { AppChoices } from '../generated/AppChoices'
   import type { Talk } from '../talk.svelte'
-  import { clock } from '../words'
+  import { clock, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
 
   interface Props {
@@ -13,8 +13,10 @@
     /** Are the limits open below? */
     changing: boolean
     onleave: () => void
+    /** Only for reading: there is nothing to press but the way back (HIST-03). */
+    onback?: () => void
   }
-  let { api, talk, choices = $bindable(), changing = $bindable(), onleave }: Props = $props()
+  let { api, talk, choices = $bindable(), changing = $bindable(), onleave, onback }: Props = $props()
 
   let now = $state(Date.now())
   $effect(() => {
@@ -45,12 +47,13 @@
   const turns = $derived.by(() => {
     if (!session) return ''
     const limit = session.settings.turn_limit
-    return limit === null ? `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}` : `turn ${session.turns} of ${limit}`
+    return limit === null ? turnCount(session.turns) : `turn ${session.turns} of ${limit}`
   })
 </script>
 
 {#if session}
   <div class="bar">
+    {#if onback}<button onclick={onback}>← Library</button>{/if}
     <div class="topic">
       <h1>{session.topic}</h1>
       <p class="soft" role="status">{doing}</p>
@@ -70,8 +73,12 @@
           {talk.cost === null ? 'price not known' : talk.tokens > 0 ? `about $${(talk.cost / 1_000_000).toFixed(2)}` : 'no cost yet'}
         </span>
       </span>
-      {#if talk.over}
+      {#if onback}
+        <!-- Nothing to press. -->
+      {:else if talk.over}
         <button class="main" onclick={onleave}>New conversation</button>
+      {:else if session.status === 'draft'}
+        <button class="main" onclick={() => talk.start()}>Start</button>
       {:else}
         {#if session.status !== 'ending'}
           {#if left !== null}<button onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}

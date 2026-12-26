@@ -17,8 +17,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
-    AppSettings, EventStore, NewAgent, NewSession, SavedAgent, SavedItems, SavedProvider,
-    StoreError,
+    AppSettings, EventStore, Found, NewAgent, NewSession, SavedAgent, SavedItems, SavedProvider,
+    Search, StoreError,
 };
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -234,6 +234,53 @@ impl EventStore for PgStore {
         .fetch_all(&self.pool)
         .await?;
         Ok(ids.into_iter().map(SessionId).collect())
+    }
+
+    async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
+        let words = search.words.iter().map(|word| pattern(word));
+        let rows = sqlx::query(
+            "SELECT sessions.id, message.seq
+             FROM sessions LEFT JOIN LATERAL (
+               SELECT seq FROM events
+               WHERE session_id = sessions.id AND kind = 'MessageCommitted'
+                 AND cardinality($1) > 0 AND payload->>'text' ILIKE ALL ($1)
+               ORDER BY seq LIMIT 1
+             ) AS message ON true
+             WHERE (topic ILIKE ALL ($1) OR message.seq IS NOT NULL)
+               AND ($2 IS NULL OR status = $2)
+               AND ($3 IS NULL OR (created_at, id) < (SELECT created_at, id FROM sessions WHERE id = $3))
+             ORDER BY created_at DESC, id DESC LIMIT $4",
+        )
+        .bind(words.collect::<Vec<String>>())
+        .bind(search.status.as_ref().map(to_text).transpose()?)
+        .bind(search.older_than.map(|id| id.0))
+        .bind(i64::from(search.most))
+        .fetch_all(&self.pool)
+        .await?;
+        let mut found = Vec::with_capacity(rows.len());
+        for row in rows {
+            let message: Option<i64> = row.try_get("seq")?;
+            found.push(Found {
+                id: SessionId(row.try_get("id")?),
+                message: message.map(read_seq),
+            });
+        }
+        Ok(found)
+    }
+
+    async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
+        // The tables say what goes with it: `ON DELETE CASCADE`.
+        let deleted = sqlx::query(
+            "DELETE FROM sessions WHERE id = $1 AND status NOT IN ('running', 'ending')",
+        )
+        .bind(id.0)
+        .execute(&self.pool)
+        .await?;
+        if deleted.rows_affected() == 0 {
+            self.session(id).await?; // fails if it does not exist
+            return Err(StoreError::StillRunning);
+        }
+        Ok(())
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {
@@ -487,6 +534,19 @@ async fn save_seat(db: &mut PgConnection, seat: &Seat) -> Result<(), StoreError>
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// For `ILIKE`: anything, then exactly this word, then anything.
+fn pattern(word: &str) -> String {
+    let mut pattern = String::from("%");
+    for letter in word.chars() {
+        // `%` and `_` stand for other letters there, unless a `\` comes first.
+        if matches!(letter, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(letter);
+    }
+    pattern + "%"
 }
 
 /// The name of the database rule that refused a change, if that is what went wrong.

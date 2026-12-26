@@ -21,8 +21,12 @@ const settings = {
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active' })
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
-  settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '',
+  settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
   running_ms: 65_000, clock_runs: true, turns: 2, last_seq: 1, ...more,
+})
+const library = (...sessions: object[]) => ({
+  conversations: sessions.map((session) => ({ session, message: null })),
+  more: false,
 })
 const refuse = (reason: string, message: string) => Response.json({ reason, message, agent: null }, { status: 409 })
 
@@ -42,7 +46,7 @@ function talking(first = session()) {
       send = (update) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(update)}\n\n`))
     },
   })
-  answers[`GET /api/sessions?state=${first.status}`] = () => [first]
+  answers[`GET /api/sessions?state=${first.status}`] = () => library(first)
   answers['GET /api/sessions/s1'] = () => view
   answers['GET /api/sessions/s1/events?after=0'] = () => new Response(body)
   open()
@@ -57,15 +61,15 @@ beforeEach(() => {
     'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
-    'GET /api/sessions?state=running': () => [],
-    'GET /api/sessions?state=ending': () => [],
-    'GET /api/sessions?state=paused': () => [],
+    'GET /api/sessions?state=running': () => library(),
+    'GET /api/sessions?state=ending': () => library(),
+    'GET /api/sessions?state=paused': () => library(),
   }
   vi.mocked(connect).mockReset().mockResolvedValue(connection)
   vi.stubGlobal('fetch', async (address: string, { method, body, headers }: any) => {
     const what = `${method} ${address.replace(connection.address, '')}`
     asked.push({ what, body: body && JSON.parse(body), headers })
-    const answer = answers[what]?.(asked.at(-1)!.body)
+    const answer = await answers[what]?.(asked.at(-1)!.body)
     if (answer instanceof Response) return answer
     return answer === undefined ? new Response(null, { status: 204 }) : Response.json(answer)
   })
@@ -234,7 +238,7 @@ test('u1 a conversation is set up, started, watched and stopped', async () => {
 })
 
 test('u5 a page that loads again finds the running conversation and its Stop button', async () => {
-  answers['GET /api/sessions?state=running'] = () => [session()]
+  answers['GET /api/sessions?state=running'] = () => library(session())
   answers['GET /api/sessions/s1'] = () => session()
   answers['GET /api/sessions/s1/events?after=0'] = () => events()
   open()
@@ -246,7 +250,7 @@ test('u5 a page that loads again finds the running conversation and its Stop but
 
 test('prd-5.1 a conversation that was paused by closing Hobha can be continued', async () => {
   const paused = session({ id: 's2', status: 'paused', clock_runs: false })
-  answers['GET /api/sessions?state=paused'] = () => [session({ status: 'paused' }), paused] // oldest first
+  answers['GET /api/sessions?state=paused'] = () => library(paused, session({ status: 'paused' })) // newest first
   answers['GET /api/sessions/s2'] = () => paused
   answers['GET /api/sessions/s2/events?after=0'] = () => events()
   open()
@@ -381,8 +385,7 @@ test('run-06 another conversation cannot start while one runs, and a failed Stop
 
   now({ status: 'paused', last_seq: 2, clock_runs: false })
   send(event(2, 'SessionPaused', { interrupted: false, after_failures: false }))
-  await see('“Tea?” is paused. It stays saved')
-  expect(start().disabled).toBe(false)
+  await vi.waitFor(() => expect(start().disabled).toBe(false))
 })
 
 test('run-05 a pause waits for the end of the turn, and can be taken back', async () => {
@@ -478,6 +481,201 @@ test('ui-01 the chat can be made wider with the keyboard', async () => {
   divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   flushSync()
   expect(divider.getAttribute('aria-valuenow')).toBe('32')
+})
+
+/** An old conversation with these messages, which has ended or is paused. */
+function old(more: object, ...texts: string[]) {
+  const seq = texts.length + 1
+  const one = session({ id: 's2', topic: 'Phones?', status: 'ended', clock_runs: false, last_seq: seq, ...more })
+  const stream = () =>
+    events(
+      ...texts.map((text, i) => said(i + 1, { agent: 'a1' }, text)),
+      event(seq, one.status === 'ended' ? 'SessionEnded' : 'SessionPaused', { interrupted: false, after_failures: false }),
+    )
+  answers['GET /api/sessions/s2'] = () => one
+  answers['GET /api/sessions/s2/events?after=0'] = stream
+  return one
+}
+const stops = () => [...document.querySelectorAll('button')].filter((button) => button.textContent === 'Stop').length
+
+test('hist-04 an old conversation is read while another runs, which keeps its Stop', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  answers['GET /api/sessions?'] = () => library(session(), old({}, 'Everyone has one.'))
+  press('Library')
+  await see('Phones?')
+  expect(shown()).toContain('Sam, Riya')
+  expect(shown()).toContain('1:05 long · 2 turns')
+  press('Phones?')
+  await see('Everyone has one.')
+  await see('This conversation is over, and can only be read.')
+  expect(document.querySelector('textarea')).toBeNull()
+  expect(stops()).toBe(1) // the one of the conversation that runs
+  press('Stop')
+  press('Yes, stop')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(1))
+  expect(times('POST /api/sessions/s2/stop')).toBe(0)
+
+  // Nothing of the running one was lost, and the way back leads to the list.
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  send(said(3, { agent: 'a1' }, 'Tea, of course.'))
+  press('← Library')
+  await vi.waitFor(() => expect(document.querySelector('input[type=search]')).not.toBeNull())
+  press('Conversation')
+  await see('Tea, of course.')
+  expect(times('GET /api/sessions/s1/events?after=0')).toBe(1)
+})
+
+test('hist-05 a paused one can go on when no other runs', async () => {
+  const { send, now } = talking()
+  await see('Tea?')
+  answers['GET /api/sessions?'] = () => library(old({ status: 'paused' }, 'Everyone has one.'))
+  press('Library')
+  await see('Phones?')
+  press('Phones?')
+  await see('can only be read while “Tea?” is running')
+  expect(shown()).not.toContain('Continue')
+  now({ status: 'ended', last_seq: 2, clock_runs: false })
+  send(event(2, 'SessionEnded', {}))
+  await see('No other conversation is running.')
+  press('Go on with this one')
+  press('Continue')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s2/resume')).toBe(1))
+  expect(stops()).toBe(1)
+})
+
+test('hist-02 search shows the message, and opens the conversation there', async () => {
+  const one = old({}, 'Tea?', 'It is a <b>smartphone</b> age.', 'No.')
+  answers['GET /api/sessions?'] = () => ({ ...library(one), more: true })
+  open()
+  await see('Who speaks next')
+  press('Library')
+  await see('Show older conversations')
+  let answerLate!: (answer: object) => void
+  answers['GET /api/sessions?query=ph'] = () => new Promise<object>((resolve) => (answerLate = resolve))
+  const message = { seq: 2, author: { agent: 'a1' }, text: 'It is a <b>smartphone</b> age.' }
+  answers['GET /api/sessions?query=phone+%3F&state=ended'] = () => ({
+    conversations: [{ session: one, message }],
+    more: false,
+  })
+  const box = document.querySelector<HTMLInputElement>('input[type=search]')!
+  const write = (text: string) => {
+    box.value = text
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+  }
+  write('ph')
+  await vi.waitFor(() => expect(times('GET /api/sessions?query=ph')).toBe(1))
+  write('phone ?')
+  const state = document.querySelector<HTMLSelectElement>('.screen select')!
+  state.selectedIndex = 4
+  state.dispatchEvent(new Event('change', { bubbles: true }))
+  await see('Sam: It is a <b>smartphone</b> age.')
+  expect(document.querySelector('mark')!.textContent).toBe('phone')
+  answerLate(library()) // an answer to what was typed before changes nothing
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(shown()).toContain('smartphone')
+
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = function () {
+    jumped(this.textContent)
+  }
+  press('Phones?')
+  await vi.waitFor(() => expect(jumped).toHaveBeenCalledWith(expect.stringContaining('smartphone')))
+  press('Library') // the same button leads back to the list, and the search is still there
+  await see('smartphone')
+  expect(document.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('phone ?')
+})
+
+test('hist-02 a found message is shown in the conversation that is already in the window too', async () => {
+  const { send } = talking()
+  send(said(2, { agent: 'a1' }, 'One phone.'))
+  send(said(3, { agent: 'a1' }, 'Two cups.'))
+  await see('Two cups.')
+  const message = { seq: 2, author: { agent: 'a1' }, text: 'One phone.' }
+  answers['GET /api/sessions?'] = () => ({ conversations: [{ session: session(), message }], more: false })
+  press('Library')
+  await see('Sam: One phone.')
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = function () {
+    jumped(this.textContent)
+  }
+  press('Tea?')
+  await vi.waitFor(() => expect(jumped).toHaveBeenCalledTimes(1))
+  expect(jumped).toHaveBeenCalledWith(expect.stringContaining('One phone.'))
+  expect(times('GET /api/sessions/s1/events?after=0')).toBe(1)
+})
+
+test('hist-02 a draft that is started from the library is not started again by the form', async () => {
+  await fillIn()
+  answers['POST /api/sessions'] = () => Response.json(session({ status: 'draft' }), { status: 201 })
+  answers['POST /api/sessions/s1/start'] = () => refuse('no_provider', 'Sam has no key.')
+  press('Start')
+  await see('Sam has no key.')
+
+  delete answers['POST /api/sessions/s1/start']
+  answers['GET /api/sessions?'] = () => library(session({ status: 'draft' }))
+  answers['GET /api/sessions/s1'] = () => session({ status: 'ended' })
+  answers['GET /api/sessions/s1/events?after=0'] = () => events(event(1, 'SessionEnded', {}))
+  press('Library')
+  await see('Sam, Riya')
+  press('Tea?')
+  await see('can only be read')
+  press('New conversation')
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(2)) // a new one
+})
+
+test('hist-08 delete asks first, and a running conversation has no such button', async () => {
+  talking(session({ status: 'paused', clock_runs: false }))
+  await see('Who speaks next')
+  const running = session({ id: 's3', topic: 'Rain?' })
+  answers['GET /api/sessions?'] = () => library(running, session({ status: 'paused' }))
+  press('Library')
+  await see('Rain?')
+  expect(document.querySelectorAll('[aria-label^=Delete]')).toHaveLength(1)
+  press('Delete “Tea?”')
+  await see('Everything that was said in it is lost.')
+  expect(times('DELETE /api/sessions/s1')).toBe(0)
+  answers['DELETE /api/sessions/s1'] = () => refuse('failed', 'Something went wrong with the database.')
+  press('Yes, delete')
+  await see('Something went wrong with the database.')
+  expect(shown()).toContain('Tea?')
+
+  delete answers['DELETE /api/sessions/s1']
+  press('Delete “Tea?”')
+  press('Yes, delete')
+  await vi.waitFor(() => expect(shown()).not.toContain('Tea?'))
+  expect(shown()).not.toContain('Conversation New') // its tab is gone as well
+})
+
+test('hist-02 a conversation that never started can be started', async () => {
+  answers['GET /api/sessions?'] = () => library(session({ status: 'draft', turns: 0, clock_runs: false }))
+  answers['GET /api/sessions/s1'] = () => session({ status: 'draft', turns: 0, clock_runs: false })
+  answers['GET /api/sessions/s1/events?after=0'] = () => new Response(new ReadableStream({}))
+  open()
+  await see('Who speaks next')
+  press('Library')
+  await see('Tea?')
+  press('Tea?')
+  await see('This conversation has not started yet.')
+  expect(shown()).not.toContain('Pause')
+  expect(stops()).toBe(0)
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/start')).toBe(1))
+})
+
+test('hist-02 an empty library and an empty search say different things', async () => {
+  answers['GET /api/sessions?'] = () => library()
+  answers['GET /api/sessions?query=x'] = () => library()
+  open()
+  await see('Who speaks next')
+  press('Library')
+  await see('There are no conversations yet.')
+  const box = document.querySelector<HTMLInputElement>('input[type=search]')!
+  box.value = 'x'
+  box.dispatchEvent(new Event('input', { bubbles: true }))
+  await see('No conversation was found.')
 })
 
 test('agt-01 agents are saved for later and added again', async () => {

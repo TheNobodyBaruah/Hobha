@@ -13,10 +13,11 @@ use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
 use hobha_domain::{
-    AgentId, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting, one_line,
+    AgentId, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting,
+    one_line,
 };
 use hobha_orchestrator::{checked, create};
-use hobha_store::{NewAgent, NewSession, StoreError};
+use hobha_store::{Found, NewAgent, NewSession, Search, StoreError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -30,7 +31,8 @@ use crate::saved::{
 };
 use crate::stream::follow;
 use crate::wire::{
-    AppChoices, NewSessionRequest, PickRequest, PromptPreview, SayRequest, SessionView, Update,
+    AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewSessionRequest, PickRequest,
+    PromptPreview, SayRequest, SessionView, Update,
 };
 
 pub type App = State<Arc<Rooms>>;
@@ -48,7 +50,10 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/agents/{id}", patch(change_agent).delete(delete_agent))
         .route("/api/prompt-preview", post(preview))
         .route("/api/sessions", get(list_sessions).post(create_session))
-        .route("/api/sessions/{id}", get(open_session))
+        .route(
+            "/api/sessions/{id}",
+            get(open_session).delete(delete_session),
+        )
         .route("/api/sessions/{id}/start", post(start))
         .route("/api/sessions/{id}/pause", post(pause))
         .route("/api/sessions/{id}/resume", post(resume))
@@ -136,35 +141,85 @@ async fn preview(
 
 #[derive(Deserialize)]
 struct Which {
-    state: SessionStatus,
+    #[serde(default)]
+    query: String,
+    state: Option<SessionStatus>,
+    older_than: Option<Uuid>,
 }
 
-/// Oldest first. Searching and listing everything come with the library (M2.5).
+/// How many conversations one answer has.
+const LIBRARY_PAGE: u32 = 50;
+/// How many of them are read at the same moment.
+const READ_TOGETHER: usize = 8;
+
 async fn list_sessions(
     State(rooms): App,
     query: Result<Query<Which>, QueryRejection>,
-) -> Result<Json<Vec<SessionView>>, Problem> {
-    let Ok(Query(Which { state })) = query else {
+) -> Result<Json<LibraryPage>, Problem> {
+    let Ok(Query(which)) = query else {
         return Err(Problem::invalid());
     };
-    let mut views = Vec::new();
-    for id in rooms.store.with_status(&[state]).await? {
-        views.push(view(&rooms, id).await?);
+    let query = which.query.replace('\0', ""); // Postgres refuses this invisible character
+    let search = Search {
+        words: query.split_whitespace().map(str::to_owned).collect(),
+        status: which.state,
+        older_than: which.older_than.map(SessionId),
+        most: LIBRARY_PAGE + 1, // the last one only tells that there are more
+    };
+    let mut found = rooms.store.find(&search).await?;
+    let more = found.len() > LIBRARY_PAGE as usize;
+    found.truncate(LIBRARY_PAGE as usize);
+    let entries = found.into_iter().map(|found| library_entry(&rooms, found));
+    let mut entries = futures::stream::iter(entries).buffered(READ_TOGETHER);
+    let mut conversations = Vec::new();
+    while let Some(entry) = entries.next().await {
+        conversations.extend(entry?);
     }
-    Ok(Json(views))
+    Ok(Json(LibraryPage {
+        conversations,
+        more,
+    }))
+}
+
+/// `None` if it was deleted since it was found.
+async fn library_entry(rooms: &Rooms, found: Found) -> Result<Option<LibraryEntry>, Problem> {
+    let (session, events) = match read(rooms, found.id).await {
+        Err(problem) if problem.reason == Reason::NotFound => return Ok(None),
+        read => read?,
+    };
+    let message = events.into_iter().find_map(|event| match event.payload {
+        EventPayload::MessageCommitted { author, text, .. } if Some(event.seq) == found.message => {
+            Some(FoundMessage {
+                seq: event.seq,
+                author,
+                text,
+            })
+        }
+        _ => None,
+    });
+    Ok(Some(LibraryEntry { session, message }))
 }
 
 async fn open_session(State(rooms): App, Id(id): Id) -> Result<Json<SessionView>, Problem> {
     Ok(Json(view(&rooms, id).await?))
 }
 
+async fn delete_session(State(rooms): App, Id(id): Id) -> Done {
+    rooms.delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn view(rooms: &Rooms, id: SessionId) -> Result<SessionView, Problem> {
+    Ok(read(rooms, id).await?.0)
+}
+
+async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Event>), Problem> {
     let setup = rooms.store.setup(id).await?;
     let events = rooms.store.events(id).await?;
     let replayed = Progress::replay(setup.settings.clone(), &events);
     let (session, progress) = replayed.map_err(StoreError::Refused)?;
     let now = rooms.clock().now();
-    Ok(SessionView::new(setup, &session, progress, now))
+    Ok((SessionView::new(setup, &session, progress, now), events))
 }
 
 async fn start(State(rooms): App, Id(id): Id) -> Done {

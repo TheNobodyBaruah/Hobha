@@ -1,5 +1,8 @@
 // Small texts for the conversation screen.
 
+import type { Author } from './generated/Author'
+import type { SessionStatus } from './generated/SessionStatus'
+import type { SessionView } from './generated/SessionView'
 import type { AgentId } from './generated/AgentId'
 import type { AgentView } from './generated/AgentView'
 import type { EndReason } from './generated/EndReason'
@@ -39,6 +42,39 @@ export function addressed(typed: string, agents: AgentView[]): { text: string; t
   )
   const [agent] = fits.sort((a, b) => b.name.length - a.name.length)
   return agent ? { text: rest.slice(agent.name.length).replace(/^[,:\s]+/, ''), to: agent.id } : null
+}
+
+export function authorName(session: SessionView, author: Author): string {
+  if (author === 'user') return session.user_name ?? 'You'
+  return session.agents.find((agent) => agent.id === author.agent)?.name ?? 'An agent'
+}
+
+export const turnCount = (turns: number): string => `${turns} ${turns === 1 ? 'turn' : 'turns'}`
+
+/** The piece of a message around the first word that was searched for: before it, the word, after it. */
+export function excerpt(text: string, query: string): [string, string, string] {
+  const flat = text.replace(/\s+/g, ' ')
+  const words = query.split(/\s+/).filter(Boolean)
+  // Signs like `?` have a meaning in a search pattern, unless a backslash stands before them.
+  const pattern = words.map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')
+  const hit = pattern ? new RegExp(pattern, 'iu').exec(flat) : null
+  const start = hit?.index ?? 0
+  const end = start + (hit?.[0].length ?? 0)
+  const before = [...flat.slice(0, start)]
+  const after = [...flat.slice(end)]
+  return [
+    before.length > 60 ? `...${before.slice(-60).join('')}` : before.join(''),
+    flat.slice(start, end),
+    after.length > 120 ? `${after.slice(0, 120).join('')}...` : after.join(''),
+  ]
+}
+
+export const STATES: Record<SessionStatus, string> = {
+  running: 'Running',
+  ending: 'Ending',
+  paused: 'Paused',
+  ended: 'Ended',
+  draft: 'Not started',
 }
 
 export const ENDINGS: Record<EndReason, string> = {

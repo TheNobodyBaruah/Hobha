@@ -205,14 +205,11 @@ async fn agt_05_the_prompts_can_be_seen_before_the_start() {
 #[tokio::test]
 async fn prd_10_the_running_conversation_can_be_found() {
     let (api, _) = Api::new(hangs("Tea")).await;
-    let running = async || -> Vec<SessionView> {
-        let answer = api.get("/api/sessions?state=running").await;
-        answer.json().await.unwrap()
-    };
+    let running = async || api.library("?state=running").await.conversations;
     let new = api.create(new_session(&["Sam", "Riya"])).await;
     assert_eq!(running().await, []);
     api.done(&path(new.id, "/start"), json!(null)).await;
-    assert_eq!(running().await[0].id, new.id);
+    assert_eq!(running().await[0].session.id, new.id);
     api.done(&path(new.id, "/stop"), json!(null)).await;
     assert_eq!(running().await, []);
     problem(
@@ -220,6 +217,104 @@ async fn prd_10_the_running_conversation_can_be_found() {
         StatusCode::BAD_REQUEST,
     )
     .await;
+}
+
+#[tokio::test]
+async fn hist_02_the_library_lists_and_searches_conversations() {
+    let (api, _) = Api::new(says("Green tea is best.")).await;
+    let mut ids = Vec::new();
+    for topic in ["Tea?", "Phones?", "Rain?"] {
+        let mut new = new_session(&["Sam", "Riya"]);
+        new["topic"] = json!(topic);
+        ids.push(api.create(new).await.id);
+    }
+    let library = api.library("").await;
+    let listed = library.conversations.iter().map(|one| one.session.id);
+    assert_eq!(listed.collect::<Vec<_>>(), [ids[2], ids[1], ids[0]]);
+    assert!(!library.more);
+
+    let mut stream = api.watch(ids[1], 0).await;
+    api.done(&path(ids[1], "/start"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::MessageCommitted { .. })))
+        .await;
+    api.done(&path(ids[1], "/stop"), json!(null)).await;
+    let found = api.library("?query=best%20GREEN%00").await.conversations;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].session, api.view(ids[1]).await);
+    let message = found[0].message.as_ref().unwrap();
+    assert_eq!(message.text, "Green tea is best.");
+    assert_eq!(message.author, Author::Agent(found[0].session.agents[0].id));
+
+    let found = api.library("?query=phon&state=ended").await.conversations;
+    assert_eq!((found.len(), &found[0].message), (1, &None));
+    assert!(
+        api.library("?query=phon&state=draft")
+            .await
+            .conversations
+            .is_empty()
+    );
+
+    // More than fit in one answer.
+    for _ in 0..50 {
+        api.create(new_session(&["Sam", "Riya"])).await;
+    }
+    let first = api.library("").await;
+    assert_eq!((first.conversations.len(), first.more), (50, true));
+    let last = first.conversations[49].session.id.0;
+    let rest = api.library(&format!("?older_than={last}")).await;
+    assert_eq!((rest.conversations.len(), rest.more), (3, false));
+}
+
+#[tokio::test]
+async fn hist_04_an_old_conversation_is_read_while_another_runs() {
+    let (api, _) = Api::new(hangs("Tea")).await;
+    let old = api.create(new_session(&["Sam", "Riya"])).await.id;
+    api.done(&path(old, "/start"), json!(null)).await;
+    api.done(&path(old, "/stop"), json!(null)).await;
+    let running = api.create(new_session(&["Sam", "Riya"])).await.id;
+    api.done(&path(running, "/start"), json!(null)).await;
+
+    let mut stream = api.watch(old, 0).await;
+    let mut events = 0;
+    while stream.event().await.is_some() {
+        events += 1;
+    }
+    assert!(events >= 4);
+    assert_eq!(api.view(running).await.status, SessionStatus::Running);
+}
+
+#[tokio::test]
+async fn hist_08_a_deleted_conversation_is_gone_for_good() {
+    let (api, _) = Api::new(says("Tea is best.")).await;
+    let delete = async |id: SessionId| {
+        let request = api.request(Method::DELETE, &path(id, ""));
+        request.send().await.unwrap()
+    };
+    let id = api.create(new_session(&["Sam", "Riya"])).await.id;
+    let mut stream = api.watch(id, 0).await;
+    api.done(&path(id, "/start"), json!(null)).await;
+    let refused = problem(delete(id).await, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::StillRunning);
+    assert_eq!(api.view(id).await.status, SessionStatus::Running); // nothing happened to it
+
+    // A paused one is still open in the backend, and somebody is watching it.
+    api.done(&path(id, "/pause"), json!(null)).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::SessionPaused { .. })))
+        .await;
+    assert_eq!(delete(id).await.status(), StatusCode::NO_CONTENT);
+    while stream.next().await.is_some() {} // the stream ends
+    for response in [
+        delete(id).await,
+        api.get(&path(id, "")).await,
+        api.get(&path(id, "/events")).await,
+        api.post(&path(id, "/resume"), json!(null)).await,
+    ] {
+        let gone = problem(response, StatusCode::NOT_FOUND).await;
+        assert_eq!(gone.reason, Reason::NotFound);
+    }
+    assert!(api.library("").await.conversations.is_empty());
 }
 
 /// The owner's decision: a clock time also ends a paused conversation. After a restart nobody has

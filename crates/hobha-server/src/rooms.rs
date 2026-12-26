@@ -4,10 +4,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hobha_domain::{EventPayload, SessionId, SessionStatus, TimeLimit};
+use hobha_domain::{SessionId, SessionStatus, TimeLimit, UNFINISHED};
 use hobha_orchestrator::{Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, recover_one};
-use hobha_store::{EventStore, SavedItems, Secrets};
-use tokio::sync::broadcast::error::RecvError;
+use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
@@ -35,6 +34,13 @@ struct Room {
     live: broadcast::Sender<Live>,
     /// Locked while opening. Two requests at the same moment would otherwise start two actors.
     talk: tokio::sync::Mutex<Option<Conversation>>,
+}
+
+impl Room {
+    /// Is it open, or does somebody watch it? `look_after` holds the room of an open conversation.
+    fn is_used(self: &Arc<Self>) -> bool {
+        Arc::strong_count(self) > 1 || self.live.receiver_count() > 0
+    }
 }
 
 impl Rooms {
@@ -70,7 +76,6 @@ impl Rooms {
         }
         // Does nothing unless it halted.
         self.recover(id, &room).await?;
-        let news = room.live.subscribe();
         let opened = Conversation::open_on(
             room.live.clone(),
             self.store.clone(),
@@ -80,7 +85,7 @@ impl Rooms {
         );
         let opened = opened.await?;
         *talk = Some(opened.clone());
-        tokio::spawn(self.clone().look_after(id, room.clone(), news));
+        tokio::spawn(self.clone().look_after(id, room.clone(), opened.clone()));
         Ok(opened)
     }
 
@@ -125,8 +130,29 @@ impl Rooms {
         }
     }
 
+    /// Deletes a conversation that is not running (HIST-08). Whoever watches it sees the end of the
+    /// stream.
+    pub async fn delete(&self, id: SessionId) -> Result<(), Problem> {
+        self.store.session(id).await?; // so that no room is made for an unknown one
+        let room = self.room(id);
+        // While this is locked, nobody can open it.
+        let mut talk = room.talk.lock().await;
+        if UNFINISHED.contains(&self.store.session(id).await?.status) {
+            return Err(StoreError::StillRunning.into());
+        }
+        // A paused one may still be open, and could write into what is being deleted.
+        if let Some(open) = talk.take() {
+            open.close().await;
+        }
+        self.store.delete(id).await?;
+        self.rooms.lock().unwrap().remove(&id);
+        Ok(())
+    }
+
     fn room(&self, id: SessionId) -> Arc<Room> {
         let mut rooms = self.rooms.lock().unwrap();
+        // Somebody may look at hundreds of old conversations, and each room takes some memory.
+        rooms.retain(|_, room| room.is_used());
         let room = rooms.entry(id).or_insert_with(|| {
             let (live, _) = broadcast::channel(LIVE_UPDATES);
             Arc::new(Room {
@@ -144,32 +170,21 @@ impl Rooms {
 
     /// If the conversation halts, saves its pause as soon as that works. Until then it counts as
     /// running, and no other can start.
-    async fn look_after(
-        self: Arc<Self>,
-        id: SessionId,
-        room: Arc<Room>,
-        mut news: broadcast::Receiver<Live>,
-    ) {
-        loop {
-            let news = tokio::select! {
-                news = news.recv() => news,
-                () = closed(self.closing()) => return,
-            };
-            match news {
-                Ok(Live::Halted { .. }) => break,
-                Ok(Live::Event(event)) if event.payload == (EventPayload::SessionEnded {}) => {
-                    return;
-                }
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return,
-            }
+    async fn look_after(self: Arc<Self>, id: SessionId, room: Arc<Room>, talk: Conversation) {
+        tokio::select! {
+            () = talk.closed() => {}
+            () = closed(self.closing()) => return,
         }
         loop {
             {
                 let talk = room.talk.lock().await;
-                let open_again = talk.as_ref().is_some_and(Conversation::is_open);
-                if open_again || self.recover(id, &room).await.is_ok() {
-                    return;
+                if talk.as_ref().is_some_and(Conversation::is_open) {
+                    return; // somebody opened it again
+                }
+                // Does nothing if it has ended.
+                match self.recover(id, &room).await {
+                    Ok(()) | Err(Refused::Store(StoreError::NotFound)) => return,
+                    Err(_) => {}
                 }
             }
             tokio::select! {
@@ -177,5 +192,102 @@ impl Rooms {
                 () = closed(self.closing()) => return,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use hobha_domain::{Avatar, EndReason, Event, EventPayload, Role, SessionKind, Settings};
+    use hobha_orchestrator::{Providers, SystemClock};
+    use hobha_store::{NewAgent, NewSession};
+    use hobha_testkit::{MemoryStore, Notebook};
+    use uuid::Uuid;
+
+    use super::*;
+
+    struct Nobody;
+
+    #[async_trait::async_trait]
+    impl Connect for Nobody {
+        async fn connect(&self, _: &NewSession) -> Providers {
+            Providers::new()
+        }
+    }
+
+    /// Reading many old conversations must not fill the memory (HIST-03).
+    #[tokio::test]
+    async fn hist_03_rooms_that_nobody_uses_go_away() {
+        let store = Arc::new(MemoryStore::default());
+        let mut ids = Vec::new();
+        for n in 0..3 {
+            let agent = |avatar| NewAgent {
+                id: hobha_domain::AgentId(Uuid::new_v4()),
+                role: Role::Speaker,
+                name: format!("{avatar:?}"),
+                avatar,
+                system_prompt: String::new(),
+                provider: None,
+                model: "mock".into(),
+            };
+            let new = NewSession {
+                id: SessionId(Uuid::new_v4()),
+                kind: SessionKind::Conversation,
+                parent: None,
+                topic: format!("Topic {n}"),
+                terms: String::new(),
+                user_name: None,
+                settings: Settings::default(),
+                agents: Avatar::ALL[..2].iter().copied().map(agent).collect(),
+                at: Utc::now(),
+            };
+            let first = store.create(&new).await.unwrap();
+            ids.push(new.id);
+            let reason = EndReason::UserStopped;
+            let mut seq = first.seq;
+            for payload in [
+                EventPayload::SessionStarted {},
+                EventPayload::SessionEnding { reason },
+                EventPayload::SessionEnded {},
+            ] {
+                seq = seq.next();
+                // The last one stays a draft.
+                if n < 2 {
+                    let event = Event {
+                        seq,
+                        payload,
+                        ..first.clone()
+                    };
+                    store.append(&[event]).await.unwrap();
+                }
+            }
+        }
+        let (_closing, closing) = watch::channel(false);
+        let options = Options {
+            store,
+            saved: Arc::new(MemoryStore::default()),
+            secrets: Arc::new(Notebook::default()),
+            clock: Arc::new(SystemClock),
+            connect: Arc::new(Nobody),
+            allowed_origins: Vec::new(),
+        };
+        let rooms = Arc::new(Rooms::new(options, closing));
+        let open = |rooms: &Rooms| rooms.rooms.lock().unwrap().len();
+
+        let first = rooms.watch(ids[0]);
+        let second = rooms.watch(ids[1]);
+        assert_eq!(open(&rooms), 2);
+        drop(first);
+        rooms
+            .talk(ids[2])
+            .await
+            .map_err(|problem| problem.message)
+            .unwrap();
+        assert_eq!(open(&rooms), 2); // the first one is gone
+        drop(second);
+        drop(rooms.watch(ids[0]));
+        // The draft is open, so it stays although nobody watches it.
+        assert!(rooms.rooms.lock().unwrap().contains_key(&ids[2]));
+        assert_eq!(open(&rooms), 2);
     }
 }

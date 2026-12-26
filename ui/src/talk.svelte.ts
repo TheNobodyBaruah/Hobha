@@ -1,14 +1,14 @@
 // The conversation on the screen. It lives as long as the app, so that nothing is lost while the user
 // looks at another screen, and Stop always works (RUN-06).
 
-import { explain, type Api } from './api'
+import { Refusal, explain, type Api } from './api'
 import type { AgentId } from './generated/AgentId'
 import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Update } from './generated/Update'
-import { ENDINGS, addressed, amount, settingChanged } from './words'
+import { ENDINGS, addressed, amount, authorName, settingChanged } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
@@ -31,6 +31,8 @@ export interface Turn {
 }
 
 const FIVE_MINUTES = 5 * 60
+/** In milliseconds. Shorter than anybody can see. */
+const ONE_FRAME = 16
 
 export class Talk {
   readonly id: string
@@ -55,17 +57,24 @@ export class Talk {
   /** What the user is typing, and to whom. */
   typed = $state('')
   to = $state<AgentId | null>(null)
+  /** Everything from before the window opened it is here. */
+  complete = $state(false)
+  /** The number of the message to begin reading at, until that has been done. */
+  startAt: number | null
 
   /** The computer's time when `session` arrived, to count on from there. */
   #arrived = 0
   /** When a paused conversation ends, as the last warning said. */
   #announcedEnd = $state<number | null>(null)
+  #arrivedUpdates: Update[] = []
+  #timer: ReturnType<typeof setTimeout> | undefined
   #asking = false
   #askAgain = false
 
-  constructor(api: Api, id: string) {
+  constructor(api: Api, id: string, startAt: number | null = null) {
     this.#api = api
     this.id = id
+    this.startAt = startAt
     void this.#follow()
   }
 
@@ -75,8 +84,8 @@ export class Talk {
   }
 
   name = (author: Author | null): string => {
-    if (author === 'user') return this.session?.user_name ?? 'You'
-    return this.session?.agents.find((agent) => agent.id === author?.agent)?.name ?? 'An agent'
+    if (this.session && author) return authorName(this.session, author)
+    return author === 'user' ? 'You' : 'An agent'
   }
 
   /** Those who can be written to or picked. */
@@ -86,6 +95,11 @@ export class Talk {
 
   get over(): boolean {
     return this.session?.status === 'ended'
+  }
+
+  /** It holds the only place there is for a running conversation (HIST-05). */
+  get runs(): boolean {
+    return this.session?.status === 'running' || this.session?.status === 'ending'
   }
 
   /** How long it has been running, in milliseconds. */
@@ -106,6 +120,8 @@ export class Talk {
   }
 
   // What the user can do. Each says whether it worked, and `problem` says what went wrong.
+
+  start = (): Promise<boolean> => this.#attempt(() => this.#api.control(this.id, 'start'))
 
   async stop(): Promise<boolean> {
     this.stopping = true
@@ -193,21 +209,43 @@ export class Talk {
         if (lost) this.problem = ''
         lost = false
         for await (const update of this.#api.updates(this.id, seen, signal)) {
-          this.#take(update)
-          if (update.type !== 'event') continue
-          seen = update.event.seq
-          // While an old conversation is read, the view is already newer than its events.
-          if (seen > (this.session?.last_seq ?? 0)) void this.#lookAgain()
+          this.#arrivedUpdates.push(update)
+          this.#timer ??= setTimeout(this.#takeAll, ONE_FRAME)
+          if (update.type === 'event') seen = update.event.seq
         }
+        this.#takeAll()
         this.#see(await this.#api.session(this.id))
         if (this.over) return
       } catch (error) {
         if (signal.aborted) return
+        this.#takeAll()
         lost = true
         this.problem = explain(error)
+        if (error instanceof Refusal && error.reason === 'not_found') return // it was deleted
       }
       await new Promise((resolve) => setTimeout(resolve, 1000))
     }
+  }
+
+  /**
+   * Takes in everything that has arrived. The screen is drawn once afterwards, and not after each of the
+   * hundreds of messages of an old conversation.
+   */
+  #takeAll = () => {
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    const updates = this.#arrivedUpdates
+    this.#arrivedUpdates = []
+    let seen = 0
+    for (const update of updates) {
+      this.#take(update)
+      if (update.type === 'event') seen = update.event.seq
+    }
+    if (seen === 0) return
+    // While an old conversation is read, the view is already newer than its events.
+    const newest = this.session?.last_seq ?? 0
+    if (seen >= newest) this.complete = true
+    if (seen > newest) void this.#lookAgain()
   }
 
   /** One question at a time. If more happens meanwhile, it asks once more. */

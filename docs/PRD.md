@@ -373,7 +373,7 @@ What each provider allows (check again when building the adapter):
 - HIST-04 (P0) An old conversation can be read while another is running, without disturbing it.
 - HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused.
 - HIST-06 (P1) **Replay** plays an old conversation on the stage from its events, with speed control and no model calls.
-- HIST-07 (P1) Export as Markdown and JSON.
+- HIST-07 (P1) Export as JSON.
 - HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. Recordings on disk are kept unless the user ticks a box.
 
 ### 7.8 The 3D stage
@@ -893,7 +893,7 @@ Each phase ends with something the owner can run.
 
 - M4.1 Room, table, seating, camera controls.
 - M4.2 Toon look, face system and placeholder characters with all states; speech bubbles; looking at the speaker.
-- M4.3 Stage driven by events, including catching up and replay (HIST-06).
+- M4.3 Stage driven by events, including catching up and replay (HIST-06). Export as JSON (HIST-07).
 - M4.4 Blender pipeline and the first two finished creatures: Emberling (basic body) and Petalmoth (wings and antennae, the harder case). Owner approves the style.
 - M4.5 The other eight creatures and the user's avatar.
 - M4.6 Quality settings and simple view.

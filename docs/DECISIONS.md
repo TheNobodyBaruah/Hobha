@@ -2,13 +2,40 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-25: The library (M2.5)
+
+- **An old conversation opens beside the running one,** in the Library and only for reading. The running one
+  keeps its own screen, its stream and its Stop button (HIST-04, RUN-06). When nothing runs, a paused
+  conversation or one that never started opens in the conversation screen itself, where it can go on.
+- **Search looks for parts of words,** in capital or small letters: "phone" also finds "smartphone", and it
+  works for languages that write no spaces. All words must be in the topic, or all in one message. This reads
+  every message instead of using the index from M1.2, which only knows whole words. With 80,000 messages it
+  took 0.19 seconds.
+- **The length in the list follows the same rules as the clock.** Each conversation is worked out from its
+  events, 50 at a time. A second copy of those rules in SQL could give another number than the top bar. A page
+  of 50 long conversations took 0.7 seconds in a build without optimisation.
+- **A running conversation cannot be deleted** (HIST-08). The database checks it as well. A paused one can
+  still be open in the backend, so it is closed first and cannot write into what is being deleted.
+- **Delete also takes the after-talks,** because they are about that conversation. The box for recordings
+  comes with recordings (M8.1).
+- **Reading many conversations does not fill the memory.** Whatever nobody watches or runs is forgotten when
+  the next one is opened. This was left open in M2.1.
+
+- **The window draws once for everything that arrives within 16 milliseconds.** Before, it drew after each
+  message, and an old conversation with 500 messages took 5.4 seconds to open. The target is 1 second.
+
+**Left for later:** thoughts (M3.3), tools and documents (Phase 5), after-talks (M6.4) and recordings (M8.1)
+in an old conversation, and replay (M4.3).
+
+**Export (HIST-07) comes with replay in M4.3, as JSON.** The PRD had it in no milestone. Both work with
+finished conversations. The owner wants JSON, so Markdown, which the PRD also named, is left out.
+
 ## 2026-12-25: The conversation screen (M2.4)
 
 - **The stream belongs to the app, not to the screen.** Half-typed text, the words that are being written and
   the Stop button survive a look at Agents or Settings. On those screens Stop is in the header (RUN-06).
 - **Only one conversation runs at a time in the window.** Another one could otherwise go on, and cost money,
-  without a Stop button. A paused one does not stand in the way, but the window then loses sight of it until
-  there is a library (M2.5), and says so before.
+  without a Stop button. A paused one does not stand in the way.
 - **The backend says how long a conversation has been running** (`running_ms`, `clock_runs`), and the page
   counts on from there. The rules for pauses and for waiting are thus only in `hobha-domain`.
 - **Tokens instead of a price.** Prices come with M3.4. Until then the top bar says "price not known", because

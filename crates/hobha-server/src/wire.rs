@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
+    AgentId, AgentState, Author, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
     SessionKind, SessionStatus, Settings,
 };
 use hobha_store::{NewSession, ProviderKind};
@@ -170,6 +170,28 @@ impl SessionView {
             last_seq: session.last_seq,
         }
     }
+}
+
+/// Conversations for the library, newest first (HIST-02).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LibraryPage {
+    pub conversations: Vec<LibraryEntry>,
+    /// Are there older ones? Ask for them with `older_than` and the last one here.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LibraryEntry {
+    pub session: SessionView,
+    /// The first message that has the words that were searched for.
+    pub message: Option<FoundMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct FoundMessage {
+    pub seq: Seq,
+    pub author: Author,
+    pub text: String,
 }
 
 /// One message of the event stream.

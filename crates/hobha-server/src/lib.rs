@@ -28,8 +28,9 @@ pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, NewAgentRequest, NewSessionRequest, PickRequest, PromptPreview,
-    ProviderRequest, ProviderView, SavedAgentRequest, SayRequest, SessionView, Update,
+    AgentView, AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewAgentRequest,
+    NewSessionRequest, PickRequest, PromptPreview, ProviderRequest, ProviderView,
+    SavedAgentRequest, SayRequest, SessionView, Update,
 };
 
 use guard::Guard;

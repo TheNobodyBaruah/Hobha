@@ -24,7 +24,7 @@ fn prd_10_the_typescript_types_are_written() {
     PickRequest::export_all(&config).unwrap();
     Setting::export_all(&config).unwrap();
     AppChoices::export_all(&config).unwrap();
-    SessionView::export_all(&config).unwrap();
+    LibraryPage::export_all(&config).unwrap();
     Update::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }

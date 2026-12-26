@@ -1,10 +1,14 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use hobha_domain::{Event, Session, SessionId, SessionKind, SessionStatus, UNFINISHED};
+use hobha_domain::{
+    Event, EventPayload, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
+};
 use hobha_store::{
-    AppSettings, EventStore, NewSession, SavedAgent, SavedItems, SavedProvider, StoreError,
+    AppSettings, EventStore, Found, NewSession, SavedAgent, SavedItems, SavedProvider, Search,
+    StoreError,
 };
 use uuid::Uuid;
 
@@ -96,6 +100,63 @@ impl EventStore for MemoryStore {
             .collect();
         found.sort_by_key(|saved| (saved.setup.at, saved.setup.id.0));
         Ok(found.iter().map(|saved| saved.setup.id).collect())
+    }
+
+    async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
+        let words: Vec<String> = search
+            .words
+            .iter()
+            .map(|word| word.to_lowercase())
+            .collect();
+        let has_all = |text: &str| {
+            let text = text.to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        };
+        let message = |saved: &Saved| {
+            let mut events = saved.events.iter().filter(|_| !words.is_empty());
+            let found = events.find(|event| {
+                matches!(&event.payload, EventPayload::MessageCommitted { text, .. } if has_all(text))
+            });
+            found.map(|event| event.seq)
+        };
+        let place = |saved: &Saved| (saved.setup.at, saved.setup.id.0);
+
+        let saved = self.saved.lock().unwrap();
+        let older_than = match search.older_than {
+            Some(id) => match saved.get(&id) {
+                Some(last) => Some(place(last)),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let mut found: Vec<&Saved> = saved
+            .values()
+            .filter(|saved| older_than.is_none_or(|last| place(saved) < last))
+            .filter(|saved| {
+                search
+                    .status
+                    .is_none_or(|status| saved.session.status == status)
+            })
+            .filter(|saved| has_all(&saved.setup.topic) || message(saved).is_some())
+            .collect();
+        found.sort_by_key(|saved| Reverse(place(saved)));
+        let found = found.into_iter().take(search.most as usize);
+        Ok(found
+            .map(|saved| Found {
+                id: saved.setup.id,
+                message: message(saved),
+            })
+            .collect())
+    }
+
+    async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
+        let mut saved = self.saved.lock().unwrap();
+        let found = saved.get(&id).ok_or(StoreError::NotFound)?;
+        if UNFINISHED.contains(&found.session.status) {
+            return Err(StoreError::StillRunning);
+        }
+        saved.retain(|_, other| other.setup.id != id && other.setup.parent != Some(id));
+        Ok(())
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {
