@@ -473,9 +473,15 @@ async fn ctx_04_fifty_turns_over_ten_megabytes_never_exceed_a_limit() {
             reasoning: Some(json!("kept ".repeat(300))),
             ..MockReply::says(&long)
         };
+        // Each says something new at its end, or a summary would only repeat the one before.
+        let replies: Vec<_> = (0..200)
+            .map(|number| MockReply {
+                text: format!("{long}Point {number}."),
+                ..reply.clone()
+            })
+            .collect();
         let windows = [4_096, 8_000, 1_000_000];
-        let mocks =
-            windows.map(|size| MockProvider::new(vec![reply.clone(); 200]).with_window(size));
+        let mocks = windows.map(|size| MockProvider::new(replies.clone()).with_window(size));
         let options = Options {
             documents: store.clone(),
             ..options(

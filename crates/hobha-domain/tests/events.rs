@@ -311,6 +311,9 @@ fn hist_01_events_from_before_m1_4_can_still_be_read() {
     for old in [
         json!({ "kind": "SessionPaused", "payload": { "interrupted": true } }),
         json!({ "kind": "TurnCancelled", "payload": { "agent": id, "turn": 5 } }),
+        // Before M5.2, messages had no sources.
+        json!({ "kind": "MessageCommitted", "payload": {
+            "author": "user", "text": "Hello", "to": null, "replying_to": null, "cut_off": false } }),
     ] {
         serde_json::from_value::<EventPayload>(old).unwrap();
     }

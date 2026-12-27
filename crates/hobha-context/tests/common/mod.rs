@@ -157,7 +157,8 @@ impl Table {
     pub fn is_summarised(&mut self, text: &str) -> usize {
         let mut steps = 0;
         while let Some(task) = self.next_summary() {
-            let text = task.read(text).unwrap();
+            let new = format!("{text} Up to {}.", task.up_to.0); // a repeated one is of no use
+            let text = task.read(&new).unwrap();
             self.add(EventPayload::SummaryCreated {
                 up_to: task.up_to,
                 text,

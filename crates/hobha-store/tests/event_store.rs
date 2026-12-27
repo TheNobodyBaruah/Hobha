@@ -869,6 +869,17 @@ async fn a_server_that_never_answers_is_given_up_on() {
     assert!(started.elapsed().as_secs() < 10);
 }
 
+/// A user who comes from M5.1 has no choice about summaries yet.
+#[test]
+fn ctx_03_choices_from_before_m5_2_can_still_be_read() {
+    let old = serde_json::json!({ "user_name": "Asha", "confirm_stop": false, "look": "flat", "quality": "low",
+        "movement": "less", "room": "horror" });
+    let read: AppSettings = serde_json::from_value(old).unwrap();
+    assert_eq!(read.user_name.as_deref(), Some("Asha"));
+    assert_eq!(read.room, RoomTheme::Horror);
+    assert_eq!(read.summary_model, None);
+}
+
 async fn ctx_01_a_document_says_how_long_it_is_and_gives_its_whole_text(store: Store) {
     let document = |name: &str, pages: &[Option<u32>], text: &str| NewDocument {
         id: uuid::Uuid::new_v4(),

@@ -46,6 +46,10 @@ Newest first. Each entry says what was decided and why.
 - **One summary serves everyone.** The next agent may have one message more than the one it was made for. It still takes that
   summary, as long as a fifth of its room stays free. At first Hobha asked for more free room, and a test showed that
   three agents then caused a new summary before every turn.
+- **A summary never loses what is new.** Models write the old part first. In a trial, an answer was too long, Hobha cut its
+  end, and the second summary was the same as the first. Now the first sentences go instead. A summary that adds
+  nothing counts as failed, and then the chat says so. How many words Hobha asks for depends on the language, because
+  a Hindi or Russian word has more tokens than an English one.
 
 **Smaller things**
 

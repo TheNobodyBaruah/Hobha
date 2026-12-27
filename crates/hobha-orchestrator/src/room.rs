@@ -229,7 +229,7 @@ impl Actor {
             Err(error) => Err(error.to_string()),
             Ok(answer) => task
                 .read(&answer)
-                .ok_or_else(|| "the model gave no answer".to_owned()),
+                .ok_or_else(|| "the model wrote nothing new".to_owned()),
         };
         let payload = match answer {
             Ok(text) => EventPayload::SummaryCreated {

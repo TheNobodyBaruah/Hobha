@@ -154,7 +154,9 @@ fn talkative() -> MockProvider {
 }
 
 fn writes(text: &str) -> MockProvider {
-    MockProvider::new(always(&MockReply::says(text))).with_cost(5)
+    // Each one is new, or it would be of no use.
+    let replies = (1..=500).map(|number| MockReply::says(&format!("{text} Part {number}.")));
+    MockProvider::new(replies.collect::<Vec<_>>()).with_cost(5)
 }
 
 fn summaries(events: &[Event]) -> Vec<&str> {
@@ -199,7 +201,11 @@ async fn ctx_03_a_model_sums_up_what_does_not_fit_any_more() {
     let events = long.table.events().await;
     let written = summaries(&events);
     assert!((2..20).contains(&written.len()), "{}", written.len());
-    assert!(written.iter().all(|text| *text == "They praised tea."));
+    assert!(
+        written
+            .iter()
+            .all(|text| text.starts_with("They praised tea."))
+    );
     assert_eq!(left_out(&events), []);
     // Nothing is deleted.
     assert_eq!(long.table.thread().await.len(), 60);

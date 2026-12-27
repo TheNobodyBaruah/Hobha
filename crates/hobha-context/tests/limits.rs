@@ -81,7 +81,7 @@ fn ctx_03_nothing_is_left_out_while_it_fits() {
 #[test]
 fn ctx_03_a_summary_takes_the_place_of_the_older_messages() {
     let mut table = small(4_000);
-    for number in 0..40 {
+    for number in 0..80 {
         table.says(Author::Agent(RIYA), None, &talk(number));
         table.is_summarised("They\ncompared teas.");
     }
@@ -90,7 +90,7 @@ fn ctx_03_a_summary_takes_the_place_of_the_older_messages() {
     // A model wrote it, so it is marked like everything that was said (SEC-03).
     assert!(text.contains("\n> They\n> compared teas."));
     assert!(!text.contains("Point 0."));
-    assert!(text.contains("Point 39."));
+    assert!(text.contains("Point 79."));
     // Not one after every message.
     let summaries = table.events.iter();
     let summaries = summaries
@@ -143,7 +143,9 @@ fn ctx_03_one_summary_serves_everyone() {
         for number in 0..150 {
             let agent = [SAM, RIYA, TOM][number % 3];
             while let Some(task) = table.next_summary_for(agent) {
-                let text = task.read(&"Tea is calm. ".repeat(500)).unwrap();
+                let text = task
+                    .read(&format!("{}Up to {number}.", "Tea is calm. ".repeat(500)))
+                    .unwrap();
                 let up_to = task.up_to;
                 table.add(EventPayload::SummaryCreated { up_to, text });
                 made.push(number);
@@ -170,18 +172,95 @@ fn thk_03_a_summary_is_made_without_thoughts() {
     assert!(!format!("{task:?}").contains("SECRET"));
 }
 
+/// Models write the old part first and the new part last. If the end were cut, the new messages would be lost.
 #[test]
-fn ctx_03_a_summary_that_is_too_long_is_cut_after_a_sentence() {
+fn ctx_03_a_summary_that_is_too_long_keeps_what_is_new() {
     let mut table = small(2_000);
     for number in 0..20 {
         table.says(Author::Agent(RIYA), None, &talk(number));
     }
     let task = table.next_summary().unwrap();
-    let long = task.read(&"Tea is calm. ".repeat(500)).unwrap();
-    assert!(long.ends_with("calm."), "{long}");
-    assert!(tokens(&long) < 300);
+    let old = "They like tea. ".repeat(500);
+    let long = task
+        .read(&format!("{old}It costs 3.5 euros. At last, Tom left."))
+        .unwrap();
+    assert!(long.starts_with("… They like"), "{long}");
+    assert!(
+        long.ends_with("It costs 3.5 euros. At last, Tom left."),
+        "{long}"
+    );
+    assert!(tokens(&long) < 350);
     assert_eq!(task.read(" Short. ").as_deref(), Some("Short."));
     assert_eq!(task.read(" \n"), None);
+    let endless = task.read(&"tea ".repeat(5_000)).unwrap();
+    assert!(endless.ends_with("tea …") && tokens(&endless) < 350);
+    let chinese = task
+        .read(&format!("{}汤姆走了。", "他们喜欢茶。".repeat(500)))
+        .unwrap();
+    assert!(
+        chinese.starts_with("… 他们") && chinese.ends_with("汤姆走了。"),
+        "{chinese}"
+    );
+}
+
+/// Llama 3.2 did this in M5.2. Then the user has to hear that there is no summary of the new messages.
+#[test]
+fn ctx_03_a_summary_that_adds_nothing_is_of_no_use() {
+    let mut table = small(2_000);
+    let first = "They like tea.  Riya wants green tea.";
+    for number in 0..200 {
+        table.says(Author::Agent(RIYA), None, &talk(number));
+        let Some(task) = table.next_summary() else {
+            continue;
+        };
+        if table.all_text(SAM).contains("Riya wants") {
+            assert_eq!(task.read("They like tea.\nRiya wants green tea."), None);
+            assert_eq!(task.read("They like tea."), None);
+            assert!(
+                task.read("They like tea. Riya wants green tea. Tom left.")
+                    .is_some()
+            );
+            return;
+        }
+        let (up_to, text) = (task.up_to, task.read(first).unwrap());
+        table.add(EventPayload::SummaryCreated { up_to, text });
+    }
+    panic!("there was no second summary");
+}
+
+/// A model that does as it is told stays under what fits, in every language.
+#[test]
+fn ctx_03_the_number_of_words_depends_on_the_language() {
+    let words = |text: &str| {
+        let mut table = small(8_000);
+        for _ in 0..400 {
+            table.says(Author::Agent(RIYA), None, text);
+        }
+        let task = table.next_summary().unwrap();
+        let asked = task.messages[1]
+            .text
+            .split("at most ")
+            .last()
+            .unwrap()
+            .to_owned();
+        let number: usize = asked.split(' ').next().unwrap().parse().unwrap();
+        let all = text.split_whitespace().cycle().take(number);
+        let answer = all.collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            task.read(&answer).as_deref(),
+            Some(answer.trim()),
+            "{number} words fit"
+        );
+        number
+    };
+    let english =
+        words("Attention mechanisms leverage the ability to attend to relative positions.");
+    let hindi = words("मुझे चाय बहुत पसंद है क्योंकि वह शांत और गरम होती है।");
+    let russian = words("Механизмы внимания используют относительные позиции последовательности.");
+    assert!(
+        english > hindi && english > russian && hindi > 50,
+        "{english} {hindi} {russian}"
+    );
 }
 
 /// The owner's decision: if no summary can be made, the conversation goes on without the oldest messages.
