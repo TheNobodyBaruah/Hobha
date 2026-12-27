@@ -94,6 +94,7 @@ async fn sec_02_another_web_page_is_refused() {
             // Everything is there, so only the origin can be the reason to refuse it.
             let request = request.json(&json!({
                 "user_name": "Mallory", "confirm_stop": false, "look": "flat", "quality": "low", "movement": "less",
+                "room": "horror",
             }));
             let refused = request.header(ORIGIN, origin).send().await.unwrap();
             assert!(!allows_anybody(refused.headers()), "{origin}");
@@ -102,7 +103,7 @@ async fn sec_02_another_web_page_is_refused() {
         }
     }
     let settings = api.get("/api/settings").await;
-    let untouched = r#"{"user_name":null,"confirm_stop":true,"look":"usual","quality":"high","movement":"system"}"#;
+    let untouched = r#"{"user_name":null,"confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple"}"#;
     assert_eq!(settings.text().await.unwrap(), untouched);
 }
 

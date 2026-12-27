@@ -15,7 +15,9 @@ const room = vi.hoisted(() => ({
   played: [] as unknown[],
   did: [] as string[],
   pick: (_id: string) => {},
-  options: null as null | { onslow: () => void; calm: () => boolean; quality: string },
+  options: null as null | { onslow: () => void; calm: () => boolean; quality: string; theme: string; view: unknown },
+  /** Where the user has put the camera. */
+  view: null as unknown,
 }))
 vi.mock('./stage/stage', () => ({
   Stage: class Stage {
@@ -34,6 +36,7 @@ vi.mock('./stage/stage', () => ({
     }
     focus = (id: string) => room.did.push(`focus ${id}`)
     reset = () => room.did.push('reset')
+    view = () => room.view
     dispose = () => room.did.push('dispose')
   },
 }))
@@ -91,7 +94,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', ...more })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
 
 beforeEach(() => {
@@ -99,7 +102,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) // nothing has a size here
   // The first look of the stage depends on the system, but the tests may not.
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
-  Object.assign(room, { works: true, shown: [], played: [], did: [] })
+  Object.assign(room, { works: true, view: null, shown: [], played: [], did: [] })
   answers = {
     'GET /api/settings': () => chosen(),
     'GET /api/providers': () => [nvidia],
@@ -826,6 +829,23 @@ test('stg-07 ui-07 quality and less movement are settings, and count in the conv
   await vi.waitFor(() => expect(room.shown).toHaveLength(2))
   expect(room.options!.quality).toBe('low')
   expect(room.options!.calm()).toBe(true)
+})
+
+test('stg-10 the room is a choice for the whole app, and the camera stays where the user left it', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', room: 'sci_fi' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options).toMatchObject({ theme: 'sci_fi', view: null })
+  room.view = { camera: [1, 2, 3], target: [0, 1, 0] }
+  press('Settings')
+  await see('Key saved')
+  await see('a window onto the stars')
+  choose('Room around the table', 'horror')
+  await see('without blood')
+  expect(saves()).toEqual([chosen({ look: '3d', room: 'horror' })])
+  press('Conversation')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect(room.options).toMatchObject({ theme: 'horror', view: room.view })
 })
 
 test('ui-07 without a choice, the computer decides about movement', async () => {

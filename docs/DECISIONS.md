@@ -2,6 +2,71 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Themes for the room (M4.7)
+
+**The owner's decisions**
+
+- **Four rooms: Simple, Living room, Sci-fi and Horror** (STG-10). A new installation starts with the simple one, which
+  looks as before.
+- **Furniture that is in the way is hidden:** while the camera is inside of it, or while it stands between the camera and
+  someone at the table.
+- **Only walls and corners are dark.** The table has the same light in every room, so that nobody disappears.
+- **The flat view stays as it is,** because its job is to be clear and fast.
+- Horror is spooky, but without blood, sudden scares or flashing light.
+
+**How it works**
+
+- **A theme is one description** (`theme.ts`): the colours, the light, and a function that puts the furniture into the room
+  (`rooms/`). Seats, the shape of the table and the limits of the camera are not part of it.
+- **Everything is simple shapes in code,** joined into 20 to 30 pieces for each room. There are no new packages. The
+  only picture file is the drawing below. It comes with the app, so the content security policy stays as strict as it is.
+- **What hangs on a wall is at most 0.8 m deep.** The camera always stays that far away from the walls, so these things can
+  never be in its way. Only what stands free has to be hidden at times.
+- **Lamps, candles and screens are bright colours and not real lights.** Real ones would cost speed for every dot, and
+  would make the creatures look different in each room.
+- **One moon and one sun** (owner's decision): only one window in Horror shows the moon, and only one in the living room
+  the evening sun.
+- **The owner's own drawing hangs in the living room** (`assets/pictures/sketch.jpg`, read by `pictures.ts`), as they
+  wished. It is the only picture file on the stage. The file is a smaller copy of the scan, in which a name and the marks
+  of four brands are painted over (STG-15). The stage reads it before it opens, and only for this room. If it cannot be
+  read, the frame holds an empty paper.
+- **In Horror hangs a ghostly lady** with long hair and glasses, cut out of flat shapes in code (`rooms/portraits.ts`).
+  She is made up: the repository is public, so it shows no real person without their consent. No photo is in the
+  repository.
+- **Nothing in the rooms moves.** So nothing has to be drawn during a pause, and "less movement" stays true.
+- **Furniture throws no shadow,** because shadows are drawn only around the table.
+- **The choice is on the Settings page,** and is saved with the others (`room`), so there is no migration. Older settings
+  get the simple room.
+- **The conversation in the window remembers its camera,** until another one takes its place or the page is loaded again.
+  The room is opened again after a look at the settings, and showed the whole table then. Now the camera also stays
+  where it was after another quality, which M4.6 did not do.
+
+**Tests for each room:** at most 40,000 triangles, everything inside of the room and away from the seats, nothing hidden in
+the first view and in the close-ups, and the same light as in the simple room.
+
+- **Every creature stands out from floor, carpet and walls.** The test compares their main colours with the numbers of
+  Oklab, where black and white are 1 apart: at least 0.11. The simple room is not tested for this. Its carpet is only
+  0.05 away from Pebblepuff, but the owner has approved that room, and the dark outlines help.
+
+**Measured in the real window on Windows,** with all eleven figures, integrated graphics, and without the usual limit of 60
+pictures per second:
+
+| Pictures per second, High | Simple | Living room | Sci-fi | Horror |
+|---|---|---|---|---|
+| 1072 x 815 on the page | 335 | 286 and 302 | 291 | 298 |
+| 1642 x 1012 | 243 | 213 | 217 | 220 |
+
+- The furniture costs 9 to 15% of the speed. Horror on Low reached 578 in the large size.
+- A room was open again after 0.2 to 0.3 seconds, and the camera was where it had been. The content security policy blocked
+  nothing, and nothing was drawn during a pause. **Not tried:** a computer that is really slow, a Mac, and a normal Linux
+  computer.
+
+**The chat lost the newest words when it got narrower** (UI-02). The same text then needs more lines, so the end moves away,
+and Hobha took that for the user scrolling up. In a hidden browser that happened in 30 of 30 tries when the chat was dragged
+narrower, and in none of 30 after the repair. Now only a move upwards in a list that kept its size counts
+(`follow.svelte.ts`). The thoughts use the same code. A narrow window hides the chat while it shows the stage, and the
+browser then forgets where the list was. Now whoever was reading finds the same place again.
+
 ## 2026-12-27: Quality settings and the simple view (M4.6)
 
 **The owner's decisions**

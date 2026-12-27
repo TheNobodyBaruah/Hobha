@@ -1,7 +1,15 @@
 // The drawn look of everything on the stage (STG-13): light falls in three steps, not smoothly, and
 // dark lines go around every shape.
 
-import { DataTexture, MeshToonMaterial, NearestFilter, RedFormat, type ColorRepresentation, type Material } from 'three'
+import {
+  DataTexture,
+  MeshBasicMaterial,
+  MeshToonMaterial,
+  NearestFilter,
+  RedFormat,
+  type ColorRepresentation,
+  type Material,
+} from 'three'
 
 const steps = new DataTexture(new Uint8Array([110, 190, 255]), 3, 1, RedFormat)
 steps.minFilter = steps.magFilter = NearestFilter
@@ -20,3 +28,6 @@ export function withoutOutline<M extends Material>(material: M): M {
   material.userData.outlineParameters = { visible: false }
   return material
 }
+
+/** For flames, screens and the sky behind a window. It is as bright as its colour, and lights nothing else. */
+export const bright = withoutOutline(new MeshBasicMaterial({ vertexColors: true }))

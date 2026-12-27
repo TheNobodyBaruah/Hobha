@@ -167,11 +167,16 @@ async fn prd_10_mistakes_in_a_request_are_not_repeated() {
 }
 
 #[tokio::test]
-async fn stg_07_stg_08_ui_07_how_the_stage_looks_is_remembered() {
+async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     let (api, _) = Api::new(says("Tea")).await;
-    for (look, quality, movement) in [("3d", "low", "less"), ("flat", "medium", "system")] {
+    for (look, quality, movement, room) in [
+        ("3d", "low", "less", "living_room"),
+        ("flat", "medium", "system", "sci_fi"),
+        ("3d", "high", "system", "horror"),
+    ] {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
+            "room": room,
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
         let answer = request.send().await.unwrap();
@@ -186,6 +191,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let mut all = json!({
         "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
+        "room": "simple",
     });
     let save = |choices: &Value| {
         let request = api.request(Method::PUT, "/api/settings");
@@ -197,7 +203,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     assert!(!choices.confirm_stop);
     // Leaving one out would change it without anybody noticing.
     all["user_name"] = json!("Mina");
-    for name in ["confirm_stop", "look", "quality", "movement"] {
+    for name in ["confirm_stop", "look", "quality", "movement", "room"] {
         let mut half = all.clone();
         half.as_object_mut().unwrap().remove(name);
         problem(save(&half).await.unwrap(), StatusCode::BAD_REQUEST).await;

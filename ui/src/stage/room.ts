@@ -11,12 +11,13 @@ import {
   PlaneGeometry,
   type BufferGeometry,
 } from 'three'
+import { Furniture, WALLS } from './furniture'
 import type { Place } from './seats'
 import type { Theme } from './theme'
 import { toon, withoutOutline } from './toon'
 import { ROOM } from './view'
 
-export function room(theme: Theme): { group: Group; background: Color } {
+export function room(theme: Theme): { group: Group; background: Color; furniture: Furniture } {
   const group = new Group()
   const { width, depth, height } = ROOM
   const add = (geometry: BufferGeometry, material: ReturnType<typeof toon>, y: number) => {
@@ -32,12 +33,8 @@ export function room(theme: Theme): { group: Group; background: Color } {
   const carpet = add(new CircleGeometry(1, 64), withoutOutline(toon(theme.carpet)), 0.01)
   carpet.rotation.x = -Math.PI / 2
   carpet.scale.set(6.6, 4.8, 1)
-  for (const [turn, long, away] of [
-    [0, width, depth / 2],
-    [Math.PI, width, depth / 2],
-    [Math.PI / 2, depth, width / 2],
-    [-Math.PI / 2, depth, width / 2],
-  ] as const) {
+  for (const { turn, away } of Object.values(WALLS)) {
+    const long = away === depth / 2 ? width : depth
     for (const [high, colour, nearer] of [
       [height, theme.wall, 0],
       [0.7, theme.skirting, 0.03],
@@ -65,7 +62,10 @@ export function room(theme: Theme): { group: Group; background: Color } {
   sun.shadow.normalBias = 0.03
   Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 25 })
   group.add(sun)
-  return { group, background: new Color(theme.wall) }
+  const furniture = new Furniture()
+  theme.furnish?.(furniture)
+  group.add(furniture.finish().group)
+  return { group, background: new Color(theme.wall), furniture }
 }
 
 /** Without a back, so that tails and wings have room (STG-03). */

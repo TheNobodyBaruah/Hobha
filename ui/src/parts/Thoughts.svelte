@@ -1,6 +1,7 @@
 <!-- What the agents thought, turn by turn (THK-01, THK-02). Only the user sees this. -->
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'
+  import { Follow } from '../follow.svelte'
   import type { Talk } from '../talk.svelte'
   import { THOUGHTS } from '../words'
   import Creature from './Creature.svelte'
@@ -12,9 +13,8 @@
   let { talk, onclose }: Props = $props()
 
   let only = $state<AgentId | null>(null)
-  let list = $state<HTMLElement>()
   let close = $state<HTMLButtonElement>()
-  let atEnd = $state(true)
+  const follow = new Follow()
 
   const agents = $derived(talk.session?.agents ?? [])
   const wanted = (agent: AgentId) => only === null || only === agent
@@ -26,11 +26,8 @@
   // Follows the newest thoughts, unless the user has scrolled up to read.
   $effect(() => {
     void [shown.length, live?.thought]
-    if (list && atEnd) list.scrollTop = list.scrollHeight
+    follow.keepUp()
   })
-  const scrolled = () => {
-    if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
-  }
   function key(event: KeyboardEvent) {
     if (event.key !== 'Escape') return
     event.stopPropagation()
@@ -73,7 +70,7 @@
   </details>
   <!-- It can be scrolled with the keyboard only if it can be reached with it. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <ol bind:this={list} onscroll={scrolled} tabindex="0" aria-label="Thoughts, oldest first">
+  <ol {@attach follow.on} tabindex="0" aria-label="Thoughts, oldest first">
     {#each shown as { turn, number, agent, kind, text } (turn)}
       {@render entry(agent, number, THOUGHTS[kind], text)}
     {/each}
