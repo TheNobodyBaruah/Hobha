@@ -32,10 +32,11 @@ test('conv-02 a template never replaces terms that the user wrote', () => {
 
 test('agt-03 ten agents have ten avatars, also when saved agents share one', () => {
   const draft = newDraft()
-  const saved = { name: 'Sam', avatar: 'dewdrop', system_prompt: '', provider: null, model: '', thinking: 'high' } as const
+  const saved = { name: 'Sam', avatar: 'dewdrop', system_prompt: '', provider: null, model: '', thinking: 'high', reads_at_most: 9000 } as const
   while (draft.agents.length < 10) addAgent(draft, saved)
   expect(new Set(draft.agents.map((agent) => agent.avatar))).toEqual(new Set(AVATARS))
   expect(draft.agents.at(-1)!.thinking, 'a saved agent keeps its setting').toBe('high')
+  expect(draft.agents.at(-1)!.reads_at_most).toBe(9000)
 })
 
 test('m2.3 a deleted provider is replaced by one that exists', () => {
@@ -45,6 +46,17 @@ test('m2.3 a deleted provider is replaced by one that exists', () => {
   const mine = { id: 'mine', kind: 'nvidia', label: 'N', address: '', has_key: true } as const
   fixProviders(draft, [mine])
   expect(request(draft).agents.map((agent) => agent.provider)).toEqual(['mine', 'mine'])
+})
+
+test('ctx-04 an agent reads a sensible number of tokens, or the usual one', () => {
+  const draft = complete()
+  expect(request(draft).agents[0]!.reads_at_most).toBeNull()
+  for (const wrong of [0, 1999, 2000.5, 1_000_001]) {
+    draft.agents[0]!.reads_at_most = wrong
+    expect(toRequest(draft, now)).toContain('between 2,000 and')
+  }
+  draft.agents[0]!.reads_at_most = 2000
+  expect(request(draft).agents[0]!.reads_at_most).toBe(2000)
 })
 
 test('run-07 a clock time that has passed today means tomorrow', () => {

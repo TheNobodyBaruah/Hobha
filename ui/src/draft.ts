@@ -10,6 +10,9 @@ import type { Settings } from './generated/Settings'
 import type { TimeLimit } from './generated/TimeLimit'
 
 export const MOST_AGENTS = 10
+/** How many tokens an agent may read in one turn (CTX-04). */
+export const LEAST_READ = 2_000
+export const MOST_READ = 1_000_000
 
 /** In the order of PRD section 7.8. TypeScript complains if one is missing. */
 const NAMES: Record<Avatar, string> = {
@@ -136,8 +139,9 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     provider: last?.provider ?? null,
     model: last?.model ?? '',
     thinking: 'default' as const,
+    reads_at_most: null,
   }
-  const { name, system_prompt, provider, model, thinking, avatar } = saved ?? blank
+  const { name, system_prompt, provider, model, thinking, reads_at_most, avatar } = saved ?? blank
   draft.agents.push({
     form: ++forms,
     name,
@@ -145,6 +149,7 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     provider,
     model,
     thinking,
+    reads_at_most,
     avatar: free.includes(avatar) ? avatar : free[0]!, // AGT-03
   })
 }
@@ -241,6 +246,10 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
     if (agent.name.trim() === '') return `${who} needs a name.`
     if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
     if (agent.model.trim() === '') return `${who} needs a model.`
+    const reads = agent.reads_at_most
+    if (reads !== null && !(Number.isInteger(reads) && reads >= LEAST_READ && reads <= MOST_READ)) {
+      return `${who} can read between 2,000 and 1,000,000 tokens. Leave it empty for the usual number.`
+    }
   }
   if (reading(draft.files)) return 'Hobha is still reading your files. Wait a moment, or remove them.'
   if (draft.files.some((file) => file.problem)) return 'One of your files cannot be used. Remove it first.'

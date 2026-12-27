@@ -90,8 +90,8 @@
 <h2>Files ({usable(files).length} of {MOST_FILES})</h2>
 <section class="card">
   <p class="soft">
-    PDF, DOCX, HTML, Markdown or text, each up to 50 MB. Hobha reads them on this computer. The agents cannot use them
-    yet: that comes in the next version. You can already search in them here.
+    PDF, DOCX, HTML, Markdown or text, each up to 50 MB. Every agent gets small files whole. From larger ones, it gets
+    the places that fit the talk, new ones before each turn. What an agent reads is sent to its provider.
   </p>
   {#if files.length > 0}
     <ul>

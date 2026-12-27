@@ -1,7 +1,7 @@
 <!-- What an agent is: used for new conversations and for saved agents (AGT-01). -->
 <script lang="ts">
   import type { Api } from '../api'
-  import { AVATARS, avatarName } from '../draft'
+  import { AVATARS, LEAST_READ, MOST_READ, avatarName } from '../draft'
   import type { Avatar } from '../generated/Avatar'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgentRequest } from '../generated/SavedAgentRequest'
@@ -90,6 +90,21 @@
   </label>
   <p class="soft" role="status">{note}</p>
 </div>
+<label class="field">
+  Reads at most, in tokens
+  <input
+    type="number"
+    min={LEAST_READ}
+    max={MOST_READ}
+    step="1"
+    bind:value={agent.reads_at_most}
+    placeholder="32000, or less if the model cannot read that much"
+  />
+  <span class="soft">
+    A token is a short piece of a word, and 32,000 are about 50 pages. More lets the agent read more of the talk and of
+    the files in each turn, but each turn costs more.
+  </span>
+</label>
 <label class="field">
   Who it is
   <textarea bind:value={agent.system_prompt} placeholder="You are Sam, a calm tea farmer who loves small rituals."></textarea>

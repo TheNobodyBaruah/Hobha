@@ -56,6 +56,18 @@
 
   const load = async () => {
     providers = await api.providers()
+    if (!providers.some((provider) => provider.id === writer.provider)) writer.provider = null
+  }
+
+  // Who writes summaries (CTX-03).
+  // svelte-ignore state_referenced_locally
+  let writer = $state({ provider: choices.now.summary_model?.provider ?? null, model: choices.now.summary_model?.model ?? '' })
+  let writerSaved = $state(false)
+  async function saveWriter(event: SubmitEvent) {
+    event.preventDefault()
+    const { provider, model } = writer
+    const summary_model = provider && model.trim() ? { provider, model: model.trim() } : null
+    writerSaved = await attempt(() => choices.save({ summary_model }))
   }
 
   async function saveName(event: SubmitEvent) {
@@ -234,6 +246,33 @@
     </label>
   </section>
 
+  <form class="card" onsubmit={saveWriter} oninput={() => (writerSaved = false)}>
+    <h2>Summaries</h2>
+    <p class="soft">
+      When a conversation gets too long for an agent, a model sums up the older messages for it. You still see all of
+      them. This costs a little, and counts towards the cost limit.
+    </p>
+    <div class="pair">
+      <label class="field">
+        Who writes them
+        <select bind:value={writer.provider}>
+          <option value={null}>The cheapest model in the conversation</option>
+          {#each providers as provider (provider.id)}<option value={provider.id}>{provider.label}</option>{/each}
+        </select>
+      </label>
+      {#if writer.provider}
+        <label class="field">
+          Its model
+          <input bind:value={writer.model} required placeholder="qwen3:4b" spellcheck="false" />
+        </label>
+      {/if}
+    </div>
+    <div class="row">
+      <button disabled={busy}>Save</button>
+      <span class="soft" role="status">{writerSaved ? 'Saved. It counts from the next Start or Continue.' : ''}</span>
+    </div>
+  </form>
+
   <section class="card">
     <h2>Stage</h2>
     <label class="field">
@@ -266,7 +305,7 @@
     <h2>Where your words go</h2>
     <p>
       Hobha collects nothing about you. Conversations are saved on this computer, and are sent only to the providers of
-      the agents that take part in them.
+      the agents that take part in them, and to the one that you chose for summaries.
     </p>
   </section>
 </div>

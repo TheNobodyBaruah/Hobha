@@ -28,7 +28,15 @@
   }
 
   const add = () =>
-    (form = { name: '', avatar: 'emberling', system_prompt: '', provider: providers[0]?.id ?? null, model: '', thinking: 'default' })
+    (form = {
+      name: '',
+      avatar: 'emberling',
+      system_prompt: '',
+      provider: providers[0]?.id ?? null,
+      model: '',
+      thinking: 'default',
+      reads_at_most: null,
+    })
 
   function save(event: SubmitEvent) {
     event.preventDefault()
