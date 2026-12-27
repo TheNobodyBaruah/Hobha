@@ -39,6 +39,19 @@ the first view and in the close-ups, and the same light as in the simple room.
   Oklab, where black and white are 1 apart: at least 0.11. The simple room is not tested for this. Its carpet is only
   0.05 away from Pebblepuff, but the owner has approved that room, and the dark outlines help.
 
+**Measured in the real window on Windows,** with all eleven figures, integrated graphics, and without the usual limit of 60
+pictures per second:
+
+| Pictures per second, High | Simple | Living room | Sci-fi | Horror |
+|---|---|---|---|---|
+| 1072 x 815 on the page | 335 | 286 and 302 | 291 | 298 |
+| 1642 x 1012 | 243 | 213 | 217 | 220 |
+
+- The furniture costs 9 to 15% of the speed. Horror on Low reached 578 in the large size.
+- A room was open again after 0.2 to 0.3 seconds, and the camera was where it had been. The content security policy blocked
+  nothing, and nothing was drawn during a pause. **Not tried:** a computer that is really slow, a Mac, and a normal Linux
+  computer.
+
 **The chat lost the newest words when it got narrower** (UI-02). The same text then needs more lines, so the end moves away,
 and Hobha took that for the user scrolling up. In a hidden browser that happened in 30 of 30 tries when the chat was dragged
 narrower, and in none of 30 after the repair. Now only a move upwards in a list that kept its size counts
