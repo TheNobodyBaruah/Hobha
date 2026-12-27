@@ -28,8 +28,9 @@ Newest first. Each entry says what was decided and why.
 - **Furniture throws no shadow,** because shadows are drawn only around the table.
 - **The choice is on the Settings page,** and is saved with the others (`room`), so there is no migration. Older settings
   get the simple room.
-- **The conversation remembers its camera** until Hobha is closed. The page opens the room again after a look at the
-  settings, and the camera showed the whole table then. That is also better than what M4.6 did after another quality.
+- **The conversation in the window remembers its camera,** until another one takes its place or the page is loaded again.
+  The room is opened again after a look at the settings, and showed the whole table then. Now the camera also stays
+  where it was after another quality, which M4.6 did not do.
 
 **Tests for each room:** at most 40,000 triangles, everything inside of the room and away from the seats, nothing hidden in
 the first view and in the close-ups, and the same light as in the simple room.
@@ -41,7 +42,8 @@ the first view and in the close-ups, and the same light as in the simple room.
 **The chat lost the newest words when it got narrower** (UI-02). The same text then needs more lines, so the end moves away,
 and Hobha took that for the user scrolling up. In a hidden browser that happened in 30 of 30 tries when the chat was dragged
 narrower, and in none of 30 after the repair. Now only a move upwards in a list that kept its size counts
-(`follow.svelte.ts`). The thoughts use the same code.
+(`follow.svelte.ts`). The thoughts use the same code. A narrow window hides the chat while it shows the stage, and the
+browser then forgets where the list was. Now whoever was reading finds the same place again.
 
 ## 2026-12-27: Quality settings and the simple view (M4.6)
 

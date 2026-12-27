@@ -100,6 +100,46 @@ test('ui-02 a word that arrives while the user scrolls up does not pull them bac
   expect(follow.atEnd).toBe(false)
 })
 
+/** A narrow window shows either the chat or the stage (UI-06). What is hidden has no size. */
+function hide({ element, size }: ReturnType<typeof list>) {
+  const before = { ...size }
+  Object.assign(size, { scrollHeight: 0, clientHeight: 0, clientWidth: 0 })
+  element.scrollTop = 0
+  resized()
+  return (more: number) => {
+    Object.assign(size, before, { scrollHeight: before.scrollHeight + more }) // but the browser has forgotten the place
+  }
+}
+
+test('ui-06 who reads something older finds the same place after a look at the stage', () => {
+  const chat = list(1000)
+  const follow = new Follow()
+  follow.on(chat.element)
+  follow.keepUp()
+  chat.scroll(500)
+  const show = hide(chat)
+  follow.keepUp() // words arrive meanwhile
+  show(300)
+  chat.scroll()
+  resized()
+  expect(follow.atEnd).toBe(false)
+  expect(chat.element.scrollTop).toBe(500)
+})
+
+test('ui-06 who was at the end is at the new end after a look at the stage', () => {
+  const chat = list(1000)
+  const follow = new Follow()
+  follow.on(chat.element)
+  follow.keepUp()
+  const show = hide(chat)
+  follow.keepUp()
+  show(300)
+  chat.scroll()
+  resized()
+  expect(follow.atEnd).toBe(true)
+  expect(chat.element.scrollTop).toBe(1200)
+})
+
 test('ui-02 a list that is gone is not watched any more', () => {
   const { element, scroll } = list(1000)
   const follow = new Follow()

@@ -10,6 +10,7 @@ export class Follow {
   /** Where the list was, and how large, when it was last looked at. */
   #top = 0
   #size = ''
+  #hidden = false
 
   /** Belongs on the element that scrolls: `{@attach follow.on}`. */
   readonly on = (list: HTMLElement) => {
@@ -44,6 +45,16 @@ export class Follow {
   #notice(): void {
     const list = this.#list
     if (!list) return
+    if (!list.clientHeight) {
+      this.#hidden = true // it says nothing about what the user wants, but where they were still counts
+      return
+    }
+    if (this.#hidden) {
+      this.#hidden = false
+      if (!this.atEnd) list.scrollTop = this.#top // the browser forgets the place of what is hidden
+      this.#look(list)
+      return
+    }
     const [top, size] = [this.#top, this.#size]
     this.#look(list)
     if (list.scrollHeight - list.scrollTop - list.clientHeight < NEAR) this.atEnd = true
