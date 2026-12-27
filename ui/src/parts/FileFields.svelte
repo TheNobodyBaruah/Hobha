@@ -115,11 +115,10 @@
   <div class="row">
     <input
       bind:this={chooser}
-      class="hidden"
+      hidden
       type="file"
       multiple
       accept={KINDS}
-      tabindex="-1"
       aria-label="Files"
       onchange={choose}
     />
