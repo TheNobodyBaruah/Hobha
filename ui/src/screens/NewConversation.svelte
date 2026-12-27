@@ -6,7 +6,9 @@
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
+  import { lookAgain } from '../files'
   import AgentFields from '../parts/AgentFields.svelte'
+  import FileFields from '../parts/FileFields.svelte'
   import LimitFields from '../parts/LimitFields.svelte'
 
   interface Props {
@@ -77,6 +79,7 @@
     } catch (error) {
       problem = explain(error)
       if (error instanceof Refusal && error.reason === 'unknown_provider') await load()
+      if (error instanceof Refusal && error.reason === 'unknown_document') await lookAgain(api, draft.files)
     } finally {
       busy = false
     }
@@ -191,6 +194,8 @@
       {/if}
     </div>
   {/if}
+
+  <FileFields {api} files={draft.files} />
 
   <section class="card">
     <fieldset>

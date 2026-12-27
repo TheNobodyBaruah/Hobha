@@ -1,5 +1,6 @@
 // The conversation being set up. It is kept while the user looks at another screen.
 
+import { ids, reading, type ChosenFile } from './files'
 import type { Avatar } from './generated/Avatar'
 import type { FloorPolicy } from './generated/FloorPolicy'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
@@ -89,6 +90,7 @@ export interface Draft extends Limits {
   terms: string
   /** `form` only tells the cards on the screen apart. */
   agents: (SavedAgentRequest & { form: number })[]
+  files: ChosenFile[]
   takesPart: boolean
   floor: FloorPolicy
   thinkingOffAll: boolean
@@ -105,6 +107,7 @@ export function newDraft(): Draft {
     template,
     terms: template.terms,
     agents: [],
+    files: [],
     takesPart: false,
     floor: template.floor,
     thinkingOffAll: false,
@@ -239,6 +242,8 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
     if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
     if (agent.model.trim() === '') return `${who} needs a model.`
   }
+  if (reading(draft.files)) return 'Hobha is still reading your files. Wait a moment, or remove them.'
+  if (draft.files.some((file) => file.problem)) return 'One of your files cannot be used. Remove it first.'
   const limits = toLimits(draft, now)
   if (typeof limits === 'string') return limits
   return {
@@ -252,5 +257,6 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
       ...limits,
     },
     agents: draft.agents.map(({ form: _, ...agent }) => ({ role: 'speaker', ...agent })),
+    documents: ids(draft.files),
   }
 }

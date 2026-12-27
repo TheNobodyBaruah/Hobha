@@ -3,6 +3,7 @@
 import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { Connection } from './generated/Connection'
+import type { DocumentView } from './generated/DocumentView'
 import type { LibraryPage } from './generated/LibraryPage'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
@@ -13,6 +14,9 @@ import type { Reason } from './generated/Reason'
 import type { SavedAgent } from './generated/SavedAgent'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { SayRequest } from './generated/SayRequest'
+import type { SearchModelView } from './generated/SearchModelView'
+import type { SearchRequest } from './generated/SearchRequest'
+import type { SearchView } from './generated/SearchView'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
@@ -56,6 +60,18 @@ export class Api {
   changeAgent = (id: string, agent: SavedAgentRequest): Promise<SavedAgent> =>
     this.#ask('PATCH', `/api/agents/${id}`, agent)
   deleteAgent = (id: string): Promise<void> => this.#ask('DELETE', `/api/agents/${id}`)
+
+  /** Hobha reads the file before it answers. */
+  async addDocument(file: File, signal: AbortSignal): Promise<DocumentView> {
+    const name = new URLSearchParams({ name: file.name })
+    return (await this.#send('POST', `/api/documents?${name}`, { body: file, signal })).json()
+  }
+  document = (id: string): Promise<DocumentView> => this.#ask('GET', `/api/documents/${id}`)
+  dropDocument = (id: string): Promise<void> => this.#ask('DELETE', `/api/documents/${id}`)
+  searchDocuments = (asked: SearchRequest): Promise<SearchView> => this.#ask('POST', '/api/documents/search', asked)
+  searchModel = (): Promise<SearchModelView> => this.#ask('GET', '/api/search-model')
+  /** Downloads it. Ask the user first. */
+  getSearchModel = (): Promise<void> => this.#ask('POST', '/api/search-model')
 
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)
@@ -107,7 +123,7 @@ export class Api {
   async #send(method: string, path: string, more: RequestInit): Promise<Response> {
     const { address, token } = this.#connection
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
-    if (more.body) headers['Content-Type'] = 'application/json'
+    if (more.body) headers['Content-Type'] = more.body instanceof File ? 'application/octet-stream' : 'application/json'
     const response = await fetch(address + path, { ...more, method, headers })
     if (response.ok) return response
     const problem: Problem | null = await response.json().catch(() => null)
