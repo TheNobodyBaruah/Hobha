@@ -252,7 +252,7 @@ pub(crate) fn settle(thread: &Thread, room: u64, sends_data: bool) -> Settled {
                 ..now.clone()
             };
             let size = settled.size(thread, Some(when));
-            let tight = size > room * 6 / 10;
+            let tight = size > room * 8 / 10;
             let nothing_written = settled
                 .base
                 .as_ref()
@@ -315,9 +315,10 @@ fn shown(place: &Place) -> String {
     format!("[{number}] \"{name}\"{page}:\n{}", quote(&place.text))
 }
 
-/// Only in conversations with files, so that nothing changes for the others.
+/// Only in conversations with files, so that nothing changes for the others. It has no example of a number,
+/// because small models copy it: they named `[3]` when there was only `[1]`.
 const FILES: &str = "
-- The user gave everyone files. When you use something from them, write the number of the place behind it, such as [3]. Use only numbers that you were given, and never make one up.";
+- The user gave everyone files. Before each place in them stands its number in square brackets. When you use something from a place, copy that number with its brackets to the end of your sentence. Never write a number that does not stand before a place.";
 
 /// The user's own prompt, unchanged, and then what Hobha adds (AGT-05). It stays as it was when the
 /// conversation was made. What changes later is told where it happens.

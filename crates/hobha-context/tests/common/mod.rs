@@ -136,12 +136,16 @@ impl Table {
 
     /// The next step of a summary for Sam.
     pub fn next_summary(&self) -> Option<SummaryTask> {
+        self.next_summary_for(SAM)
+    }
+
+    pub fn next_summary_for(&self, agent: AgentId) -> Option<SummaryTask> {
         let all = (self.budget, self.budget, self.budget);
         let task = next_summary(
             &self.setup,
             &self.session,
             &self.events,
-            SAM,
+            agent,
             all,
             self.files(),
         )?;

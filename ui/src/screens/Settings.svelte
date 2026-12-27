@@ -304,8 +304,8 @@
   <section class="card">
     <h2>Where your words go</h2>
     <p>
-      Hobha collects nothing about you. Conversations are saved on this computer, and are sent only to the providers of
-      the agents that take part in them, and to the one that you chose for summaries.
+      Hobha collects nothing about you. Conversations and files are saved on this computer. They are sent only to the
+      providers of the agents that take part, and conversations also to the one that you chose for summaries.
     </p>
   </section>
 </div>

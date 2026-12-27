@@ -98,11 +98,11 @@
     max={MOST_READ}
     step="1"
     bind:value={agent.reads_at_most}
-    placeholder="32000, or less if the model cannot read that much"
+    placeholder="32000"
   />
   <span class="soft">
-    A token is a short piece of a word, and 32,000 are about 50 pages. More lets the agent read more of the talk and of
-    the files in each turn, but each turn costs more.
+    A token is a short piece of a word. If this is empty, it is 32,000 (about 50 pages), or less if the model cannot
+    read that much. With more, the agent reads more of the talk and of the files in each turn, but each turn costs more.
   </span>
 </label>
 <label class="field">

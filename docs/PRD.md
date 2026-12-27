@@ -359,10 +359,10 @@ What each provider allows (check again when building the adapter):
 
 ### 7.6 Documents, memory and long conversations
 
-- CTX-01 (P0) If all attached text fits in about a quarter of an agent's context window, include it whole. Otherwise split it into chunks and retrieve the relevant ones for each turn.
+- CTX-01 (P0) If all attached text fits in about a quarter of an agent's reading limit (CTX-04), include it whole. Otherwise split it into chunks and retrieve the relevant ones for each turn.
 - CTX-02 (P0) Retrieval combines pgvector similarity with Postgres full-text search and merges the two rankings.
-- CTX-03 (P0) When the recent thread takes more than about 60% of the budget, a cheap model writes a neutral summary of older turns, stored as `SummaryCreated`. The original messages are never changed or deleted by this.
-- CTX-04 (P0) Every prompt stays within that agent's budget. This is asserted in tests.
+- CTX-03 (P0) When the recent thread takes more than about 60% of the budget, a cheap model writes a neutral summary of older turns, stored as `SummaryCreated`. The user can choose that model. If there is no summary, the agent goes on without the oldest messages, and the user is told. The original messages are never changed or deleted by this.
+- CTX-04 (P0) Every prompt stays within that agent's budget. This is asserted in tests. The budget is the agent's reading limit: 32,000 tokens unless the user sets another number, and less if the model cannot read that much.
 - CTX-05 (P1) Agents can cite the document and page they used, and the chat shows it.
 - CTX-06 (P0) Keep the stable parts of the prompt first (system prompt, terms, documents) so provider caching works.
 
@@ -794,7 +794,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 |---|---|
 | `GET/POST/PATCH/DELETE /api/agents`, `/api/providers`, `/api/mcp-servers` | Manage saved items. Keys can be set, never read |
 | `GET /api/providers/{id}/thinking?model=` | What a model can do about its thinking (THK-06) |
-| `GET/PUT /api/settings` | The user's choices for the whole app, such as their name |
+| `GET/PUT /api/settings` | The user's choices for the whole app, such as their name and the model that writes summaries |
 | `GET /api/tools` | Tool list |
 | `POST /api/sessions` · `GET /api/sessions?query=&state=` | Create a draft · list and search |
 | `POST /api/prompt-preview` | What each agent of a new conversation would be told. Saves nothing |

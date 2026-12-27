@@ -67,6 +67,10 @@ unicode-normalization = "0.1.26"
 uuid = { version = "1.30.0", features = ["serde"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
+# Its tests count the tokens of hundreds of long prompts.
+[profile.dev.package.hobha-context]
+opt-level = 2
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
