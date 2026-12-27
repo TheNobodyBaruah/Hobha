@@ -9,6 +9,7 @@
   import type { ProviderView } from '../generated/ProviderView'
   import type { Quality } from '../generated/Quality'
   import type { RoomTheme } from '../generated/RoomTheme'
+  import type { SearchService } from '../generated/SearchService'
   import type { Reason } from '../generated/Reason'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
@@ -136,9 +137,28 @@
       await load()
     })
 
+  // Who searches the web for the agents (TOOL-10).
+  let search = $state({ service: 'none' as 'none' | SearchService['name'], address: '', key: '' })
+  let hasKey = $state(false)
+  let searchSaved = $state(false)
+  async function loadSearch() {
+    const { service } = await api.webSearch()
+    search = { service: service?.name ?? 'none', address: service?.name === 'searxng' ? service.address : '', key: '' }
+    hasKey = service?.name === 'tavily'
+  }
+  async function saveSearch(event: SubmitEvent) {
+    event.preventDefault()
+    const { service: name, address, key } = search
+    const service = name === 'none' ? null : name === 'tavily' ? { name } : { name, address }
+    searchSaved = await attempt(async () => {
+      await api.saveWebSearch({ service, key: name === 'tavily' && key ? key : null })
+      await loadSearch() // the key is gone from the page now
+    })
+  }
+
   async function open() {
     try {
-      await load()
+      await Promise.all([load(), loadSearch()])
     } catch (error) {
       problem = explain(error)
     }
@@ -238,6 +258,49 @@
     {/if}
   </section>
 
+  <form class="card" onsubmit={saveSearch} oninput={() => (searchSaved = false)}>
+    <h2>Web search</h2>
+    <p class="soft">
+      Agents that may search the web use this service. It gets the words that they search for. Searches do not count
+      towards the cost limit.
+    </p>
+    <label class="field">
+      Search service
+      <select bind:value={search.service}>
+        <option value="none">None. Agents cannot search the web.</option>
+        <option value="tavily">Tavily</option>
+        <option value="searxng">SearXNG, on a server of your own</option>
+      </select>
+    </label>
+    {#if search.service === 'tavily'}
+      <label class="field">
+        Key for Tavily
+        <input
+          type="password"
+          autocomplete="off"
+          bind:value={search.key}
+          placeholder={hasKey ? 'Leave this empty to keep the saved key' : ''}
+        />
+        <span class="soft">
+          You get one at tavily.com. 1,000 searches a month are free there. If you choose another service here, Hobha
+          deletes the key.
+        </span>
+      </label>
+    {:else if search.service === 'searxng'}
+      <label class="field">
+        Address of SearXNG
+        <input bind:value={search.address} required placeholder="http://localhost:8080" spellcheck="false" />
+        <span class="soft">Its settings.yml has to have “json” among the formats under “search”.</span>
+      </label>
+    {/if}
+    <div class="row">
+      <button disabled={busy}>Save search service</button>
+      <span class="soft" role="status">
+        {searchSaved ? 'Saved. A paused conversation gets it when you press Continue.' : ''}
+      </span>
+    </div>
+  </form>
+
   <section class="card">
     <h2>Conversations</h2>
     <label>
@@ -306,6 +369,11 @@
     <p>
       Hobha collects nothing about you. Conversations and files are saved on this computer. They are sent only to the
       providers of the agents that take part, and conversations also to the one that you chose for summaries.
+    </p>
+    <p>
+      If you let agents use the internet, the search service gets what they search for, and a website sees that this
+      computer opens its page. An address or a search can have words from your conversation or your files in it. With “Ask
+      me first”, you see it before it is sent.
     </p>
   </section>
 </div>

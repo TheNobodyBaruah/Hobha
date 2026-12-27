@@ -139,6 +139,7 @@
         {rows}
         {tools}
         missing={() => 'deny'}
+        hasFiles={!!talk.session?.documents}
         onset={({ id }, tool, mode) => (newGrants[id] = { ...newGrants[id], [tool]: mode })}
       />
     </fieldset>

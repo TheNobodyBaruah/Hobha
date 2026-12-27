@@ -11,10 +11,29 @@ export type Grants = Record<string, GrantMode>
 
 /** A tool that is not in here is shown with its own name. */
 const WORDS: Record<string, { name: string; does: string }> = {
-  read_document: { name: 'Read files', does: 'Looks up pages and searches in the files of the conversation.' },
+  read_document: { name: 'Read files', does: 'Reads and searches your files, and those that agents wrote.' },
+  recall: { name: 'Look back', does: 'Searches what was said. Agents get it once the talk is too long to be read whole.' },
+  web_search: { name: 'Search the web', does: 'Sends a few words to your search service.' },
+  fetch_page: { name: 'Open web pages', does: 'Reads public pages and PDFs of the internet.' },
+  write_file: { name: 'Write files', does: 'Saves text files in a folder of this conversation.' },
 }
 export const toolName = (tool: string): string => WORDS[tool]?.name ?? tool
 export const toolDoes = (tool: string): string => WORDS[tool]?.does ?? ''
+
+/** What can go wrong with a dangerous tool (TOOL-03). */
+export const riskOf = (tool: string): string =>
+  tool === 'write_file'
+    ? `“${toolName(tool)}” lets an agent save text files, and replace those that agents wrote before. It cannot reach any other folder. But an agent can be misled by what it reads, so look at a file before you trust it.`
+    : `“${toolName(tool)}” can do harm. An agent can be misled by what it reads, so allow this only if you would let a stranger do it. “Ask me first” lets you look at each use.`
+
+/** With these, words of an agent reach more than its own provider. */
+const SENDS_OUT = ['web_search', 'fetch_page']
+
+/** Who could send something from the user's files to strangers, without the user seeing it first. */
+export const couldTell = (rows: { name: string; grants: Grants }[], tools: ToolView[]): string[] =>
+  rows
+    .filter(({ grants }) => tools.some(({ name, works }) => works && SENDS_OUT.includes(name) && grants[name] === 'allow'))
+    .map(({ name }) => name)
 
 export const MODES: Record<GrantMode, string> = { allow: 'Allow', ask: 'Ask me first', deny: 'Deny' }
 

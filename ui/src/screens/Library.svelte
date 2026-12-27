@@ -90,6 +90,10 @@
       session: talk?.session?.id === session.id ? talk.session : session,
     })),
   )
+  const lost = (files: number) =>
+    files === 0
+      ? 'Everything that was said in it is lost.'
+      : `Everything that was said in it is lost, and so ${files === 1 ? 'is the file' : `are the ${files} files`} that its agents wrote.`
   const date = (time: string) =>
     new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 </script>
@@ -141,7 +145,7 @@
             {#if !runs}
               <DeleteButton
                 what="“{session.topic}”"
-                warning="Everything that was said in it is lost."
+                warning={lost(session.files_written)}
                 onconfirm={() => remove(session.id)}
               />
             {/if}

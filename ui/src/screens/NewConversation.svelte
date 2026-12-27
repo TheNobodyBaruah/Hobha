@@ -207,12 +207,13 @@
       <p class="soft">
         What each agent may use while it answers. An agent is not told about a tool that is denied. You can change this at
         any time.
-        {#if draft.files.length === 0}“Read files” is of use only if you add files.{/if}
+        {#if draft.files.length === 0}“Read files” is of use only if you add files, or let an agent write some.{/if}
       </p>
       <ToolGrid
         rows={draft.agents.map(({ form, name, grants }, place) => ({ id: form, name: name.trim() || `Agent ${place + 1}`, grants }))}
         {tools}
         missing={(tool) => tool.usual}
+        hasFiles={draft.files.length > 0}
         onset={(row, tool, mode) => {
           const agent = draft.agents.find((agent) => agent.form === row.id)
           if (agent) agent.grants[tool] = mode

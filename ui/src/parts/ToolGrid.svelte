@@ -14,7 +14,7 @@
 <script lang="ts">
   import type { GrantMode } from '../generated/GrantMode'
   import type { ToolView } from '../generated/ToolView'
-  import { MODES, toolDoes, toolName } from '../tools'
+  import { MODES, couldTell, riskOf, toolDoes, toolName } from '../tools'
 
   interface Props {
     rows: GridRow[]
@@ -22,11 +22,15 @@
     /** The mode of a tool that is not in the grants. */
     missing: (tool: ToolView) => GrantMode
     onset: (row: GridRow, tool: string, mode: GrantMode) => void
+    /** Are there files that should perhaps stay private? */
+    hasFiles?: boolean
   }
-  let { rows, tools, missing, onset }: Props = $props()
+  let { rows, tools, missing, onset, hasFiles = false }: Props = $props()
 
   const modeIn = (row: GridRow, tool: ToolView) => row.grants[tool.name] ?? missing(tool)
   const risky = $derived(tools.filter((tool) => tool.dangerous && rows.some((row) => modeIn(row, tool) !== 'deny')))
+  const waiting = $derived(tools.filter((tool) => !tool.works))
+  const telling = $derived(hasFiles ? couldTell(rows, tools) : [])
 </script>
 
 <div class="scroll">
@@ -60,10 +64,16 @@
   </table>
 </div>
 {#each risky as tool (tool.name)}
+  <p class="problem" role="status">{riskOf(tool.name)}</p>
+{/each}
+{#if telling.length > 0}
   <p class="problem" role="status">
-    “{toolName(tool.name)}” can do harm. An agent can be misled by what it reads, so allow this only if you would let a
-    stranger do it. “Ask me first” lets you look at each use.
+    {telling.join(', ')} can send words to websites without asking you. A page could mislead an agent into sending
+    something from your files. With “Ask me first”, you see every search and every address before.
   </p>
+{/if}
+{#each waiting as tool (tool.name)}
+  <p class="soft">“{toolName(tool.name)}” does not work yet. Choose a search service in Settings first.</p>
 {/each}
 
 <style>
@@ -82,6 +92,19 @@
     vertical-align: top;
     font-weight: 400;
     overflow-wrap: anywhere;
+  }
+
+  /* The names stay in sight when many tools make the table wider than the window. */
+  th:first-child {
+    position: sticky;
+    left: 0;
+    min-width: 7rem;
+    background: var(--card);
+  }
+
+  td:last-child,
+  th:last-child {
+    padding-right: 0;
   }
 
   thead th {

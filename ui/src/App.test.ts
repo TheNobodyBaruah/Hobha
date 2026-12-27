@@ -4,9 +4,9 @@ import App from './App.svelte'
 import { usualLook } from './choices.svelte'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
-import { connect, exportConversation } from './tauri'
+import { connect, exportConversation, openFolder } from './tauri'
 
-vi.mock('./tauri', () => ({ connect: vi.fn(), exportConversation: vi.fn() }))
+vi.mock('./tauri', () => ({ connect: vi.fn(), exportConversation: vi.fn(), openFolder: vi.fn() }))
 
 /** Stands in for the 3D room, because there is no graphics card in a test. */
 const room = vi.hoisted(() => ({
@@ -43,7 +43,7 @@ vi.mock('./stage/stage', () => ({
 
 const connection = { address: 'http://127.0.0.1:1234', token: 'secret-token' }
 const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://integrate.api.nvidia.com/v1', has_key: true }
-const reading = { name: 'read_document', dangerous: false, usual: 'allow' }
+const reading = { name: 'read_document', dangerous: false, usual: 'allow', works: true }
 let app: Record<string, unknown>
 
 /** What the local API answers, such as `GET /api/settings`. A test can change it. */
@@ -58,7 +58,7 @@ const person = (id: string, name: string, avatar: string) => ({ id, name, avatar
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
   settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
-  running_ms: 65_000, clock_runs: true, turns: 2, last_seq: 1, ...more,
+  running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, ...more,
 })
 const library = (...sessions: object[]) => ({
   conversations: sessions.map((session) => ({ session, message: null })),
@@ -109,6 +109,7 @@ beforeEach(() => {
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
     'GET /api/tools': () => [reading],
+    'GET /api/web-search': () => ({ service: null }),
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
     'GET /api/sessions?state=running': () => library(),
     'GET /api/sessions?state=ending': () => library(),
@@ -1293,7 +1294,7 @@ function setCell(place: number, mode: string) {
 }
 
 test('tool-02 the setup has a grid of agents and tools, and sends every cell', async () => {
-  const bash = { name: 'bash', dangerous: true, usual: 'deny' }
+  const bash = { name: 'bash', dangerous: true, usual: 'deny', works: true }
   const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: 'p1', model: 'm', thinking: 'off', reads_at_most: null, grants: { read_document: 'ask' } }
   answers['GET /api/tools'] = () => [reading, bash]
   answers['GET /api/agents'] = () => [sam]
@@ -1322,6 +1323,93 @@ test('tool-02 the setup has a grid of agents and tools, and sends every cell', a
   document.querySelectorAll<HTMLButtonElement>('fieldset.card > .row > button')[0]!.click()
   await vi.waitFor(() => expect(times('POST /api/agents')).toBe(1))
   expect(asked.find((one) => one.what === 'POST /api/agents')!.body.grants).toEqual({ read_document: 'deny' })
+})
+
+test('tool-02 the grid says what is risky, what does not work yet, and what could be told to strangers', async () => {
+  const tool = (name: string, more = {}) => ({ name, dangerous: false, usual: 'ask', works: true, ...more })
+  answers['GET /api/tools'] = () => [
+    reading, tool('web_search', { works: false }), tool('fetch_page'), tool('write_file', { dangerous: true, usual: 'deny' }),
+  ]
+  answers[adding('tea.txt')] = () => file('d1')
+  answers['GET /api/documents/d1'] = () => file('d1')
+  await fillIn()
+  expect(shown()).toContain('“Search the web” does not work yet. Choose a search service in Settings first.')
+  expect(shown()).not.toContain('look at a file before you trust it')
+  setCell(3, 'ask')
+  expect(shown()).toContain('It cannot reach any other folder.')
+  setCell(1, 'allow') // it does not work anyway
+  setCell(2, 'allow')
+  expect(shown()).not.toContain('can send words') // there is nothing private yet
+  chooseFiles(new File(['Tea'], 'tea.txt'))
+  await see('Agent 1 can send words to websites without asking you.')
+  setCell(2, 'ask')
+  expect(shown()).not.toContain('can send words')
+})
+
+test('conv-03 a web link is added like a file', async () => {
+  answers['POST /api/documents/link'] = ({ address }) =>
+    address.includes('router') ? refuse('unreadable', 'Only public addresses can be opened.') : file('d1', { name: 'tea.example/oolong' })
+  answers['GET /api/documents/d1'] = () => file('d1')
+  await fillIn()
+  const add = (address: string) => {
+    type('Web link', address)
+    press('Add link')
+  }
+  add(' https://tea.example/oolong ')
+  await see('https://tea.example/oolong Ready')
+  expect(asked.find((one) => one.what === 'POST /api/documents/link')!.body).toEqual({ address: 'https://tea.example/oolong' })
+  add('http://router')
+  await see('http://router Only public addresses can be opened.')
+  await see('Files (1 of 20)')
+})
+
+test('tool-10 sec-01 a search service is chosen, and its key is sent once', async () => {
+  let service: unknown = null
+  answers['GET /api/web-search'] = () => ({ service })
+  answers['PUT /api/web-search'] = (chosen) => void ({ service } = chosen)
+  open()
+  await see('Who speaks next')
+  press('Settings')
+  await see('Agents cannot search the web.')
+  const list = [...document.querySelectorAll('select')].find((one) => one.textContent!.includes('Tavily'))!
+  const pick = (name: string) => {
+    list.value = name
+    list.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+  }
+  pick('tavily')
+  type('Key for Tavily', 'tvly-SECRET')
+  press('Save search service')
+  await see('Saved. A paused conversation')
+  const sent = () => asked.findLast((one) => one.what === 'PUT /api/web-search')!.body
+  expect(sent()).toEqual({ service: { name: 'tavily' }, key: 'tvly-SECRET' })
+  expect(document.querySelector<HTMLInputElement>('input[type=password]')!.value).toBe('')
+  pick('searxng')
+  type('Address of SearXNG', 'http://localhost:8080')
+  press('Save search service')
+  await vi.waitFor(() => expect(sent()).toEqual({ service: { name: 'searxng', address: 'http://localhost:8080' }, key: null }))
+})
+
+test('tool-05 the folder with written files can be opened, and hist-08 delete says that they go too', async () => {
+  const { now, send } = talking()
+  await see('Tea?')
+  expect(shown()).not.toContain('Open folder')
+  now({ files_written: 2, last_seq: 3 })
+  send(gets(3, 2, 'Saved.'))
+  await see('Open folder (2)')
+  vi.mocked(openFolder).mockRejectedValueOnce({ message: 'The <b>folder</b> could not be opened.', details: null })
+  press('Open folder (2)')
+  await see('The <b>folder</b> could not be opened.')
+  expect(openFolder).toHaveBeenCalledWith('s1')
+
+  const old = (id: string, files_written: number) => session({ id, topic: id, status: 'ended', files_written })
+  answers['GET /api/sessions?'] = () => library(old('one', 1), old('three', 3))
+  press('Library')
+  await see('three')
+  press('Delete “three”')
+  await see('and so are the 3 files that its agents wrote.')
+  press('Delete “one”')
+  await see('and so is the file that its agents wrote.')
 })
 
 test('tool-02 grants can be changed while they talk', async () => {

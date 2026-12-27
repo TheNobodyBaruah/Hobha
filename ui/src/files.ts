@@ -1,4 +1,4 @@
-// The files of the conversation being set up (CONV-03). Hobha reads them as soon as they are chosen.
+// The files and links of the conversation being set up (CONV-03). Hobha reads them as soon as they are chosen.
 
 import { Refusal, explain, type Api } from './api'
 import type { DocumentView } from './generated/DocumentView'
@@ -28,21 +28,33 @@ export const ids = (files: ChosenFile[]) => usable(files).flatMap((file) => file
 /** Sends the files one after another. `files` changes while that goes on. */
 export async function addFiles(api: Api, files: ChosenFile[], chosen: File[]) {
   const waiting = chosen.map((content) => {
-    let problem = ''
-    if (content.size > MOST_MEGABYTES * 1024 * 1024) problem = `This file is larger than ${MOST_MEGABYTES} MB.`
-    else if (usable(files).length >= MOST_FILES) problem = `A conversation can have at most ${MOST_FILES} files.`
-    files.push({ row: ++rows, name: content.name, document: null, problem, stop: new AbortController() })
-    return { content, file: files.at(-1)! } // from the list, so that the screen sees its changes
+    const large = content.size > MOST_MEGABYTES * 1024 * 1024
+    const file = show(files, content.name, large ? `This file is larger than ${MOST_MEGABYTES} MB.` : '')
+    return { content, file }
   })
-  for (const { content, file } of waiting) {
-    if (file.problem || file.stop.signal.aborted) continue
-    try {
-      const document = await api.addDocument(content, file.stop.signal)
-      if (ids(files).includes(document.id)) file.problem = 'This file is in the list already.'
-      else file.document = document
-    } catch (error) {
-      file.problem = explain(error)
-    }
+  for (const { content, file } of waiting) await take(files, file, (signal) => api.addDocument(content, signal))
+}
+
+/** Reads a web page once, now. After that it is treated like a file. */
+export async function addLink(api: Api, files: ChosenFile[], address: string) {
+  await take(files, show(files, address, ''), (signal) => api.addLink(address, signal))
+}
+
+function show(files: ChosenFile[], name: string, wrong: string): ChosenFile {
+  const full = usable(files).length >= MOST_FILES
+  const problem = wrong || (full ? `A conversation can have at most ${MOST_FILES} files.` : '')
+  files.push({ row: ++rows, name, document: null, problem, stop: new AbortController() })
+  return files.at(-1)! // from the list, so that the screen sees its changes
+}
+
+async function take(files: ChosenFile[], file: ChosenFile, read: (signal: AbortSignal) => Promise<DocumentView>) {
+  if (file.problem || file.stop.signal.aborted) return
+  try {
+    const document = await read(file.stop.signal)
+    if (ids(files).includes(document.id)) file.problem = 'This file is in the list already.'
+    else file.document = document
+  } catch (error) {
+    file.problem = explain(error)
   }
 }
 

@@ -1,8 +1,8 @@
-<!-- Files for the agents, and a search to try them out (CONV-03, CTX-02). -->
+<!-- Files and links for the agents, and a search to try them out (CONV-03, CTX-02). -->
 <script lang="ts">
   import { onMount } from 'svelte'
   import { explain, type Api } from '../api'
-  import { KINDS, MOST_FILES, addFiles, ids, lookAgain, removeFile, usable, type ChosenFile } from '../files'
+  import { KINDS, MOST_FILES, addFiles, addLink, ids, lookAgain, removeFile, usable, type ChosenFile } from '../files'
   import type { SearchModelView } from '../generated/SearchModelView'
   import type { SearchView } from '../generated/SearchView'
   import { megabytes } from '../words'
@@ -17,6 +17,7 @@
 
   let chooser: HTMLInputElement
   let model = $state<SearchModelView | null>(null)
+  let address = $state('')
   let question = $state('')
   let found = $state<SearchView | null>(null)
   let problem = $state('')
@@ -52,6 +53,16 @@
     chooser.value = '' // so that the same file can be chosen again
     found = null
     await addFiles(api, files, chosen)
+    await look()
+  }
+
+  async function link(event: SubmitEvent) {
+    event.preventDefault()
+    const wanted = address.trim()
+    if (!wanted) return
+    address = ''
+    found = null
+    await addLink(api, files, wanted)
     await look()
   }
 
@@ -91,7 +102,8 @@
 <section class="card">
   <p class="soft">
     PDF, DOCX, HTML, Markdown or text, each up to 50 MB. Every agent gets small files whole. From larger ones, it gets
-    the places that fit the talk, new ones before each turn. What an agent reads is sent to its provider.
+    the places that fit the talk, new ones before each turn. What an agent reads is sent to its provider. Hobha opens a
+    web link once, now, and keeps its text.
   </p>
   {#if files.length > 0}
     <ul>
@@ -124,6 +136,13 @@
     />
     <button type="button" disabled={usable(files).length >= MOST_FILES} onclick={() => chooser.click()}>Add files</button>
   </div>
+  <form class="row" onsubmit={link}>
+    <label class="field question">
+      Web link
+      <input bind:value={address} placeholder="https://example.com/article" spellcheck="false" autocomplete="off" />
+    </label>
+    <button disabled={usable(files).length >= MOST_FILES || !address.trim()}>Add link</button>
+  </form>
 
   {#if documents.length > 0}
     {#if model?.so_far != null}

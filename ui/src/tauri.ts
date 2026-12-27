@@ -12,6 +12,11 @@ export function exportConversation(id: string): Promise<string | null> {
   return invoke('export_conversation', { id })
 }
 
+/** Shows the folder with the files that the agents of a conversation wrote (TOOL-05). */
+export function openFolder(id: string): Promise<void> {
+  return invoke('open_folder', { id })
+}
+
 /** Waits until Hobha is open. If it cannot open, this throws an `OpenProblem`. */
 export function connect(): Promise<Connection> {
   return invoke('connect')
