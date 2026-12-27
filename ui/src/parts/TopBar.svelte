@@ -1,16 +1,14 @@
 <!-- Topic, time, cost, Pause and Stop (UI-03). -->
 <script lang="ts">
-  import type { Api } from '../api'
-  import type { AppChoices } from '../generated/AppChoices'
+  import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
   import { exportConversation } from '../tauri'
   import { clock, costSoFar, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
 
   interface Props {
-    api: Api
     talk: Talk
-    choices: AppChoices
+    choices: Choices
     /** Are the limits open below? */
     changing: boolean
     /** Are the agents' thoughts open? */
@@ -20,9 +18,8 @@
     onback?: () => void
   }
   let {
-    api,
     talk,
-    choices = $bindable(),
+    choices,
     changing = $bindable(),
     thoughts = $bindable(),
     onleave,
@@ -131,7 +128,7 @@
             <button onclick={() => talk.pause()}>Pause</button>
           {/if}
         {/if}
-        <StopButton {api} {talk} bind:choices />
+        <StopButton {talk} {choices} />
       {/if}
     </div>
   </div>

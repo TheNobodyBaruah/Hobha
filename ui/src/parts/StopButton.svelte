@@ -1,16 +1,16 @@
 <!-- RUN-06: one click, and a question that can be turned off. -->
 <script lang="ts">
-  import { explain, type Api } from '../api'
-  import type { AppChoices } from '../generated/AppChoices'
+  import { explain } from '../api'
+  import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
 
-  let { api, talk, choices = $bindable() }: { api: Api; talk: Talk; choices: AppChoices } = $props()
+  let { talk, choices }: { talk: Talk; choices: Choices } = $props()
 
   let asking = $state(false)
   let never = $state(false)
 
   const press = () => {
-    if (choices.confirm_stop) asking = true
+    if (choices.now.confirm_stop) asking = true
     else void talk.stop()
   }
 
@@ -19,9 +19,7 @@
     await talk.stop() // first, because nothing may hold it up
     if (!never) return
     try {
-      const changed = { ...choices, confirm_stop: false }
-      await api.saveSettings(changed)
-      choices = changed
+      await choices.save({ confirm_stop: false })
     } catch (error) {
       talk.problem = explain(error)
     }

@@ -79,6 +79,9 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
     Ok(Json(AppChoices {
         user_name: settings.user_name,
         confirm_stop: settings.confirm_stop,
+        look: settings.look,
+        quality: settings.quality,
+        movement: settings.movement,
     }))
 }
 
@@ -87,6 +90,9 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     let name = choices.user_name.as_deref().map(one_line);
     settings.user_name = name.filter(|name| !name.is_empty());
     settings.confirm_stop = choices.confirm_stop;
+    settings.look = choices.look;
+    settings.quality = choices.quality;
+    settings.movement = choices.movement;
     rooms.store.save_app_settings(&settings).await?;
     Ok(StatusCode::NO_CONTENT)
 }

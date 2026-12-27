@@ -1,9 +1,9 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App.svelte'
+import { usualLook } from './choices.svelte'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
-import { usualLook } from './parts/Stage.svelte'
 import { connect, exportConversation } from './tauri'
 
 vi.mock('./tauri', () => ({ connect: vi.fn(), exportConversation: vi.fn() }))
@@ -15,13 +15,15 @@ const room = vi.hoisted(() => ({
   played: [] as unknown[],
   did: [] as string[],
   pick: (_id: string) => {},
+  options: null as null | { onslow: () => void; calm: () => boolean; quality: string },
 }))
 vi.mock('./stage/stage', () => ({
   Stage: class Stage {
-    static open = async (canvas: unknown, options: { onpick: (id: string) => void }) => new Stage(canvas, options)
-    constructor(_canvas: unknown, { onpick }: { onpick: (id: string) => void }) {
+    static open = async (canvas: unknown, options: any) => new Stage(canvas, options)
+    constructor(_canvas: unknown, options: any) {
       if (!room.works) throw new Error('no 3D here')
-      room.pick = onpick
+      room.pick = options.onpick
+      room.options = options
     }
     show = (...what: unknown[]) => room.shown.push(what)
     play = (what: unknown) => room.played.push(what)
@@ -87,13 +89,19 @@ function talking(first = session()) {
 const said = (seq: number, author: unknown, text: string, more = {}) =>
   event(seq, 'MessageCommitted', { author, text, to: null, replying_to: null, cut_off: false, ...more })
 
+/** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
+const chosen = (more: object = {}) =>
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', ...more })
+const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
+
 beforeEach(() => {
   asked = []
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) // nothing has a size here
   // The first look of the stage depends on the system, but the tests may not.
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
   Object.assign(room, { works: true, shown: [], played: [], did: [] })
   answers = {
-    'GET /api/settings': () => ({ user_name: null, confirm_stop: true }),
+    'GET /api/settings': () => chosen(),
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
     'GET /api/sessions?state=running': () => library(),
@@ -463,13 +471,13 @@ test('run-06 the question before Stop can be turned off', async () => {
   flushSync()
   press('Yes, stop')
   await vi.waitFor(() => expect(times('PUT /api/settings')).toBe(1))
-  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual({ user_name: null, confirm_stop: false })
+  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual(chosen({ confirm_stop: false }))
   await vi.waitFor(() => press('Stop'))
   await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(2))
 })
 
 test('run-06 saving the name does not turn the question on again', async () => {
-  answers['GET /api/settings'] = () => ({ user_name: null, confirm_stop: false })
+  answers['GET /api/settings'] = () => chosen({ confirm_stop: false, quality: 'low' })
   open()
   await see('Who speaks next')
   press('Settings')
@@ -477,7 +485,9 @@ test('run-06 saving the name does not turn the question on again', async () => {
   type('What the agents call you', 'Asha')
   press('Save name')
   await see('Saved.')
-  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual({ user_name: 'Asha', confirm_stop: false })
+  expect(asked.find((one) => one.what === 'PUT /api/settings')!.body).toEqual(
+    chosen({ user_name: 'Asha', confirm_stop: false, quality: 'low' }),
+  )
 })
 
 test('run-06 another conversation cannot start while one runs, and a failed Stop is shown anywhere', async () => {
@@ -577,7 +587,7 @@ test('ui-05 a click shows who said it, and an avatar on the stage its newest mes
   send(said(2, { agent: 'a1' }, 'One.'))
   send(said(3, { agent: 'a1' }, 'Two.'))
   await see('Two.')
-  const seat = () => document.querySelector('.seat.chosen')?.textContent?.trim()
+  const seat = () => document.querySelector('.seat.chosen .name')?.textContent?.trim()
   document.querySelector<HTMLElement>('.message')!.click()
   flushSync()
   expect(seat()).toBe('Sam')
@@ -666,7 +676,203 @@ test('stg-08 without 3D the flat stage stays, and says why', async () => {
   await see('The 3D room does not work on this computer.')
   expect(canvas()).toBeNull()
   expect(document.querySelectorAll('.seat')).toHaveLength(3)
+  // It may work the next time. So what is saved is what the user wanted, and not what happened.
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d' })]))
+  press('Flat')
+  expect(shown()).not.toContain('does not work')
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen()))
   vi.mocked(console.error).mockRestore()
+})
+
+test('stg-08 on linux a note offers 3D, but only the first time', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: 'usual' })
+  talking()
+  await see('You can try the 3D room.')
+  await vi.waitFor(() => expect(saves()).toEqual([chosen()]))
+  expect(canvas()).toBeNull()
+  press('Library')
+  await vi.waitFor(() => press('Conversation'))
+  expect(shown(), 'it stays until it is closed').toContain('You can try the 3D room.')
+  press('Try 3D')
+  expect(shown()).not.toContain('You can try')
+  await vi.waitFor(() => expect(canvas()).not.toBeNull())
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: '3d' })))
+})
+
+test('stg-08 the look that was chosen is there again, and brings no note', async () => {
+  talking()
+  await see('Tea?')
+  expect(shown()).not.toContain('You can try')
+  expect(saves()).toEqual([])
+  await unmount(app)
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(canvas()).not.toBeNull())
+  expect(saves()).toEqual([])
+})
+
+test('stg-08 on windows the room opens without a question, and nothing is saved', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
+  answers['GET /api/settings'] = () => chosen({ look: 'usual' })
+  talking()
+  await vi.waitFor(() => expect(canvas()).not.toBeNull())
+  expect(shown()).not.toContain('You can try')
+  expect(saves()).toEqual([])
+})
+
+test('stg-07 stg-08 a slow room offers less, step by step, and changes nothing by itself', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  const slow = () => {
+    room.options!.onslow()
+    flushSync()
+  }
+  expect(room.options!.quality).toBe('high')
+  slow()
+  expect(shown()).toContain('The 3D room is slow on this computer.')
+  expect(saves()).toEqual([])
+  press('Use medium quality')
+  expect(shown()).not.toContain('is slow')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2)) // it was opened again, with everyone in it
+  expect(room.did).toContain('dispose')
+  expect(room.options!.quality).toBe('medium')
+  slow()
+  press('Use low quality')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(3))
+  slow()
+  expect(shown()).not.toContain('Use ')
+  press('Show the flat view')
+  expect(canvas()).toBeNull()
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: 'flat', quality: 'low' })))
+  expect(saves().map(({ quality }) => quality)).toEqual(['medium', 'low', 'low'])
+})
+
+test('stg-08 who wants to leave a slow room as it is, is not asked again', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  room.options!.onslow()
+  flushSync()
+  press('Leave it')
+  expect(shown()).not.toContain('is slow')
+  press('Library')
+  await vi.waitFor(() => press('Conversation'))
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  room.options!.onslow()
+  flushSync()
+  expect(shown()).not.toContain('is slow')
+  expect(saves()).toEqual([])
+})
+
+test('stg-07 stg-08 quick choices are saved one after another, and the last one counts', async () => {
+  const waiting: (() => void)[] = []
+  answers['PUT /api/settings'] = () => new Promise<void>((resolve) => waiting.push(resolve))
+  talking()
+  await see('Tea?')
+  press('3D')
+  press('Flat')
+  press('3D')
+  for (let n = 1; n <= 3; n++) {
+    await vi.waitFor(() => expect(waiting).toHaveLength(n))
+    waiting[n - 1]!()
+  }
+  expect(saves().at(-1)).toEqual(chosen({ look: '3d' }))
+})
+
+test('stg-08 a choice that cannot be saved counts all the same, and the page says so', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  answers['PUT /api/settings'] = () => refuse('internal', 'No.')
+  talking()
+  await see('Tea?')
+  press('3D')
+  await see('Hobha could not save it.')
+  expect(canvas()).not.toBeNull()
+  // The next setting that is saved takes the choice along.
+  delete answers['PUT /api/settings']
+  press('Settings')
+  await see('Key saved')
+  choose('Less movement', 'less')
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: '3d', movement: 'less' })))
+  await vi.waitFor(() => expect(document.querySelector('select')!.disabled).toBe(false))
+  press('Conversation')
+  expect(shown()).not.toContain('could not save')
+})
+
+/** Chooses from a list on the page for settings. */
+function choose(label: string, value: string) {
+  const field = [...document.querySelectorAll('label')].find((one) => one.textContent!.trim().startsWith(label))!
+  const list = field.querySelector('select')!
+  list.value = value
+  list.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  return list
+}
+
+test('stg-07 ui-07 quality and less movement are settings, and count in the conversation that is open', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options!.calm()).toBe(false)
+  press('Settings')
+  await see('Key saved')
+  choose('Quality of the 3D room', 'low')
+  await see('For slow computers.')
+  choose('Less movement', 'less')
+  await vi.waitFor(() => expect(saves()).toHaveLength(2))
+  expect(saves().at(-1)).toEqual(chosen({ look: '3d', quality: 'low', movement: 'less' }))
+  press('Conversation')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect(room.options!.quality).toBe('low')
+  expect(room.options!.calm()).toBe(true)
+})
+
+test('ui-07 without a choice, the computer decides about movement', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options!.calm()).toBe(true)
+})
+
+test('stg-07 a setting that cannot be saved goes back', async () => {
+  answers['PUT /api/settings'] = () => refuse('internal', 'That did not work.')
+  open()
+  await see('Who speaks next')
+  press('Settings')
+  await see('Key saved')
+  const list = choose('Quality of the 3D room', 'low')
+  await see('That did not work.')
+  expect(list.value).toBe('high')
+  expect(shown()).toContain('as sharp as your screen allows')
+})
+
+/** The words under the names on the flat stage. */
+const signs = () => [...document.querySelectorAll('.seat .sign')].map((one) => one.textContent!.trim())
+
+test('stg-08 the flat stage says in words what everyone does, like the 3D room', async () => {
+  const { send } = talking()
+  await see('Tea?')
+  expect(signs()).toEqual(['idle', 'idle'])
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await vi.waitFor(() => expect(signs()).toEqual(['thinking', 'idle']))
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea.' })
+  await vi.waitFor(() => expect(signs()).toEqual(['speaking', 'listening']))
+  // The last words are still in the bubble, while the next one already thinks.
+  send(event(3, 'MessageCommitted', { author: { agent: 'a1' }, text: 'Tea.', to: null, replying_to: null, cut_off: false }, new Date().toISOString()))
+  send(event(4, 'TurnStarted', { agent: 'a2' }))
+  await vi.waitFor(() => expect(signs()).toEqual(['speaking', 'thinking']))
+  // The sign is read out together with the name.
+  const seat = document.querySelector('button.seat')!
+  expect(document.getElementById(seat.getAttribute('aria-describedby')!)!.textContent!.trim()).toBe('speaking')
+})
+
+test('stg-08 the flat stage says who is silenced and who is eliminated', async () => {
+  const [sam, riya] = session().agents
+  talking(session({ agents: [{ ...sam, state: 'silenced' }, { ...riya, state: 'eliminated' }] }))
+  await see('Tea?')
+  await vi.waitFor(() => expect(signs()).toEqual(['silenced', 'eliminated']))
 })
 
 test('ui-01 the chat can be made wider with the keyboard', async () => {

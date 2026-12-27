@@ -1,22 +1,25 @@
-<!-- The user's name, providers and keys. -->
+<!-- The user's name, providers and keys, and how the stage looks. -->
 <script lang="ts">
   import { explain, Refusal, type Api } from '../api'
+  import type { Choices } from '../choices.svelte'
   import type { AppChoices } from '../generated/AppChoices'
+  import type { Movement } from '../generated/Movement'
   import type { ProviderKind } from '../generated/ProviderKind'
   import { services, usualLabel } from '../services'
   import type { ProviderView } from '../generated/ProviderView'
+  import type { Quality } from '../generated/Quality'
   import type { Reason } from '../generated/Reason'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
   interface Props {
     api: Api
-    choices: AppChoices
+    choices: Choices
     onname: () => void
   }
-  let { api, choices = $bindable(), onname }: Props = $props()
+  let { api, choices, onname }: Props = $props()
 
   // svelte-ignore state_referenced_locally
-  let name = $state(choices.user_name ?? '')
+  let name = $state(choices.now.user_name ?? '')
   let nameSaved = $state(false)
   let providers = $state<ProviderView[]>([])
   let problem = $state('')
@@ -56,19 +59,27 @@
 
   async function saveName(event: SubmitEvent) {
     event.preventDefault()
-    nameSaved = await attempt(() => saveChoices({ ...choices, user_name: name }))
+    nameSaved = await attempt(async () => {
+      await choices.save({ user_name: name })
+      await choices.load() // the name may have been tidied up
+    })
     onname()
   }
 
-  async function saveChoices(changed: AppChoices) {
-    await api.saveSettings(changed)
-    choices = await api.settings() // the name may have been tidied up
-  }
-  const confirmStop = (event: Event & { currentTarget: HTMLInputElement }) => {
-    const box = event.currentTarget
-    void attempt(() => saveChoices({ ...choices, confirm_stop: box.checked })).then(() => {
-      box.checked = choices.confirm_stop
-    })
+  /** If it could not be saved, the page goes back to showing what still counts. */
+  const save = (change: Partial<AppChoices>, goBack: () => void) =>
+    attempt(() => choices.save(change)).then((saved) => saved || goBack())
+  const confirmStop = ({ currentTarget: box }: { currentTarget: HTMLInputElement }) =>
+    save({ confirm_stop: box.checked }, () => (box.checked = choices.now.confirm_stop))
+  const setQuality = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
+    save({ quality: list.value as Quality }, () => (list.value = choices.now.quality))
+  const setMovement = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
+    save({ movement: list.value as Movement }, () => (list.value = choices.now.movement))
+
+  const qualities: Record<Quality, string> = {
+    high: 'Dark outlines, soft shadows, and as sharp as your screen allows.',
+    medium: 'Dark outlines, simple shadows, and less sharp on fine screens.',
+    low: 'No outlines and no shadows. For slow computers.',
   }
 
   const hint = $derived(services.find((service) => service.kind === form?.kind)?.hint)
@@ -84,7 +95,7 @@
   const edit = ({ id, kind, label, address, has_key }: ProviderView) =>
     (form = { id, kind, label, address, hasKey: has_key, key: '' })
 
-  async function save(event: SubmitEvent) {
+  async function saveProvider(event: SubmitEvent) {
     event.preventDefault()
     if (!form) return
     const { id, kind, label, address } = form
@@ -155,7 +166,7 @@
     {/each}
 
     {#if form}
-      <form class="note new" onsubmit={save}>
+      <form class="note new" onsubmit={saveProvider}>
         {#if form.id === null}
           <label class="field">
             Service
@@ -209,8 +220,29 @@
   <section class="card">
     <h2>Conversations</h2>
     <label>
-      <input type="checkbox" checked={choices.confirm_stop} disabled={busy} onchange={confirmStop} />
+      <input type="checkbox" checked={choices.now.confirm_stop} disabled={busy} onchange={confirmStop} />
       Ask before Stop ends a conversation for good
+    </label>
+  </section>
+
+  <section class="card">
+    <h2>Stage</h2>
+    <label class="field">
+      Quality of the 3D room
+      <select value={choices.now.quality} disabled={busy} onchange={setQuality}>
+        <option value="high">High</option>
+        <option value="medium">Medium</option>
+        <option value="low">Low</option>
+      </select>
+      <span class="soft">{qualities[choices.now.quality]}</span>
+    </label>
+    <label class="field">
+      Less movement
+      <select value={choices.now.movement} disabled={busy} onchange={setMovement}>
+        <option value="system">As my computer says</option>
+        <option value="less">Always</option>
+      </select>
+      <span class="soft">The 3D room stays, but nobody waves or turns, and the camera does not glide.</span>
     </label>
   </section>
 

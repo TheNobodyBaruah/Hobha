@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { Api } from './api'
+  import { Choices } from './choices.svelte'
   import type { OpenProblem } from './generated/OpenProblem'
   import { newDraft } from './draft'
-  import type { AppChoices } from './generated/AppChoices'
   import type { SessionStatus } from './generated/SessionStatus'
   import type { SessionView } from './generated/SessionView'
-  import { type StageLook, usualLook } from './parts/Stage.svelte'
   import StopButton from './parts/StopButton.svelte'
   import Agents from './screens/Agents.svelte'
   import Conversation from './screens/Conversation.svelte'
@@ -16,7 +15,7 @@
   import { Talk } from './talk.svelte'
   import { connect } from './tauri'
 
-  type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api } | { is: 'failed'; problem: OpenProblem }
+  type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api; choices: Choices } | { is: 'failed'; problem: OpenProblem }
   type Screen = 'new' | 'library' | 'agents' | 'settings' | 'talk'
 
   let status = $state<Status>({ is: 'starting', slow: false })
@@ -28,10 +27,8 @@
   /** An old one from the library, open only for reading (HIST-04). */
   let reading = $state.raw<Talk | null>(null)
   let search = $state<Search>({ query: '', state: null })
-  let choices = $state<AppChoices>({ user_name: null, confirm_stop: true })
   /** How much of the width the chat has, in percent (UI-01). */
   let share = $state(30)
-  let look = $state<StageLook>(usualLook(navigator.userAgent))
 
   const tabs = $derived<[Screen, string][]>([
     ...(talk ? [['talk', 'Conversation'] as [Screen, string]] : []),
@@ -86,7 +83,8 @@
     const slow = setTimeout(() => (status = { is: 'starting', slow: true }), 3000)
     try {
       const api = new Api(await connect())
-      choices = await api.settings()
+      const choices = new Choices(api)
+      await choices.load()
       // If the page was loaded again, a conversation may still be running, and needs its Stop button.
       const newest = async (state: SessionStatus) => (await api.library({ state })).conversations[0]?.session
       const running = (await newest('running')) ?? (await newest('ending'))
@@ -94,7 +92,7 @@
       const shown = running ?? (await newest('paused'))
       if (shown) watch(new Talk(api, shown.id))
       if (!running) screen = 'new'
-      status = { is: 'ready', api }
+      status = { is: 'ready', api, choices }
     } catch (error) {
       status = { is: 'failed', problem: toProblem(error) }
     } finally {
@@ -125,7 +123,7 @@
     {#if talk?.session && !talk.over && talk.session.status !== 'draft' && screen !== 'talk'}
       <span class="row push">
         <span class="soft">{talk.session.topic}</span>
-        <StopButton api={status.api} {talk} bind:choices />
+        <StopButton {talk} choices={status.choices} />
         {#if talk.problem}<span class="problem" role="alert">{talk.problem}</span>{/if}
       </span>
     {/if}
@@ -133,7 +131,7 @@
   <main>
     {#if screen === 'settings'}
       <!-- A draft that was saved before has the old name in it. -->
-      <Settings api={status.api} bind:choices onname={() => (draft.saved = null)} />
+      <Settings api={status.api} choices={status.choices} onname={() => (draft.saved = null)} />
     {:else if screen === 'agents'}
       <Agents api={status.api} />
     {:else if screen === 'library' && reading}
@@ -141,9 +139,8 @@
         <Conversation
           api={status.api}
           talk={reading}
-          bind:choices
+          choices={status.choices}
           bind:share
-          bind:look
           onleave={() => read(null)}
           reading={{
             blockedBy: talk?.runs ? talk.session!.topic : null,
@@ -162,7 +159,7 @@
       />
     {:else if screen === 'talk' && talk}
       {#key talk}
-        <Conversation api={status.api} {talk} bind:choices bind:share bind:look onleave={() => (screen = 'new')} />
+        <Conversation api={status.api} {talk} choices={status.choices} bind:share onleave={() => (screen = 'new')} />
       {/key}
     {:else}
       <NewConversation

@@ -6,7 +6,6 @@ import {
   Mesh,
   MOUSE,
   type Object3D,
-  PCFSoftShadowMap,
   PerspectiveCamera,
   PointLight,
   Raycaster,
@@ -17,12 +16,15 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
+import type { Quality } from '../generated/Quality'
 import type { Who } from './cast'
 import { Creature } from './creature'
 import { towards } from './lives'
 import { loadModels } from './model'
 import type { Mood } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
+import { Pace } from './pace'
+import { type Finish, FINISHES } from './quality'
 import { room, stools } from './room'
 import { seats, USER_PLACE, type Place } from './seats'
 import { SIMPLE } from './theme'
@@ -48,8 +50,12 @@ export interface Scenery {
 export interface Options {
   /** Someone was clicked. */
   onpick: (id: string) => void
-  /** For people who asked their computer for less movement (UI-07). */
+  /** For people who want less movement (UI-07). */
   calm: () => boolean
+  /** Stays the same as long as the room is open (STG-07). */
+  quality: Quality
+  /** The room has been slow for several seconds. Called at most once (STG-08). */
+  onslow: () => void
 }
 
 const GLIDE_MS = 600
@@ -83,6 +89,8 @@ export class Stage {
   private before = 0
   private readonly names = new Map<string, HTMLElement>()
   private readonly resized: ResizeObserver
+  private readonly finish: Finish
+  private readonly pace = new Pace()
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
   private frame = 0
   private glide: { from: View; to: View; start: number | null } | null = null
@@ -101,10 +109,12 @@ export class Stage {
     private readonly canvas: HTMLCanvasElement,
     private readonly options: Options,
   ) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true })
-    this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = PCFSoftShadowMap
+    this.finish = FINISHES[options.quality]
+    this.renderer = new WebGLRenderer({ canvas, antialias: this.finish.smooth })
+    this.renderer.shadowMap.enabled = this.finish.shadows !== null
+    if (this.finish.shadows !== null) this.renderer.shadowMap.type = this.finish.shadows
     this.lines = new OutlineEffect(this.renderer, { defaultThickness: 0.0032, defaultColor: [0.09, 0.06, 0.05] })
+    this.lines.enabled = this.finish.outlines
     const { group, background } = room(SIMPLE)
     this.scene.background = background
     this.scene.add(group, this.stools, this.people, this.glow)
@@ -135,6 +145,7 @@ export class Stage {
     this.stools.add(...stools([USER_PLACE, ...places], SIMPLE))
     if (userTakesPart) this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
     for (const [i, place] of places.entries()) this.seat(agents[i]!, place)
+    this.pace.restart()
     this.wake()
   }
 
@@ -246,11 +257,17 @@ export class Stage {
     this.before = now
     if (this.glide) this.step(now)
     this.act(now, seconds)
-    if (this.canvas.clientWidth) {
-      this.lines.render(this.scene, this.camera)
-      this.placeNames()
-    }
+    const seen = this.canvas.clientWidth > 0
+    if (seen) this.paint()
+    // Only then one picture follows the other. In a pause there are few of them on purpose.
+    if (!seen || !this.scenery.runs || document.hidden) this.pace.restart()
+    else if (this.pace.isSlow(now)) this.options.onslow()
     if (this.scenery.runs || now < this.settled) this.draw()
+  }
+
+  private paint(): void {
+    this.lines.render(this.scene, this.camera)
+    this.placeNames()
   }
 
   /** Everyone does a little more of what they are doing. */
@@ -307,7 +324,8 @@ export class Stage {
   private readonly resize = (): void => {
     const { clientWidth: width, clientHeight: height } = this.canvas.parentElement ?? this.canvas
     if (!width || !height) return // a narrow window can hide the stage
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio))
+    this.pace.restart()
+    this.renderer.setPixelRatio(Math.min(this.finish.sharpest, devicePixelRatio))
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
@@ -315,6 +333,8 @@ export class Stage {
       this.glide = null
       this.put(this.whole())
     }
+    // A new size empties the picture. Without this, the room would be blank until the next one is drawn.
+    if (this.seated.size) this.paint()
     this.draw()
   }
 

@@ -167,21 +167,41 @@ async fn prd_10_mistakes_in_a_request_are_not_repeated() {
 }
 
 #[tokio::test]
+async fn stg_07_stg_08_ui_07_how_the_stage_looks_is_remembered() {
+    let (api, _) = Api::new(says("Tea")).await;
+    for (look, quality, movement) in [("3d", "low", "less"), ("flat", "medium", "system")] {
+        let chosen = json!({
+            "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
+        });
+        let request = api.request(Method::PUT, "/api/settings").json(&chosen);
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+        let saved: Value = api.get("/api/settings").await.json().await.unwrap();
+        assert_eq!(saved, chosen);
+    }
+}
+
+#[tokio::test]
 async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
-    let request = api.request(Method::PUT, "/api/settings");
-    let request = request.json(&json!({ "user_name": " Asha\n", "confirm_stop": false }));
-    assert_eq!(
-        request.send().await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
+    let mut all = json!({
+        "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
+    });
+    let save = |choices: &Value| {
+        let request = api.request(Method::PUT, "/api/settings");
+        request.json(choices).send()
+    };
+    assert_eq!(save(&all).await.unwrap().status(), StatusCode::NO_CONTENT);
     let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
     assert_eq!(choices.user_name.as_deref(), Some("Asha"));
     assert!(!choices.confirm_stop);
     // Leaving one out would change it without anybody noticing.
-    let half = api.request(Method::PUT, "/api/settings");
-    let half = half.json(&json!({ "user_name": "Mina" })).send();
-    problem(half.await.unwrap(), StatusCode::BAD_REQUEST).await;
+    all["user_name"] = json!("Mina");
+    for name in ["confirm_stop", "look", "quality", "movement"] {
+        let mut half = all.clone();
+        half.as_object_mut().unwrap().remove(name);
+        problem(save(&half).await.unwrap(), StatusCode::BAD_REQUEST).await;
+    }
     let new = api.create(new_session(&["Sam", "Riya"])).await;
     assert_eq!(new.user_name.as_deref(), Some("Asha"));
     let mut named = new_session(&["Sam", "Riya"]);

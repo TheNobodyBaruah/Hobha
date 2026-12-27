@@ -5,7 +5,7 @@ use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
     SessionKind, SessionStatus, Settings, Thinking,
 };
-use hobha_store::{NewSession, ProviderKind};
+use hobha_store::{Movement, NewSession, ProviderKind, Quality, StageLook};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -117,6 +117,9 @@ pub struct AppChoices {
     pub user_name: Option<String>,
     /// Does Stop ask first (RUN-06)?
     pub confirm_stop: bool,
+    pub look: StageLook,
+    pub quality: Quality,
+    pub movement: Movement,
 }
 
 /// A conversation as it is now. Its messages come from the event stream.

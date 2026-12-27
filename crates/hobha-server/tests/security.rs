@@ -91,7 +91,10 @@ async fn sec_02_another_web_page_is_refused() {
     ] {
         for method in [Method::GET, Method::PUT, Method::OPTIONS] {
             let request = api.request(method, "/api/settings");
-            let request = request.json(&json!({ "user_name": "Mallory", "confirm_stop": false }));
+            // Everything is there, so only the origin can be the reason to refuse it.
+            let request = request.json(&json!({
+                "user_name": "Mallory", "confirm_stop": false, "look": "flat", "quality": "low", "movement": "less",
+            }));
             let refused = request.header(ORIGIN, origin).send().await.unwrap();
             assert!(!allows_anybody(refused.headers()), "{origin}");
             let problem = problem(refused, StatusCode::FORBIDDEN).await;
@@ -99,7 +102,7 @@ async fn sec_02_another_web_page_is_refused() {
         }
     }
     let settings = api.get("/api/settings").await;
-    let untouched = r#"{"user_name":null,"confirm_stop":true}"#;
+    let untouched = r#"{"user_name":null,"confirm_stop":true,"look":"usual","quality":"high","movement":"system"}"#;
     assert_eq!(settings.text().await.unwrap(), untouched);
 }
 
