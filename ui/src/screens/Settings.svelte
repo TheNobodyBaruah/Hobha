@@ -8,6 +8,7 @@
   import { services, usualLabel } from '../services'
   import type { ProviderView } from '../generated/ProviderView'
   import type { Quality } from '../generated/Quality'
+  import type { RoomTheme } from '../generated/RoomTheme'
   import type { Reason } from '../generated/Reason'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
@@ -73,9 +74,17 @@
     save({ confirm_stop: box.checked }, () => (box.checked = choices.now.confirm_stop))
   const setQuality = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
     save({ quality: list.value as Quality }, () => (list.value = choices.now.quality))
+  const setRoom = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
+    save({ room: list.value as RoomTheme }, () => (list.value = choices.now.room))
   const setMovement = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
     save({ movement: list.value as Movement }, () => (list.value = choices.now.movement))
 
+  const rooms: Record<RoomTheme, { name: string; about: string }> = {
+    simple: { name: 'Simple', about: 'A plain, bright room with nothing but the table.' },
+    living_room: { name: 'Living room', about: 'A cosy evening with a fire, books and a sleeping cat.' },
+    sci_fi: { name: 'Sci-fi', about: 'A quiet station with a window onto the stars.' },
+    horror: { name: 'Horror', about: 'An old haunted house. It is spooky, but without blood, sudden scares or flashing light.' },
+  }
   const qualities: Record<Quality, string> = {
     high: 'Dark outlines, soft shadows, and as sharp as your screen allows.',
     medium: 'Dark outlines, simple shadows, and less sharp on fine screens.',
@@ -227,6 +236,13 @@
 
   <section class="card">
     <h2>Stage</h2>
+    <label class="field">
+      Room around the table
+      <select value={choices.now.room} disabled={busy} onchange={setRoom}>
+        {#each Object.entries(rooms) as [room, { name }] (room)}<option value={room}>{name}</option>{/each}
+      </select>
+      <span class="soft">{rooms[choices.now.room].about} The flat view stays as it is.</span>
+    </label>
     <label class="field">
       Quality of the 3D room
       <select value={choices.now.quality} disabled={busy} onchange={setQuality}>

@@ -98,6 +98,7 @@ pub struct AppSettings {
     pub look: StageLook,
     pub quality: Quality,
     pub movement: Movement,
+    pub room: RoomTheme,
 }
 
 /// How the stage looks (STG-08).
@@ -132,6 +133,17 @@ pub enum Movement {
     Less,
 }
 
+/// The room around the table (STG-10).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomTheme {
+    #[default]
+    Simple,
+    LivingRoom,
+    SciFi,
+    Horror,
+}
+
 impl Default for AppSettings {
     fn default() -> AppSettings {
         AppSettings {
@@ -140,6 +152,7 @@ impl Default for AppSettings {
             look: StageLook::default(),
             quality: Quality::default(),
             movement: Movement::default(),
+            room: RoomTheme::default(),
         }
     }
 }

@@ -7,6 +7,7 @@
   import type { AgentId } from '../generated/AgentId'
   import type { Movement } from '../generated/Movement'
   import type { Quality } from '../generated/Quality'
+  import type { RoomTheme } from '../generated/RoomTheme'
   import { moodAt } from '../stage/moods'
   import type { Person, Stage } from '../stage/stage'
   import type { Talk } from '../talk.svelte'
@@ -16,14 +17,15 @@
     talk: Talk
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
-    /** The room has to be opened again to change it. */
+    /** The room has to be opened again to change these two. */
     quality: Quality
+    theme: RoomTheme
     movement: Movement
     /** This computer cannot show it. */
     onfail: () => void
     onslow: () => void
   }
-  let { talk, focus, onfocus, quality, movement, onfail, onslow }: Props = $props()
+  let { talk, focus, onfocus, quality, theme, movement, onfail, onslow }: Props = $props()
 
   let canvas: HTMLCanvasElement
   let stage = $state.raw<Stage>()
@@ -44,7 +46,7 @@
     void (async () => {
       try {
         const { Stage } = await import('../stage/stage')
-        const opened = await Stage.open(canvas, { onpick: pick, calm, quality, onslow: () => onslow() })
+        const opened = await Stage.open(canvas, { onpick: pick, calm, quality, theme, view: talk.view, onslow: () => onslow() })
         if (gone) opened.dispose()
         else stage = opened
       } catch (error) {
@@ -54,6 +56,7 @@
     })()
     return () => {
       gone = true
+      if (stage) talk.view = stage.view() // so that a look at the settings does not move the camera
       stage?.dispose()
     }
   })

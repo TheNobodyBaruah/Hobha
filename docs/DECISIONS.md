@@ -2,6 +2,47 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Themes for the room (M4.7)
+
+**The owner's decisions**
+
+- **Four rooms: Simple, Living room, Sci-fi and Horror** (STG-10). A new installation starts with the simple one, which
+  looks as before.
+- **Furniture that is in the way is hidden:** while the camera is inside of it, or while it stands between the camera and
+  someone at the table.
+- **Only walls and corners are dark.** The table has the same light in every room, so that nobody disappears.
+- **The flat view stays as it is,** because its job is to be clear and fast.
+- Horror is spooky, but without blood, sudden scares or flashing light.
+
+**How it works**
+
+- **A theme is one description** (`theme.ts`): the colours, the light, and a function that puts the furniture into the room
+  (`rooms/`). Seats, the shape of the table and the limits of the camera are not part of it.
+- **Everything is simple shapes in code,** joined into 20 to 30 pieces for each room. There are no new packages, files or
+  pictures, so the content security policy stays as strict as it is.
+- **What hangs on a wall is at most 0.8 m deep.** The camera always stays that far away from the walls, so these things can
+  never be in its way. Only what stands free has to be hidden at times.
+- **Lamps, candles and screens are bright colours and not real lights.** Real ones would cost speed for every dot, and
+  would make the creatures look different in each room.
+- **Nothing in the rooms moves.** So nothing has to be drawn during a pause, and "less movement" stays true.
+- **Furniture throws no shadow,** because shadows are drawn only around the table.
+- **The choice is on the Settings page,** and is saved with the others (`room`), so there is no migration. Older settings
+  get the simple room.
+- **The conversation remembers its camera** until Hobha is closed. The page opens the room again after a look at the
+  settings, and the camera showed the whole table then. That is also better than what M4.6 did after another quality.
+
+**Tests for each room:** at most 40,000 triangles, everything inside of the room and away from the seats, nothing hidden in
+the first view and in the close-ups, and the same light as in the simple room.
+
+- **Every creature stands out from floor, carpet and walls.** The test compares their main colours with the numbers of
+  Oklab, where black and white are 1 apart: at least 0.11. The simple room is not tested for this. Its carpet is only
+  0.05 away from Pebblepuff, but the owner has approved that room, and the dark outlines help.
+
+**The chat lost the newest words when it got narrower** (UI-02). The same text then needs more lines, so the end moves away,
+and Hobha took that for the user scrolling up. In a hidden browser that happened in 30 of 30 tries when the chat was dragged
+narrower, and in none of 30 after the repair. Now only a move upwards in a list that kept its size counts
+(`follow.svelte.ts`). The thoughts use the same code.
+
 ## 2026-12-27: Quality settings and the simple view (M4.6)
 
 **The owner's decisions**

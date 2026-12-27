@@ -9,6 +9,7 @@ import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Update } from './generated/Update'
 import { Replay } from './replay.svelte'
+import type { Kept } from './stage/view'
 import { happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
 
@@ -90,6 +91,8 @@ export class Talk {
   complete = $state(false)
   /** Shows a conversation that has ended once more, from its events. */
   replay = $state.raw<Replay | null>(null)
+  /** Where the user left the camera of the 3D room, or nothing if it shows the whole table. */
+  view: Kept | null = null
   /** The number of the message to begin reading at, until that has been done. */
   startAt: number | null
 

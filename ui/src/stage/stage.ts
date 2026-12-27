@@ -17,8 +17,10 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
 import type { Quality } from '../generated/Quality'
+import type { RoomTheme } from '../generated/RoomTheme'
 import type { Who } from './cast'
 import { Creature } from './creature'
+import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
 import type { Mood } from './moods'
@@ -27,8 +29,8 @@ import { Pace } from './pace'
 import { type Finish, FINISHES } from './quality'
 import { room, stools } from './room'
 import { seats, USER_PLACE, type Place } from './seats'
-import { SIMPLE } from './theme'
-import { closeUp, keepInside, TURN, turned, wholeTable, type View } from './view'
+import { type Theme, THEMES } from './theme'
+import { closeUp, type Kept, keepInside, TURN, turned, wholeTable, type View } from './view'
 
 export interface Person {
   id: string
@@ -54,6 +56,10 @@ export interface Options {
   calm: () => boolean
   /** Stays the same as long as the room is open (STG-07). */
   quality: Quality
+  /** Stays the same too (STG-10). */
+  theme: RoomTheme
+  /** Where the user left the camera before, or nothing for the whole table. */
+  view: Kept | null
   /** The room has been slow for several seconds. Called at most once (STG-08). */
   onslow: () => void
 }
@@ -90,6 +96,8 @@ export class Stage {
   private readonly names = new Map<string, HTMLElement>()
   private readonly resized: ResizeObserver
   private readonly finish: Finish
+  private readonly theme: Theme
+  private readonly furniture: Furniture
   private readonly pace = new Pace()
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
   private frame = 0
@@ -115,7 +123,9 @@ export class Stage {
     if (this.finish.shadows !== null) this.renderer.shadowMap.type = this.finish.shadows
     this.lines = new OutlineEffect(this.renderer, { defaultThickness: 0.0032, defaultColor: [0.09, 0.06, 0.05] })
     this.lines.enabled = this.finish.outlines
-    const { group, background } = room(SIMPLE)
+    this.theme = THEMES[options.theme]
+    const { group, background, furniture } = room(this.theme)
+    this.furniture = furniture
     this.scene.background = background
     this.scene.add(group, this.stools, this.people, this.glow)
 
@@ -136,13 +146,24 @@ export class Stage {
     this.resized = new ResizeObserver(this.resize)
     this.resized.observe(canvas.parentElement ?? canvas)
     this.resize()
+    if (options.view) {
+      this.untouched = false
+      this.put({ camera: new Vector3(...options.view.camera), target: new Vector3(...options.view.target) })
+    }
+  }
+
+  /** Where the user has put the camera, or nothing if it still shows the whole table. */
+  view(): Kept | null {
+    if (this.untouched) return null
+    const { camera, target } = this.glide?.to ?? { camera: this.camera.position, target: this.controls.target }
+    return { camera: camera.toArray(), target: target.toArray() }
   }
 
   /** Who sits at the table. The user's stool stays when they only listen. */
   show(agents: Person[], userTakesPart: boolean): void {
     this.empty()
     const places = seats(agents.length)
-    this.stools.add(...stools([USER_PLACE, ...places], SIMPLE))
+    this.stools.add(...stools([USER_PLACE, ...places], this.theme))
     if (userTakesPart) this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
     for (const [i, place] of places.entries()) this.seat(agents[i]!, place)
     this.pace.restart()
@@ -266,6 +287,7 @@ export class Stage {
   }
 
   private paint(): void {
+    this.furniture.makeWay(this.camera.position)
     this.lines.render(this.scene, this.camera)
     this.placeNames()
   }

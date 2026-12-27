@@ -11,6 +11,7 @@ import {
   ExtrudeGeometry,
   Float32BufferAttribute,
   LatheGeometry,
+  type Material,
   Matrix4,
   Mesh,
   type Object3D,
@@ -122,10 +123,10 @@ export class Clay {
   }
 
   /** Puts everything together. */
-  finish(): void {
+  finish(material: Material = painted, shadows = true): void {
     for (const [to, pieces] of this.pieces) {
-      const mesh = new Mesh(mergeGeometries(pieces), painted)
-      mesh.castShadow = true
+      const mesh = new Mesh(mergeGeometries(pieces), material)
+      mesh.castShadow = shadows
       to.add(mesh)
       for (const piece of pieces) piece.dispose()
     }

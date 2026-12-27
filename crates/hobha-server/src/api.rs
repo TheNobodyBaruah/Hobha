@@ -82,6 +82,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         look: settings.look,
         quality: settings.quality,
         movement: settings.movement,
+        room: settings.room,
     }))
 }
 
@@ -93,6 +94,7 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     settings.look = choices.look;
     settings.quality = choices.quality;
     settings.movement = choices.movement;
+    settings.room = choices.room;
     rooms.store.save_app_settings(&settings).await?;
     Ok(StatusCode::NO_CONTENT)
 }

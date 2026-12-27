@@ -11,7 +11,14 @@ export const usualLook = (browser: string): Look => (/linux/i.test(browser) ? 'f
 
 export class Choices {
   readonly #api: Api
-  now = $state.raw<AppChoices>({ user_name: null, confirm_stop: true, look: 'usual', quality: 'high', movement: 'system' })
+  now = $state.raw<AppChoices>({
+    user_name: null,
+    confirm_stop: true,
+    look: 'usual',
+    quality: 'high',
+    movement: 'system',
+    room: 'simple',
+  })
   /** The 3D room could not be opened. This is not saved, because it may work the next time. */
   broken = $state(false)
   /** On Linux, says once that 3D can be tried. */

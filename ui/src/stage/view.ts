@@ -9,11 +9,17 @@ export interface View {
   target: Vector3
 }
 
+/** Where the user left the camera, without anything of three.js, so that the page can keep it. */
+export interface Kept {
+  camera: [number, number, number]
+  target: [number, number, number]
+}
+
 /** In metres. The table stands in the middle, with its long side along the width. */
 export const ROOM = { width: 28, depth: 24, height: 13 }
 
-/** How far the camera stays away from the wall, the ceiling and the floor. */
-const MARGIN = 0.8
+/** How far the camera stays away from the wall and the ceiling. What is not deeper than this never gets in its way. */
+export const MARGIN = 0.8
 const SIDE = ROOM.width / 2 - MARGIN
 const FRONT = ROOM.depth / 2 - MARGIN
 const LOWEST = 0.4

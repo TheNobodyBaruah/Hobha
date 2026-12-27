@@ -63,13 +63,14 @@
   </div>
   <div class="view">
     {#if look === '3d'}
-      {#key quality}
+      {#key `${quality} ${choices.now.room}`}
         <RoomStage
           bind:this={room}
           {talk}
           {focus}
           {onfocus}
           {quality}
+          theme={choices.now.room}
           movement={choices.now.movement}
           onfail={() => (choices.broken = true)}
           onslow={() => (slow = true)}
