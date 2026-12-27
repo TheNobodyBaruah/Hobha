@@ -32,6 +32,11 @@ Newest first. Each entry says what was decided and why.
 - **Tools are called `github_create_issue`** and not `mcp:github:create_issue`, because the services of models allow only
   letters, digits, `_` and `-`. A name is made once and then stays, because grants point to it. No added tool can have
   the name of one of Hobha's own, also not `bash`.
+- **The name of a deleted tool is never used again** (`0008_deleted_tools.sql`). A conversation remembers by name what
+  the user allowed, so another tool with this name would be allowed at once. If a server is deleted and added again, its
+  tools are called `github_create_issue_2`.
+- **A change, a delete or closing the app ends a server at once,** also if it is just starting or a tool still works.
+- **A proxy of the computer is used only for encrypted addresses.** It could read the token otherwise.
 - **The page shows letters that nobody can see** as `⟨200B⟩`. They could hide words from the user that a model reads.
 - **A tool that is switched off stops at once,** also if a conversation runs. New tools and new words reach a running
   conversation when it is paused and continued.
@@ -93,7 +98,8 @@ Newest first. Each entry says what was decided and why.
 - **An agent is shown only the start and the end of a long file that it wrote,** or of anything else long that it asks a
   tool for (CTX-04). A file can be longer than all that a small model may read. The tool, the events and the chat have
   all of it. Room for this is kept free, at most 1,000 tokens. Only the data that some services
-  want back unchanged is never shortened. If a service then says "too long", the results go, as before.
+  want back unchanged is never shortened (M5.5 changed this: it is left out if it is too long). If a service then says
+  "too long", the results go, as before.
 
 **Web pages (SEC-04)**
 

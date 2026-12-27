@@ -89,8 +89,16 @@ impl AddedTools for PgStore {
     }
 
     async fn delete_mcp_server(&self, id: Uuid) -> Result<(), StoreError> {
+        let mut change = self.pool.begin().await?;
+        sqlx::query("INSERT INTO deleted_tools SELECT id FROM tools WHERE mcp_server_id = $1")
+            .bind(id)
+            .execute(&mut *change)
+            .await?;
+        // Its tools go with it.
         let delete = sqlx::query("DELETE FROM mcp_servers WHERE id = $1").bind(id);
-        found(&delete.execute(&self.pool).await?)
+        found(&delete.execute(&mut *change).await?)?;
+        change.commit().await?;
+        Ok(())
     }
 
     async fn added_tools(&self) -> Result<Vec<AddedTool>, StoreError> {
@@ -123,7 +131,19 @@ impl AddedTools for PgStore {
         Ok(tools)
     }
 
+    async fn deleted_tools(&self) -> Result<Vec<String>, StoreError> {
+        let names = sqlx::query_scalar("SELECT name FROM deleted_tools ORDER BY name");
+        Ok(names.fetch_all(&self.pool).await?)
+    }
+
     async fn add_tool(&self, tool: &AddedTool) -> Result<(), StoreError> {
+        let deleted = self.deleted_tools().await?;
+        if deleted
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&tool.name))
+        {
+            return Err(StoreError::NameTaken);
+        }
         let (kind, server, their_name, mark, config) = columns(tool)?;
         let added = sqlx::query(
             "INSERT INTO tools (id, kind, description, input_schema, enabled, mcp_server_id,
@@ -173,8 +193,14 @@ impl AddedTools for PgStore {
     }
 
     async fn delete_tool(&self, name: &str) -> Result<(), StoreError> {
-        let delete =
-            sqlx::query("DELETE FROM tools WHERE id = $1 AND kind <> 'builtin'").bind(name);
-        found(&delete.execute(&self.pool).await?)
+        let mut change = self.pool.begin().await?;
+        let delete = sqlx::query("DELETE FROM tools WHERE id = $1 AND kind <> 'builtin'");
+        found(&delete.bind(name).execute(&mut *change).await?)?;
+        sqlx::query("INSERT INTO deleted_tools VALUES ($1)")
+            .bind(name)
+            .execute(&mut *change)
+            .await?;
+        change.commit().await?;
+        Ok(())
     }
 }

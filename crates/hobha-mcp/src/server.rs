@@ -1,5 +1,6 @@
 //! A server that is started when somebody needs it, and ended when nobody does.
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use hobha_tools::ToolError;
 use rmcp::ServiceError;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::connect::{Open, connect};
@@ -39,6 +41,8 @@ pub struct Server {
     open: tokio::sync::Mutex<Option<Arc<Used>>>,
     /// What it offered last.
     seen: Mutex<Option<Vec<Offered>>>,
+    /// Once this is true, it never starts again.
+    ended: watch::Sender<bool>,
 }
 
 /// An open connection, and when it was used last.
@@ -55,6 +59,7 @@ impl Server {
             source,
             open: tokio::sync::Mutex::new(None),
             seen: Mutex::new(None),
+            ended: watch::Sender::new(false),
         })
     }
 
@@ -66,9 +71,29 @@ impl Server {
 
     /// Asks the server now, on a new connection.
     pub async fn look(self: &Arc<Self>) -> Result<Vec<Offered>, McpError> {
+        let looking = async {
+            self.close().await;
+            self.connected().await?;
+            Ok(self.seen().unwrap_or_default())
+        };
+        let ended = || McpError::NotReady("This server was stopped.".into());
+        self.unless_ended(looking).await.ok_or_else(ended)?
+    }
+
+    /// Ends the server for good, because it was changed or deleted, or the app closes. A start or a call that is on
+    /// its way is given up, or this would have to wait for it.
+    pub async fn end(&self) {
+        self.ended.send_replace(true);
         self.close().await;
-        self.connected().await?;
-        Ok(self.seen().unwrap_or_default())
+    }
+
+    async fn unless_ended<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let mut ended = self.ended.subscribe();
+        tokio::select! {
+            biased;
+            _ = ended.wait_for(|ended| *ended) => None,
+            done = work => Some(done),
+        }
     }
 
     /// Ends the server, or only the connection if it runs elsewhere. The next use opens it again.
@@ -141,6 +166,16 @@ impl Server {
 
     /// Uses a tool, if it is still the one that the user approved.
     pub(crate) async fn call(
+        self: &Arc<Self>,
+        approved: &Approved,
+        input: Map<String, Value>,
+    ) -> Result<String, ToolError> {
+        let ended = || ToolError::Failed("The server of this tool was stopped.".into());
+        let calling = self.call_now(approved, input);
+        self.unless_ended(calling).await.ok_or_else(ended)?
+    }
+
+    async fn call_now(
         self: &Arc<Self>,
         approved: &Approved,
         input: Map<String, Value>,

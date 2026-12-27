@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -25,6 +25,7 @@ pub struct MemoryStore {
     mcp_servers: Mutex<Vec<McpServer>>,
     /// Their names are in `tools` too.
     added_tools: Mutex<Vec<AddedTool>>,
+    deleted_tools: Mutex<BTreeSet<String>>,
     /// Oldest first.
     documents: Mutex<Vec<SavedDocument>>,
     /// Pieces of messages. In `piece`, the title is empty.
@@ -306,6 +307,7 @@ impl AddedTools for MemoryStore {
             let goes = matches!(&tool.from, ToolFrom::Mcp { server, .. } if *server == id);
             if goes {
                 names.remove(&tool.name);
+                self.deleted_tools.lock().unwrap().insert(tool.name.clone());
             }
             !goes
         });
@@ -316,7 +318,18 @@ impl AddedTools for MemoryStore {
         Ok(self.added_tools.lock().unwrap().clone())
     }
 
+    async fn deleted_tools(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.deleted_tools.lock().unwrap().iter().cloned().collect())
+    }
+
     async fn add_tool(&self, tool: &AddedTool) -> Result<(), StoreError> {
+        let deleted = self.deleted_tools().await?;
+        if deleted
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&tool.name))
+        {
+            return Err(StoreError::NameTaken);
+        }
         if let ToolFrom::Mcp { server, .. } = &tool.from
             && !self
                 .mcp_servers
@@ -346,6 +359,7 @@ impl AddedTools for MemoryStore {
         let place = tools.iter().position(|tool| tool.name == name);
         tools.remove(place.ok_or(StoreError::NotFound)?);
         self.tools.lock().unwrap().remove(name);
+        self.deleted_tools.lock().unwrap().insert(name.into());
         Ok(())
     }
 }

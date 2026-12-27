@@ -153,7 +153,7 @@ impl From<StoreError> for Problem {
             StoreError::NameTaken => {
                 return Problem::new(
                     Reason::NameTaken,
-                    "Another tool already has this name. Choose another one.",
+                    "Another tool has this name, or had it before you deleted it. Choose another one.",
                 );
             }
             StoreError::StillRunning => {

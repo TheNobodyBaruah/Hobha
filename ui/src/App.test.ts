@@ -1,5 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { visible } from './added'
 import App from './App.svelte'
 import { usualLook } from './choices.svelte'
 import type { ProviderView } from './generated/ProviderView'
@@ -1921,6 +1922,15 @@ test('tool-07 the exact command is shown, and nothing is started before the user
   // Its tools are off, and the user sees what each one costs.
   expect(document.querySelector<HTMLInputElement>('.tool input')!.checked).toBe(false)
   expect(shown()).toContain('about 1,200 tokens')
+})
+
+test('sec-03 letters that nobody can see are shown', () => {
+  // A space without width, a turned direction, two selectors, a filler, and a letter of the invisible alphabet.
+  for (const hidden of ['\u200B', '\u202E', '\uFE0F', '\u{E0101}', '\u3164', '\u{E0041}']) {
+    const code = hidden.codePointAt(0)!.toString(16).toUpperCase()
+    expect(visible(`a${hidden}b`)).toBe(`a⟨${code}⟩b`)
+  }
+  expect(visible('Tea, চাহ und Grüße.\n\t1 🍵')).toBe('Tea, চাহ und Grüße.\n\t1 🍵')
 })
 
 test('tool-07 a changed tool shows the old and the new words, and other tools do not approve it', async () => {

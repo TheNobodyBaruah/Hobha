@@ -4,11 +4,14 @@
 mod common;
 
 use std::env;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use common::{call, named, say, server};
 use hobha_mcp::{BadConnection, Connection, McpError, Program};
-use hobha_testkit::{be_an_mcp_server, mcp_tool};
+use hobha_testkit::{PretendMcp, be_an_mcp_server, mcp_tool};
 use hobha_tools::ToolError;
 use serde_json::json;
 use tokio::time::sleep;
@@ -57,6 +60,19 @@ fn main() {
         Some("complain") => {
             eprintln!("The key {} is wrong.", env::var("TEA_KEY").unwrap());
             std::process::exit(1);
+        }
+        // Never answers, as a program that is no MCP server. The line to the test breaks when it ends.
+        Some("silent") => {
+            let _line = TcpStream::connect(&given[1]).unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        Some("reach") => {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let there = Connection::Remote {
+                address: given[1].clone(),
+                token: Some("secret-tea".into()),
+            };
+            runtime.block_on(server(there).look()).unwrap();
         }
         _ => {
             let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -115,6 +131,40 @@ async fn checks() {
     }
     std::fs::remove_file(env::temp_dir().join(&file)).unwrap();
     println!("ok: tool_07 a server ends when it is not needed");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let silent = server(program(&["silent", &address], &[]));
+    let looking = tokio::spawn({
+        let silent = silent.clone();
+        async move { silent.look().await }
+    });
+    let mut line = tokio::task::spawn_blocking(move || listener.accept().unwrap().0);
+    let mut line = (&mut line).await.unwrap();
+    let begun = Instant::now();
+    silent.end().await;
+    let looked = looking.await.unwrap();
+    assert!(matches!(looked, Err(McpError::NotReady(_))), "{looked:?}");
+    line.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let still_runs = line.read(&mut [0]).is_err_and(|error| {
+        use std::io::ErrorKind::{TimedOut, WouldBlock};
+        matches!(error.kind(), TimedOut | WouldBlock)
+    });
+    assert!(!still_runs && begun.elapsed() < Duration::from_secs(10));
+    let again = silent.look().await;
+    assert!(matches!(again, Err(McpError::NotReady(_))), "{again:?}");
+    println!("ok: tool_07 a start that hangs can be ended, and the program with it");
+
+    let there = PretendMcp::start(vec![mcp_tool("echo", "")], Some("secret-tea")).await;
+    let mut reach = Command::new(env::current_exe().unwrap());
+    reach.args(["reach", &there.address()]);
+    for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+        reach.env(name, "http://127.0.0.1:9"); // nobody is there
+    }
+    reach.env_remove("no_proxy").env_remove("NO_PROXY");
+    assert!(reach.status().unwrap().success());
+    println!("ok: sec_01 a token without encryption does not go through a proxy");
 
     let complains = server(program(&["complain"], &[("TEA_KEY", "secret-tea")]));
     let error = complains.look().await.unwrap_err();

@@ -20,7 +20,9 @@ pub trait AddedTools: Send + Sync {
 
     /// Oldest first.
     async fn added_tools(&self) -> Result<Vec<AddedTool>, StoreError>;
-    /// A name that any other tool has gives [`StoreError::NameTaken`].
+    /// The names of tools that are gone, in alphabetical order.
+    async fn deleted_tools(&self) -> Result<Vec<String>, StoreError>;
+    /// A name that any other tool has, or had before it was deleted, gives [`StoreError::NameTaken`].
     async fn add_tool(&self, tool: &AddedTool) -> Result<(), StoreError>;
     async fn change_tool(&self, tool: &AddedTool) -> Result<(), StoreError>;
     async fn delete_tool(&self, name: &str) -> Result<(), StoreError>;

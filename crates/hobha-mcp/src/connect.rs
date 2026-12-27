@@ -186,12 +186,18 @@ fn reach(
     address: &str,
     token: Option<&str>,
 ) -> Result<StreamableHttpClientTransport<reqwest::Client>, McpError> {
-    let client = reqwest::Client::builder()
+    // Without encryption, a proxy could read the token. It could not reach a server at home either.
+    let is_encrypted = reqwest::Url::parse(address).is_ok_and(|url| url.scheme() == "https");
+    let mut client = reqwest::Client::builder()
         // The user has confirmed this address and no other one. The token would go along, too.
         .redirect(redirect::Policy::none())
         .referer(false)
         .connect_timeout(REACH)
-        .pool_max_idle_per_host(0)
+        .pool_max_idle_per_host(0);
+    if !is_encrypted {
+        client = client.no_proxy();
+    }
+    let client = client
         .build()
         .map_err(|_| McpError::Unreachable(String::new()))?;
     let mut config = StreamableHttpClientTransportConfig::with_uri(address);

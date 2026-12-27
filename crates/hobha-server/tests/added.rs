@@ -565,6 +565,65 @@ async fn tool_07_names_for_models_are_plain_and_never_taken() {
     }
 }
 
+/// It can start, but it never answers.
+fn silent() -> Value {
+    let (program, arguments) = if cfg!(windows) {
+        ("ping", json!(["-n", "60", "127.0.0.1"]))
+    } else {
+        ("sleep", json!(["60"]))
+    };
+    let way = json!({ "is": "local", "program": program, "arguments": arguments, "variables": [] });
+    json!({ "label": "Silent", "way": way })
+}
+
+#[tokio::test]
+async fn tool_07_a_server_that_never_answers_can_be_deleted() {
+    let home = start(&[]).await;
+    let server = home.add(silent()).await;
+    home.confirm(&server).await;
+    let look = about(&server, "/look");
+    let looking = home.api.post(&look, Value::Null);
+    let deleting = async {
+        sleep(Duration::from_millis(500)).await;
+        let path = about(&server, "");
+        home.send(Method::DELETE, &path, Value::Null).await
+    };
+    let both = async { tokio::join!(looking, deleting) };
+    let both = tokio::time::timeout(Duration::from_secs(15), both).await;
+    let (looked, deleted) = both.expect("nobody waits for the start");
+    let looked = problem(looked, StatusCode::CONFLICT).await;
+    assert_eq!(looked.reason, Reason::ServerFailed);
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(home.servers().await, []);
+}
+
+/// Conversations remember what they allow by name. A new tool must not get what the user allowed another one.
+#[tokio::test]
+async fn tool_02_a_new_tool_never_gets_the_name_of_a_deleted_one() {
+    let there = PretendMcp::start(vec![mcp_tool("echo", "")], None).await;
+    let home = start(&[]).await;
+    let server = home.ready(&there).await;
+    assert_eq!(home.tools().await[0].name, "tea_house_echo");
+    let path = about(&server, "");
+    let deleted = home.send(Method::DELETE, &path, Value::Null).await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    home.ready(&there).await;
+    assert_eq!(home.tools().await[0].name, "tea_house_echo_2");
+
+    let new = || weather("https://tea.example/{city}", Some("secret-tea"));
+    let added = home.api.post("/api/http-tools", new()).await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let path = "/api/http-tools/weather_now";
+    let deleted = home.send(Method::DELETE, path, Value::Null).await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    for name in ["weather_now", "Weather_Now"] {
+        let mut again = new();
+        again["name"] = json!(name);
+        let refused = home.refused(Method::POST, "/api/http-tools", again).await;
+        assert_eq!(refused, Reason::NameTaken, "{name}");
+    }
+}
+
 fn weather(address: &str, key: Option<&str>) -> Value {
     json!({ "name": "Weather now", "description": "The weather in a city.", "key": key, "settings": {
         "method": "get", "address": address, "header": "Authorization", "parameters": [

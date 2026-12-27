@@ -75,14 +75,14 @@ impl Added {
     pub async fn stop(&self, id: Uuid) {
         let server = self.running.lock().unwrap().remove(&id);
         if let Some(server) = server {
-            server.close().await;
+            server.end().await;
         }
     }
 
     /// The app is closing.
     pub async fn stop_all(&self) {
         let running = std::mem::take(&mut *self.running.lock().unwrap());
-        let closing = running.values().map(|server| server.close());
+        let closing = running.values().map(|server| server.end());
         futures::future::join_all(closing).await;
     }
 

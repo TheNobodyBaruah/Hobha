@@ -29,15 +29,15 @@ pub async fn add(
 ) -> Result<(StatusCode, Json<HttpToolView>), Problem> {
     let _others_wait = rooms.changing.lock().await;
     let new = read(request, None)?;
-    let all = rooms.added.store.added_tools().await?;
-    let mut taken = taken_names(&all).into_iter();
+    let mut taken = taken_names(&*rooms.added.store).await?.into_iter();
     if taken.any(|name| name.eq_ignore_ascii_case(&new.view.name)) {
         return Err(StoreError::NameTaken.into());
     }
-    rooms.added.store.add_tool(&new.tool()).await?;
-    if let Err(problem) = save_key(&rooms, &new).await {
-        rooms.added.store.delete_tool(&new.view.name).await?;
-        return Err(problem);
+    // The key first. If the tool had to be deleted because its key could not be saved, its name would be used up.
+    save_key(&rooms, &new).await?;
+    if let Err(error) = rooms.added.store.add_tool(&new.tool()).await {
+        let _ = delete_key(&rooms, &new.view.name).await;
+        return Err(error.into());
     }
     rooms.added.refresh().await?;
     Ok((StatusCode::CREATED, Json(new.view)))

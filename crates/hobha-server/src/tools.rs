@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
 use hobha_orchestrator::Tools;
-use hobha_store::{AddedTool, EventStore, NewSession, Secrets, ToolRow};
+use hobha_store::{AddedTools, EventStore, NewSession, Secrets, StoreError, ToolRow};
 use hobha_tools::{
     About, FETCH_PAGE, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument,
     SearchTheWeb, Shelf, Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
@@ -48,10 +48,12 @@ pub fn own() -> Vec<About> {
 }
 
 /// An added tool cannot have one of these names. `bash` comes in the next step (TOOL-06).
-pub fn taken_names(added: &[AddedTool]) -> Vec<String> {
-    let own = own().into_iter().map(|tool| tool.name);
-    let added = added.iter().map(|tool| tool.name.clone());
-    own.chain(["bash".to_owned()]).chain(added).collect()
+pub async fn taken_names(store: &dyn AddedTools) -> Result<Vec<String>, StoreError> {
+    let mut names = store.deleted_tools().await?;
+    names.extend(store.added_tools().await?.into_iter().map(|tool| tool.name));
+    names.extend(own().into_iter().map(|tool| tool.name));
+    names.push("bash".into());
+    Ok(names)
 }
 
 /// Has the user chosen a search service?

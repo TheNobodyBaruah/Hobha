@@ -1078,8 +1078,26 @@ async fn tool_08_added_tools_never_take_the_name_of_another(store: Store) {
     ] {
         assert!(matches!(refused, Err(StoreError::NotFound)));
     }
+    // Conversations may still allow a tool that is gone, and they know only its name (TOOL-02).
     store.delete_tool("weather").await.unwrap();
-    store.add_tool(&http_tool("weather")).await.unwrap();
+    let tea = server(
+        "Tea",
+        ServerWay::Remote {
+            address: "https://tea.example/mcp".into(),
+            has_token: false,
+        },
+    );
+    store.add_mcp_server(&tea).await.unwrap();
+    store.add_tool(&mcp_tool("tea_make", tea.id)).await.unwrap();
+    store.delete_mcp_server(tea.id).await.unwrap();
+    for name in ["weather", "Weather", "tea_make"] {
+        let used = store.add_tool(&http_tool(name)).await;
+        assert!(matches!(used, Err(StoreError::NameTaken)), "{name}");
+    }
+    assert_eq!(
+        store.deleted_tools().await.unwrap(),
+        ["tea_make", "weather"]
+    );
 }
 
 /// TOOL-09: the log stays when the conversation is deleted, so it must not say what was looked for or found.
@@ -1088,7 +1106,9 @@ async fn tool_08_added_tools_never_take_the_name_of_another(store: Store) {
 async fn tool_09_the_log_outlives_the_conversation_and_keeps_nothing_private() {
     with_database(async |url| {
         let store = PgStore::open(&url).await.unwrap();
-        let new = draft(2);
+        store.add_tool(&http_tool("web_search")).await.unwrap();
+        let mut new = draft(2);
+        new.agents[0].grants = [("web_search".to_owned(), GrantMode::Allow)].into();
         store.create(&new).await.unwrap();
         let agent = new.agents[0].id;
         let turn = Seq(3);
@@ -1145,6 +1165,10 @@ async fn tool_09_the_log_outlives_the_conversation_and_keeps_nothing_private() {
         }
         // An event that is refused leaves nothing in the log either.
         assert!(add(&store, new.id, asks("late")).await.is_err());
+        // The log still names a tool that the user has deleted, and so does the conversation.
+        store.delete_tool("web_search").await.unwrap();
+        let events = store.events(new.id).await.unwrap();
+        assert!(format!("{events:?}").contains("web_search"));
         store.delete(new.id).await.unwrap();
 
         let pool = sqlx::PgPool::connect(&url).await.unwrap();

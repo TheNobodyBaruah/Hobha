@@ -11,7 +11,7 @@ import type { JsonValue } from './generated/serde_json/JsonValue'
 
 /** Letters that nobody can see could hide something from the user that a program or a model still reads. */
 export const visible = (text: string): string =>
-  text.replace(/[^\P{C}\n\t]|[^\P{Z} ]/gu, (letter) => `⟨${letter.codePointAt(0)!.toString(16).toUpperCase()}⟩`)
+  text.replace(/[^\P{C}\n\t]|[^\P{Z} ]|\p{Default_Ignorable_Code_Point}/gu, (letter) => `⟨${letter.codePointAt(0)!.toString(16).toUpperCase()}⟩`)
 
 /** The input of a tool as its server wrote it, with every part. Agents read that too. */
 export const inputOf = (input: JsonValue): string => visible(JSON.stringify(input, null, 2))

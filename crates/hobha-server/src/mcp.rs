@@ -128,7 +128,7 @@ pub async fn choose(
         check_confirmed(&server)?;
     }
     let all = rooms.added.store.added_tools().await?;
-    let mut taken = taken_names(&all);
+    let mut taken = taken_names(&*rooms.added.store).await?;
     let saved = of_server(&all, id);
     let seen = rooms.added.server(id).seen().unwrap_or_default();
 
