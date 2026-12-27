@@ -13,7 +13,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use hobha_context::{Embedder, ModelProblem, SearchModel, merge};
 use hobha_domain::one_line;
-use hobha_ingest::{Format, MOST_FILE, Page, ReadFile, Unreadable, split};
+use hobha_ingest::{Format, MOST_FILE, Page, ReadFile, Unreadable, same_signs, split};
 use hobha_store::{Documents, Meaning, NewDocument, NewPiece, StoreError};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -202,7 +202,7 @@ impl Library {
 
     /// The pieces that fit best, by words and by meaning (CTX-02).
     async fn search(&self, documents: &[Uuid], question: &str) -> Result<SearchView, StoreError> {
-        let question = cut(&question.replace('\0', " "), LONGEST_QUESTION);
+        let question = same_signs(&cut(question, LONGEST_QUESTION)).replace('\0', " ");
         if question.trim().is_empty() {
             return Ok(SearchView {
                 pieces: Vec::new(),

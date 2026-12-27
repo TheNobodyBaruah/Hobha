@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub use pieces::{MOST_IN_PIECE, OVERLAP, Piece, split};
 pub use process::{READ_DOCUMENT, ReadFile, Reader, answer};
+pub use text::same_signs;
 
 /// The largest file, in bytes (the owner's decision).
 pub const MOST_FILE: usize = 50 * 1024 * 1024;

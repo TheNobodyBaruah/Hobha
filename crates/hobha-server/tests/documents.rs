@@ -296,6 +296,35 @@ async fn ctx_01_a_new_file_is_read_by_the_model_in_the_background() {
 }
 
 #[tokio::test]
+async fn ctx_02_after_a_crash_the_model_is_opened_anew() {
+    let (api, _, pretend) = start(PretendModel::here()).await;
+    let house = add(&api, "house.txt", "Your hund may stay.").await;
+    read_through(&api, house.id).await;
+    pretend.crashes_once.store(true, Ordering::Relaxed);
+    let found = search(&api, &[house.id], "May a dog stay?").await;
+    assert!(!found.by_meaning);
+    assert_eq!(found.pieces.len(), 1);
+    assert!(search(&api, &[house.id], "dog").await.by_meaning);
+    assert_eq!(pretend.opened.load(Ordering::Relaxed), 2);
+    assert_eq!(model(&api).await.problem, None);
+}
+
+#[tokio::test]
+async fn ctx_02_letters_are_found_however_they_were_saved() {
+    let (api, ..) = start(PretendModel::default()).await;
+    let house = add(
+        &api,
+        "house.txt",
+        "Sie o\u{308}ffnen das \u{fb01}nstere Haus.",
+    )
+    .await;
+    for question in ["öffnen", "o\u{308}ffnen", "finstere", "\u{fb01}nstere"] {
+        let found = search(&api, &[house.id], question).await;
+        assert_eq!(found.pieces.len(), 1, "{question}");
+    }
+}
+
+#[tokio::test]
 async fn ctx_02_a_broken_model_leaves_the_search_for_words() {
     let pretend = PretendModel::default();
     pretend.is_broken.store(true, Ordering::Relaxed);

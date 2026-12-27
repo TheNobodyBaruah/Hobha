@@ -2,6 +2,8 @@
 
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::Unreadable;
 
 /// How far into a page a browser looks for the name of its encoding.
@@ -37,10 +39,31 @@ fn charset(bytes: &[u8]) -> Option<&'static Encoding> {
     Encoding::for_label(name.as_bytes())
 }
 
+/// "ö" can be saved as one sign or as two, and a PDF may have "ﬁ" as one sign. They look the same, but a search
+/// would not find one with the other. So the text of a file and a question both go through here.
+#[must_use]
+pub fn same_signs(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '\u{fb00}' => plain.push_str("ff"),
+            '\u{fb01}' => plain.push_str("fi"),
+            '\u{fb02}' => plain.push_str("fl"),
+            '\u{fb03}' => plain.push_str("ffi"),
+            '\u{fb04}' => plain.push_str("ffl"),
+            '\u{fb05}' | '\u{fb06}' => plain.push_str("st"),
+            _ => plain.push(letter),
+        }
+    }
+    plain.nfc().collect()
+}
+
 /// Every line ends in the same way, nothing invisible is left, and there is at most one empty line at a
 /// time. Postgres refuses one of the invisible signs.
 pub fn clean(text: &str) -> String {
-    let text = text.replace("\r\n", "\n").replace(['\r', '\u{c}'], "\n");
+    let text = same_signs(text)
+        .replace("\r\n", "\n")
+        .replace(['\r', '\u{c}'], "\n");
     let mut clean = String::with_capacity(text.len());
     let mut empty = 0;
     for line in text.split('\n') {

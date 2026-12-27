@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ use tokio::time::sleep;
 pub struct PretendModel {
     pub is_here: AtomicBool,
     pub is_broken: AtomicBool,
+    /// The next question ends in a crash, as if its process had ended.
+    pub crashes_once: Arc<AtomicBool>,
     /// How often it was opened.
     pub opened: AtomicUsize,
 }
@@ -60,11 +63,17 @@ impl SearchModel for PretendModel {
     fn open(&self) -> Result<Box<dyn Embedder>, ModelProblem> {
         self.check()?;
         self.opened.fetch_add(1, Ordering::Relaxed);
-        Ok(Box::new(Meanings))
+        Ok(Box::new(Meanings {
+            crashes_once: self.crashes_once.clone(),
+            is_gone: false,
+        }))
     }
 }
 
-struct Meanings;
+struct Meanings {
+    crashes_once: Arc<AtomicBool>,
+    is_gone: bool,
+}
 
 /// Each line has words that mean the same.
 const SAME: [&[&str]; 3] = [
@@ -79,6 +88,13 @@ impl Embedder for Meanings {
     }
 
     fn question(&mut self, text: &str) -> Result<Vec<f32>, ModelProblem> {
+        self.is_gone |= self.crashes_once.swap(false, Ordering::Relaxed);
+        if self.is_gone {
+            return Err(ModelProblem {
+                message: "The pretend model has crashed.",
+                details: "a test wanted it".into(),
+            });
+        }
         let text = text.to_lowercase();
         let mut numbers = vec![0.01; 384];
         for (number, words) in numbers.iter_mut().zip(SAME) {

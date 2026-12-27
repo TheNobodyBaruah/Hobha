@@ -173,6 +173,21 @@ fn conv_03_line_ends_and_invisible_signs_are_made_the_same() {
 }
 
 #[test]
+fn conv_03_the_same_letter_is_always_the_same_sign() {
+    for (saved, meant) in [
+        ("o\u{308}ffnen", "öffnen"),
+        (
+            "\u{fb01}nden, Sto\u{fb00}, A\u{fb04}e",
+            "finden, Stoff, Affle",
+        ),
+        ("ত\u{9c7}\u{9be}লা", "ত\u{9cb}লা"),
+        ("40 m²", "40 m²"),
+    ] {
+        assert_eq!(whole(Format::Text, saved.as_bytes()), meant);
+    }
+}
+
+#[test]
 fn conv_03_wrong_files_have_a_clear_answer() {
     for (format, bytes, expected) in [
         (Format::Pdf, &b"not a pdf"[..], Unreadable::Damaged),

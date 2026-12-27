@@ -66,7 +66,7 @@ pub fn pdf(pages: &[&str]) -> Document {
     pdf
 }
 
-/// A PDF as browsers and Word write them: its font says "all letters from here to there are this wide", and
+/// A PDF as browsers write them: its font says "all letters from here to there are this wide", and
 /// each letter is drawn on its own.
 pub fn pdf_with_ranges(text: &str) -> Document {
     const LETTERS: &str = "1 begincodespacerange <0000> <FFFF> endcodespacerange \
