@@ -43,6 +43,21 @@ Newest first. Each entry says what was decided and why.
   moment, as in the 3D room.
 - **In the 3D room, the bubble goes below the speaker's name** if there is no room above it or beside it. On a small stage,
   it covered the name.
+- **After a change of size, the room is drawn at once.** The new size empties the picture. In the real window, the room was
+  blank for a moment when the hint appeared.
+
+**Measured in the real window on Windows,** with all eleven figures and without the usual limit of 60 pictures per second:
+
+| Pictures per second | High | Medium | Low |
+|---|---|---|---|
+| 1072 x 815 on the page | 314 | 382 | 683 |
+| 1642 x 1012 | 219 and 234 | 238 | 614 |
+
+- **Low helps most.** Medium helps little on a normal screen, and more on a fine one: in the first row, High drew 1072 x 815
+  dots and Medium 858 x 652.
+- The hint came 8 seconds after the room was made slow on purpose, and not before. The content security policy blocked
+  nothing, and nothing was drawn during a pause. **Not tried:** a computer that is really slow, a Mac, and a normal Linux
+  computer.
 
 **No new packages.**
 

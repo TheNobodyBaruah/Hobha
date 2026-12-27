@@ -258,14 +258,16 @@ export class Stage {
     if (this.glide) this.step(now)
     this.act(now, seconds)
     const seen = this.canvas.clientWidth > 0
-    if (seen) {
-      this.lines.render(this.scene, this.camera)
-      this.placeNames()
-    }
+    if (seen) this.paint()
     // Only then one picture follows the other. In a pause there are few of them on purpose.
     if (!seen || !this.scenery.runs || document.hidden) this.pace.restart()
     else if (this.pace.isSlow(now)) this.options.onslow()
     if (this.scenery.runs || now < this.settled) this.draw()
+  }
+
+  private paint(): void {
+    this.lines.render(this.scene, this.camera)
+    this.placeNames()
   }
 
   /** Everyone does a little more of what they are doing. */
@@ -331,6 +333,8 @@ export class Stage {
       this.glide = null
       this.put(this.whole())
     }
+    // A new size empties the picture. Without this, the room would be blank until the next one is drawn.
+    if (this.seated.size) this.paint()
     this.draw()
   }
 
