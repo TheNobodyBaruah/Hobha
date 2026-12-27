@@ -82,6 +82,7 @@ pub fn next_summary(
         session,
         events,
         agent,
+        budget,
         frame.longest(),
         &frame.your_turn,
     );

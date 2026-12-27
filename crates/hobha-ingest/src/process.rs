@@ -33,8 +33,7 @@ static MEMORY: Cap<System> = Cap::new(System, usize::MAX);
 /// Whatever can read a file.
 #[async_trait]
 pub trait ReadFile: Send + Sync {
-    /// The name only says what kind of file it is.
-    async fn read(&self, name: &str, bytes: Vec<u8>) -> Result<Vec<Page>, Unreadable>;
+    async fn read(&self, format: Format, bytes: Vec<u8>) -> Result<Vec<Page>, Unreadable>;
 }
 
 /// Starts a process for each file, and stops it if it takes too long.
@@ -64,12 +63,11 @@ impl Reader {
 
 #[async_trait]
 impl ReadFile for Reader {
-    async fn read(&self, name: &str, bytes: Vec<u8>) -> Result<Vec<Page>, Unreadable> {
-        let format = Format::of(name)?;
+    async fn read(&self, format: Format, bytes: Vec<u8>) -> Result<Vec<Page>, Unreadable> {
         if bytes.len() > MOST_FILE {
             return Err(Unreadable::TooLarge);
         }
-        // The process is told only the kind of file, never its name.
+        // The process is told only the kind of file. Nobody here knows its name.
         let mut command = Command::new(&self.program);
         command
             .args(&self.arguments)

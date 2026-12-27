@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub use documents::{Document, Documents, Meaning, NewDocument, NewPiece, Outline, Piece, Unread};
+pub use documents::{
+    Document, Documents, Meaning, MessagePiece, NewDocument, NewPiece, Outline, Piece, SearchIn,
+    Unread,
+};
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
 pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
@@ -115,6 +118,19 @@ pub struct AppSettings {
     pub room: RoomTheme,
     /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
     pub summary_model: Option<ModelChoice>,
+    /// Without one, agents cannot search the web (TOOL-10).
+    pub web_search: Option<SearchService>,
+}
+
+/// Who searches the web for the agents. The key is not in here (SEC-01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "name", rename_all = "snake_case")]
+pub enum SearchService {
+    Tavily,
+    /// A server that the user runs.
+    Searxng {
+        address: String,
+    },
 }
 
 /// One model of a saved provider.
@@ -177,6 +193,7 @@ impl Default for AppSettings {
             movement: Movement::default(),
             room: RoomTheme::default(),
             summary_model: None,
+            web_search: None,
         }
     }
 }

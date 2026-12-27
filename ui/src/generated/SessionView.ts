@@ -29,6 +29,14 @@ clock_runs: boolean,
  */
 turns: number, 
 /**
+ * How many files and links the user has added.
+ */
+documents: number, 
+/**
+ * How many files there are that agents wrote.
+ */
+files_written: number, 
+/**
  * The newest event this includes.
  */
 last_seq: Seq, };

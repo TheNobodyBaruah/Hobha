@@ -1,6 +1,7 @@
 //! What a reader would see of a page. Nothing of it is ever run or shown as HTML (SEC-06).
 
-use scraper::{Html, Node};
+use ego_tree::NodeRef;
+use scraper::{Html, Node, Selector};
 
 /// What is inside of these is not for readers.
 const HIDDEN: [&str; 7] = [
@@ -41,11 +42,30 @@ const LINES: [&str; 30] = [
 ]; // `table` needs no place here, because its rows have one
 
 pub fn read(html: &str) -> String {
+    text_of(*Html::parse_document(html).root_element(), false)
+}
+
+/// Around its main part, a website has menus and other things that are on all of its pages.
+pub fn read_main(html: &str) -> String {
     let page = Html::parse_document(html);
+    let whole = *page.root_element();
+    let main = Selector::parse("main, [role=main]").expect("this is right");
+    let mut parts = page.select(&main);
+    let main = match (parts.next(), parts.next()) {
+        (Some(main), None) => text_of(*main, true),
+        _ => String::new(),
+    };
+    [main, text_of(whole, true)]
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| text_of(whole, false))
+}
+
+fn text_of(part: NodeRef<Node>, without_menus: bool) -> String {
     let mut text = Text::default();
     let mut hidden = 0;
     // This goes in and out of each part, one step after another, so the depth of the page does not matter.
-    for edge in page.root_element().traverse() {
+    for edge in part.traverse() {
         let (node, opens) = match edge {
             ego_tree::iter::Edge::Open(node) => (node, true),
             ego_tree::iter::Edge::Close(node) => (node, false),
@@ -53,7 +73,7 @@ pub fn read(html: &str) -> String {
         match node.value() {
             Node::Element(element) => {
                 let name = element.name();
-                if HIDDEN.contains(&name) {
+                if HIDDEN.contains(&name) || (without_menus && name == "nav") {
                     hidden += if opens { 1 } else { -1 };
                 } else if LINES.contains(&name) {
                     text.gap('\n');

@@ -140,7 +140,7 @@ impl Tools for Pretend {
         self.0.iter().map(|tool| tool.about.clone()).collect()
     }
 
-    async fn toolbox(&self, _: &[Uuid]) -> Toolbox {
+    async fn toolbox(&self, _: &NewSession, _: AgentId) -> Toolbox {
         let tools = self.0.iter().cloned();
         Toolbox::new(tools.map(|tool| Arc::new(tool) as Arc<dyn Tool>).collect())
     }

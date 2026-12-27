@@ -1,6 +1,7 @@
 //! How much a model may be sent (CTX-04).
 
 use hobha_llm::{ChatMessage, ToolCall, ToolSpec, Window};
+use serde_json::{Value, json};
 
 use crate::prompt::quote;
 
@@ -19,6 +20,8 @@ pub fn reading_limit(chosen: u32) -> u32 {
 
 /// The longest answer that room is kept for, with the thinking before it.
 const LONGEST_ANSWER: u64 = 32_000;
+/// More than this would only take room from what tools give.
+const MOST_ASKING: u64 = 1_000;
 /// What services add around each message, at most.
 const AROUND_A_MESSAGE: u64 = 8;
 
@@ -52,6 +55,12 @@ impl Budget {
     #[must_use]
     pub fn for_files(self) -> u64 {
         self.prompt / 4
+    }
+
+    /// What an agent may be shown again of one step with tools: what it said, and what it asked for.
+    #[must_use]
+    pub fn for_asking(self) -> u64 {
+        (self.for_tools() / 3).min(MOST_ASKING)
     }
 
     /// What tools may give in one turn, all together.
@@ -174,6 +183,13 @@ const AROUND_A_RESULT: u64 = 60;
 /// A shorter result would be of no use.
 const LEAST_RESULT: u64 = 50;
 
+/// Is there room for one more step with tools: what the agent says and asks for, and a result?
+#[must_use]
+pub fn may_ask(budget: Budget, used: u64) -> bool {
+    let asked = used + budget.for_asking();
+    room_for_result(budget, asked).is_some()
+}
+
 /// How many tokens the next result may have, if the calls before it in this turn took `used`. It gets half of
 /// what is left, so that something remains for another one. `None` if there is no room for any more.
 #[must_use]
@@ -183,10 +199,69 @@ pub fn room_for_result(budget: Budget, used: u64) -> Option<u64> {
     room.into_iter().find(|room| *room >= LEAST_RESULT)
 }
 
-/// How much room a call and its result take.
+/// How much room a result takes, with what stands around it and its call.
 #[must_use]
-pub fn call_and_result_size(call: &ToolCall, output: &str) -> u64 {
-    AROUND_A_RESULT + tokens(&call.input.to_string()) + tokens(&quote(output))
+pub fn result_size(output: &str) -> u64 {
+    AROUND_A_RESULT + tokens(&quote(output))
+}
+
+/// How much room it takes to show an agent again what it said and asked for in one step.
+#[must_use]
+pub fn asking_size(budget: Budget, said: &str, calls: &[ToolCall]) -> u64 {
+    let (said, calls) = shorten_step(budget, said, calls);
+    let inputs = calls.iter().map(|call| tokens(&call.input.to_string()));
+    tokens(&said) + inputs.sum::<u64>()
+}
+
+/// What an agent is shown of its own step. A file that it wrote can be longer than all that it may read. The tool
+/// got all of it, but for the agent the start and the end have to do.
+pub(crate) fn shorten_step(
+    budget: Budget,
+    said: &str,
+    calls: &[ToolCall],
+) -> (String, Vec<ToolCall>) {
+    let half = budget.for_asking() / 2;
+    let each = half / (calls.len() as u64).max(1);
+    let shown = calls.iter().map(|call| ToolCall {
+        input: shorten_input(&call.input, each),
+        ..call.clone()
+    });
+    (shorten_text(said, half), shown.collect())
+}
+
+fn shorten_input(input: &Value, most: u64) -> Value {
+    let mut shown = input.clone();
+    let mut length = most;
+    while tokens(&shown.to_string()) > most {
+        if length < 10 {
+            return json!({}); // it is not a long text that makes it so long
+        }
+        shown = with_short_texts(input, length);
+        length = length * 9 / 10;
+    }
+    shown
+}
+
+fn with_short_texts(value: &Value, most: u64) -> Value {
+    match value {
+        Value::String(text) => shorten_text(text, most).into(),
+        Value::Array(all) => all.iter().map(|one| with_short_texts(one, most)).collect(),
+        Value::Object(all) => {
+            let short =
+                |(name, one): (&String, &Value)| (name.clone(), with_short_texts(one, most));
+            Value::Object(all.iter().map(short).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn shorten_text(text: &str, most: u64) -> String {
+    const LEFT_OUT: &str = "\n[The app left out the middle here, only for you.]\n";
+    match shorten(text, most.saturating_sub(tokens(LEFT_OUT))) {
+        _ if tokens(text) <= most => text.to_owned(),
+        Some((start, end)) => format!("{start}{LEFT_OUT}{end}"),
+        None => text.to_owned(),
+    }
 }
 
 /// What an agent is given of a result: all of it, or the start and the end.

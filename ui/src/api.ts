@@ -6,6 +6,7 @@ import type { Connection } from './generated/Connection'
 import type { DocumentView } from './generated/DocumentView'
 import type { GrantMode } from './generated/GrantMode'
 import type { LibraryPage } from './generated/LibraryPage'
+import type { LinkRequest } from './generated/LinkRequest'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
 import type { PromptPreview } from './generated/PromptPreview'
@@ -24,6 +25,8 @@ import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
 import type { Update } from './generated/Update'
+import type { WebSearchRequest } from './generated/WebSearchRequest'
+import type { WebSearchView } from './generated/WebSearchView'
 
 /** A request that Hobha refused. The message is for the user. */
 export class Refusal extends Error {
@@ -66,10 +69,19 @@ export class Api {
   /** What agents can be allowed to use. */
   tools = (): Promise<ToolView[]> => this.#ask('GET', '/api/tools')
 
+  /** Who searches the web for the agents. */
+  webSearch = (): Promise<WebSearchView> => this.#ask('GET', '/api/web-search')
+  saveWebSearch = (chosen: WebSearchRequest): Promise<void> => this.#ask('PUT', '/api/web-search', chosen)
+
   /** Hobha reads the file before it answers. */
   async addDocument(file: File, signal: AbortSignal): Promise<DocumentView> {
     const name = new URLSearchParams({ name: file.name })
     return (await this.#send('POST', `/api/documents?${name}`, { body: file, signal })).json()
+  }
+  /** Hobha opens the page before it answers. */
+  async addLink(address: string, signal: AbortSignal): Promise<DocumentView> {
+    const body = JSON.stringify({ address } satisfies LinkRequest)
+    return (await this.#send('POST', '/api/documents/link', { body, signal })).json()
   }
   document = (id: string): Promise<DocumentView> => this.#ask('GET', `/api/documents/${id}`)
   dropDocument = (id: string): Promise<void> => this.#ask('DELETE', `/api/documents/${id}`)

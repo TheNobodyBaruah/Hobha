@@ -2,6 +2,75 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Searching, web pages and written files (M5.4)
+
+**The owner's decisions**
+
+- **Written files are in Hobha's app data,** one folder per conversation, with a button to open it. They are not in
+  "Documents", because OneDrive might upload them. Deleting the conversation deletes them too, and the question says how
+  many there are.
+- **Agents may replace files, but only in that folder.** At most 100 files of 1 MB each.
+- **`read_document` also reads what agents wrote.**
+- **Searches do not count towards the cost limit.** The chat shows each one.
+- **No search service is chosen from the start.** Until there is one, agents are not told about `web_search`, and the grid
+  says why.
+- **The grid warns** when an agent may search or open pages without asking and the conversation has files. An address or a
+  search can carry private words out.
+
+**Written files (TOOL-05, SEC-05)**
+
+- **Two things keep them inside:** a name has to be plain, and `cap-std` opens nothing outside of the folder, even if a link
+  in it leads out.
+- **Only text that no program runs on a double click.** So there are no scripts and no web pages.
+- **A file is written next to the old one and then takes its place.** So nobody finds half a file.
+- **They have no source numbers** and are called "written by an agent", because they prove nothing. If the user has a file
+  with the same name, agents cannot use that name.
+- **Deleting first renames the folder.** If a file is open in another program, that fails, and nothing is deleted. Folders
+  that belong to no conversation are left alone, because they could belong to another database.
+
+- **An agent is shown only the start and the end of a long file that it wrote,** or of anything else long that it asks a
+  tool for (CTX-04). A file can be longer than all that a small model may read. The tool, the events and the chat have
+  all of it. Room for this is kept free, at most 1,000 tokens. Only the data that some services
+  want back unchanged is never shortened. If a service then says "too long", the results go, as before.
+
+**Web pages (SEC-04)**
+
+- **The address is checked when the connection is made,** and again after each redirect. So a name cannot lead somewhere
+  public first and to the user's router a moment later.
+- **No proxy is used,** because it would look up the names itself, unchecked. Where only a proxy leads to the internet,
+  `fetch_page` does not work.
+- **Only the main part of a page is read,** if it says which one that is (`<main>`), and never its menus (`<nav>`). In a
+  trial, the menus of Wikipedia took all the room that a small model had. The user's own HTML files are read whole.
+  Such a model still sees only the start and the end of a long page.
+- **Programs in pages do not run.** Pages that need them look empty, and the agent is told so.
+- **A web link is called by its address** and not by the title of the page, which the website could change into anything.
+  What comes after `?` is left out, because it may have a key in it, and providers are sent the name.
+- **`[3]` in a page becomes `(3)`,** so that it does not look like one of the user's files.
+
+**Searching the web (TOOL-10)**
+
+- **The service and the key are looked up for each search.** So a change in Settings counts at once, and the key is read
+  only when it is needed.
+- **The key is deleted when another service is chosen.** Settings say so.
+- **SearXNG may be on this computer,** unlike the pages that agents open, because the user typed in its address.
+
+**Looking back (`recall`)**
+
+- **Agents get it only once something was left out or summed up.** Before that, they can still read everything.
+- **It finds only what that agent has heard,** and never thoughts. It searches by words, and by meaning as well if the
+  search model is there.
+- **It is in `hobha-server`,** because `hobha-tools` knows nothing about conversations.
+- **`0006_recall.sql`** makes sure that each message is prepared for the search only once.
+
+**New dependencies**
+
+- **`cap-std`** opens files only inside of one folder. Checking a path first and opening it later leaves a gap between the
+  two, and links make it hard to get right.
+- **`url`** takes addresses apart. It is what `reqwest` uses, so both read an address in the same way.
+- **`tauri-plugin-opener`** opens the folder in the system's file manager. The page can only name a conversation, never a
+  path. The plugin's own commands are not allowed for the page (SEC-07).
+- `hobha-tools` now also uses `reqwest` and `encoding_rs`, which the project had already.
+
 ## 2026-12-27: Tools and permissions (M5.3)
 
 **The owner's decisions**

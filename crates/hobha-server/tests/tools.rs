@@ -39,10 +39,14 @@ impl Connect for First {
 }
 
 fn reads(input: Value) -> MockReply {
+    asks_for("read_document", input)
+}
+
+fn asks_for(tool: &str, input: Value) -> MockReply {
     MockReply {
         calls: vec![ToolCall {
             id: "call-1".into(),
-            name: "read_document".into(),
+            name: tool.into(),
             input,
         }],
         ..MockReply::default()
@@ -159,7 +163,7 @@ async fn tool_01_read_document_reads_and_searches_only_these_files() {
     add_file(&api, "secret.txt", "Oolong is a SECRET.").await;
     let got = outputs(&api, conversation(&[milk, tea], Some("allow"))).await;
     let texts: Vec<&str> = got.iter().map(|(text, _)| text.as_str()).collect();
-    let list = r#"The files are: "milk.txt", no pages; "tea.txt", no pages."#;
+    let list = r#"The user's files are: "milk.txt", no pages; "tea.txt", no pages."#;
     let all_of_it =
         "\"tea.txt\" has no pages. This is its text:\n\n[2] \"tea.txt\":\nOolong is a tea.";
     let nothing = format!("There is no such file. {list}");
@@ -259,13 +263,19 @@ async fn sec_03_hand_made_requests_give_no_permission() {
 async fn tool_02_the_view_has_the_grants_as_they_are_now() {
     let (api, _) = start(Vec::new()).await;
     let tools: Vec<ToolView> = api.get("/api/tools").await.json().await.unwrap();
+    let known: Vec<_> = tools
+        .iter()
+        .map(|tool| (tool.name.as_str(), tool.dangerous, tool.usual, tool.works))
+        .collect();
     assert_eq!(
-        tools,
-        [ToolView {
-            name: "read_document".into(),
-            dangerous: false,
-            usual: GrantMode::Allow,
-        }]
+        known,
+        [
+            ("read_document", false, GrantMode::Allow, true),
+            ("recall", false, GrantMode::Allow, true),
+            ("web_search", false, GrantMode::Ask, false), // there is no service yet
+            ("fetch_page", false, GrantMode::Ask, true),
+            ("write_file", true, GrantMode::Deny, true),
+        ]
     );
     let session = api.create(conversation(&[], Some("ask"))).await;
     let grants = |mode| Grants::from([("read_document".to_owned(), mode)]);
@@ -293,4 +303,80 @@ async fn tool_02_a_saved_agent_keeps_its_grants() {
     assert_eq!(refused.reason, Reason::UnknownTool);
     let agents: Value = api.get("/api/agents").await.json().await.unwrap();
     assert_eq!(agents[0]["grants"], json!({ "read_document": "ask" }));
+}
+
+/// TOOL-05: one agent writes, and the next one can read it. Before that there was nothing to read.
+#[tokio::test]
+async fn tool_05_an_agent_writes_a_file_and_reads_it_again() {
+    let script = vec![
+        asks_for(
+            "write_file",
+            json!({ "file": "../plan.md", "text": "Bad." }),
+        ),
+        asks_for(
+            "write_file",
+            json!({ "file": "plan.md", "text": "Buy tea." }),
+        ),
+        MockReply::says("It is written."),
+        MockReply::says("Riya, look at it."),
+        reads(json!({ "file": "plan.md" })),
+        MockReply::says("Good."),
+    ];
+    let (api, mock) = start(script).await;
+    let mut new = conversation(&[], Some("allow"));
+    new["agents"][0]["grants"]["write_file"] = json!("allow");
+    new["settings"]["turn_limit"] = json!(5);
+    let session = api.create(new).await;
+    assert_eq!(session.files_written, 0);
+    let id = session.id;
+    assert!(api.server.folder(id).await.is_none());
+    let mut stream = api.watch(id, 0).await;
+    api.done(&path(id, "/start"), Value::Null).await;
+    let mut results = Vec::new();
+    while let Some(event) = stream.event().await {
+        if let EventPayload::ToolCallFinished { output, failed, .. } = event.payload {
+            results.push((output, failed));
+        }
+    }
+    assert!(results[0].1, "{results:?}");
+    assert_eq!(results[1], ("Saved as \"plan.md\".".into(), false));
+    assert_eq!(
+        results[2].0,
+        "\"plan.md\", written by an agent:\n\nBuy tea."
+    );
+    let tools = |request: usize| {
+        let tools = mock.requests()[request].tools.clone();
+        tools.into_iter().map(|tool| tool.name).collect::<Vec<_>>()
+    };
+    assert_eq!(tools(0), ["write_file"]);
+    assert_eq!(tools(3), ["read_document", "write_file"]);
+
+    // HIST-08: the view says how many files go away with the conversation.
+    assert_eq!(api.view(id).await.files_written, 1);
+    let folder = api.server.folder(id).await.unwrap();
+    assert!(folder.join("plan.md").exists());
+    let deleted = api.request(Method::DELETE, &path(id, "")).send().await;
+    assert_eq!(deleted.unwrap().status(), StatusCode::NO_CONTENT);
+    assert!(!folder.exists());
+}
+
+/// TOOL-03: nobody can write until the user turns it on, in each conversation anew.
+#[tokio::test]
+async fn tool_03_writing_is_denied_until_the_user_allows_it() {
+    let script = vec![
+        asks_for("write_file", json!({ "file": "a.txt", "text": "a" })),
+        MockReply::says("I may not."),
+    ];
+    let (api, mock) = start(script).await;
+    let session = api.create(conversation(&[], None)).await;
+    let mut stream = api.watch(session.id, 0).await;
+    api.done(&path(session.id, "/start"), Value::Null).await;
+    while stream.event().await.is_some() {}
+    assert!(mock.requests()[0].tools.is_empty());
+    assert_eq!(api.view(session.id).await.files_written, 0);
+
+    let tools: Vec<ToolView> = api.get("/api/tools").await.json().await.unwrap();
+    let write = tools.iter().find(|tool| tool.name == "write_file").unwrap();
+    assert!(write.dangerous);
+    assert_eq!(write.usual, GrantMode::Deny);
 }

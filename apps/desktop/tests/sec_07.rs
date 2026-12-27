@@ -8,14 +8,19 @@ fn read(file: &str) -> Value {
 }
 
 /// `connect` tells the page how to reach the local API. `export_conversation` takes only the number of a
-/// conversation: Hobha itself writes the file, where the user says (HIST-07). The page never gets the
-/// `dialog` and `fs` permissions, with which it could choose what is written.
+/// conversation: Hobha itself writes the file, where the user says (HIST-07). `open_folder` takes the same, and
+/// shows the folder with the files that agents wrote (TOOL-05). The page never gets the `dialog`, `fs` and
+/// `opener` permissions, with which it could choose what is written or opened.
 #[test]
-fn sec_07_the_page_may_ask_the_app_for_two_things_only() {
+fn sec_07_the_page_may_ask_the_app_for_three_things_only() {
     let capability = read(include_str!("../capabilities/main.json"));
     assert_eq!(
         capability["permissions"],
-        json!(["allow-connect", "allow-export-conversation"])
+        json!([
+            "allow-connect",
+            "allow-export-conversation",
+            "allow-open-folder"
+        ])
     );
     assert_eq!(capability["windows"], json!(["main"]));
     assert!(capability.get("remote").is_none(), "no other site may ask");

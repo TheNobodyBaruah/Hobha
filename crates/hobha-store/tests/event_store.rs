@@ -380,6 +380,9 @@ async fn the_users_choices_are_kept(store: Store) {
                 provider: uuid::Uuid::from_u128(5),
                 model: "small".into(),
             }),
+            web_search: Some(SearchService::Searxng {
+                address: "http://localhost:8080".into(),
+            }),
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);
@@ -817,7 +820,13 @@ async fn ctx_02_words_find_pieces_of_these_documents_only(store: Store) {
         store.add_document(document).await.unwrap();
     }
     let ask = async |documents: &[uuid::Uuid], question| {
-        texts(&store, store.find_by_words(documents, question, 5).await).await
+        texts(
+            &store,
+            store
+                .find_by_words(SearchIn::Documents(documents), question, 5)
+                .await,
+        )
+        .await
     };
     let found = ask(
         &[tea.id],
@@ -835,7 +844,10 @@ async fn ctx_02_words_find_pieces_of_these_documents_only(store: Store) {
     assert_eq!(ask(&[many.id], "ärzte").await, ["Ärzte raten zu Tee."]);
     assert_eq!(ask(&[many.id], "चाय").await, ["चाय गरम है।"]);
 
-    let piece = store.find_by_words(&[tea.id], "Assam", 1).await.unwrap();
+    let piece = store
+        .find_by_words(SearchIn::Documents(&[tea.id]), "Assam", 1)
+        .await
+        .unwrap();
     let piece = &store.pieces(&piece).await.unwrap()[0];
     assert_eq!((piece.document, piece.page), (tea.id, Some(2)));
     assert_eq!(piece.title, "tea.pdf");
@@ -859,11 +871,11 @@ async fn ctx_02_meaning_compares_pieces_of_one_model(store: Store) {
         store.save_meanings("small", &[read]).await.unwrap();
     }
     let near = store
-        .find_by_meaning(&[tea.id], "small", &towards(2), 5)
+        .find_by_meaning(SearchIn::Documents(&[tea.id]), "small", &towards(2), 5)
         .await;
     assert_eq!(texts(&store, near).await, ["Two.", "One."]);
     let wrong = store
-        .find_by_meaning(&[tea.id], "large", &towards(2), 5)
+        .find_by_meaning(SearchIn::Documents(&[tea.id]), "large", &towards(2), 5)
         .await;
     assert!(wrong.unwrap().is_empty());
 }

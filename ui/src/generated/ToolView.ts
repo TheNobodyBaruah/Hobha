@@ -12,4 +12,8 @@ dangerous: boolean,
 /**
  * The mode that a new agent begins with.
  */
-usual: GrantMode, };
+usual: GrantMode, 
+/**
+ * If not, the user has to set something up first, and agents are not told about it.
+ */
+works: boolean, };

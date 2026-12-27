@@ -44,9 +44,9 @@ pub struct Room {
     /// The model that writes summaries.
     pub writer: Option<(Arc<dyn ChatProvider>, String)>,
     writer_budget: Option<Budget>,
-    tools: Arc<dyn crate::Tools>,
-    /// The tools that this conversation can use. Filled before the first turn.
-    pub toolbox: Option<Toolbox>,
+    pub tools: Arc<dyn crate::Tools>,
+    /// The tools that each agent could use. Filled before its first turn.
+    pub toolboxes: HashMap<AgentId, Toolbox>,
     /// Agents whose models have said so.
     pub cannot_use_tools: HashSet<AgentId>,
 }
@@ -61,7 +61,7 @@ impl Room {
             writer: None,
             writer_budget: None,
             tools,
-            toolbox: None,
+            toolboxes: HashMap::new(),
             cannot_use_tools: HashSet::new(),
         }
     }
@@ -70,7 +70,7 @@ impl Room {
     pub fn forget_sizes(&mut self) {
         self.budgets.clear();
         self.writer_budget = None;
-        self.toolbox = None;
+        self.toolboxes.clear();
         self.cannot_use_tools.clear();
     }
 
@@ -141,12 +141,13 @@ impl Actor {
         }
         let budget = self.room.budget(agent);
         let documents = self.log.setup.documents.clone();
-        if self.room.toolbox.is_none() {
+        if !self.room.toolboxes.contains_key(&agent) {
             let source = self.room.tools.clone();
-            let Some(toolbox) = self.wait_for(source.toolbox(&documents)).await? else {
+            let setup = self.log.setup.clone();
+            let Some(toolbox) = self.wait_for(source.toolbox(&setup, agent)).await? else {
                 return Ok(());
             };
-            self.room.toolbox = Some(toolbox);
+            self.room.toolboxes.insert(agent, toolbox);
         }
         let mut tools = self.tools_of(agent);
         if !has_room(&self.log.setup, agent, budget, &tools) {

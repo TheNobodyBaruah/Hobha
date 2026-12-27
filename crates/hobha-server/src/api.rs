@@ -32,6 +32,7 @@ use crate::saved::{
 };
 use crate::stream::follow;
 use crate::tools::{approve, grant, list_tools};
+use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
     AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewSessionRequest, PickRequest,
     PromptPreview, SayRequest, SessionView, Update,
@@ -52,6 +53,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/agents", get(list_agents).post(add_agent))
         .route("/api/agents/{id}", patch(change_agent).delete(delete_agent))
         .route("/api/documents", post(add_document))
+        .route("/api/documents/link", post(add_link))
         .route("/api/documents/search", post(search))
         .route(
             "/api/documents/{id}",
@@ -59,6 +61,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         )
         .route("/api/search-model", get(read_model).post(get_model))
         .route("/api/tools", get(list_tools))
+        .route("/api/web-search", get(read_web_search).put(save_web_search))
         .route("/api/prompt-preview", post(preview))
         .route("/api/sessions", get(list_sessions).post(create_session))
         .route(
@@ -100,6 +103,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
 }
 
 async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Done {
+    let _others_wait = rooms.changing.lock().await;
     let mut settings = rooms.store.app_settings().await?;
     let name = choices.user_name.as_deref().map(one_line);
     settings.user_name = name.filter(|name| !name.is_empty());
@@ -251,8 +255,10 @@ pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Even
     }
     let replayed = Progress::replay(setup.settings.clone(), &events);
     let (session, progress) = replayed.map_err(StoreError::Refused)?;
+    let files = rooms.workspaces.count(id).await;
     let now = rooms.clock().now();
-    Ok((SessionView::new(setup, &session, progress, now), events))
+    let view = SessionView::new(setup, &session, progress, files, now);
+    Ok((view, events))
 }
 
 async fn start(State(rooms): App, Id(id): Id) -> Done {

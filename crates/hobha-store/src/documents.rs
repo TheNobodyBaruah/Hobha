@@ -1,9 +1,18 @@
-//! Documents and their pieces (PRD section 7.6).
+//! Documents and messages, and their pieces for the search (PRD section 7.6).
 
 use async_trait::async_trait;
+use hobha_domain::{Seq, SessionId};
 use uuid::Uuid;
 
 use crate::StoreError;
+
+/// What a search looks through. It finds nothing else.
+#[derive(Debug, Clone, Copy)]
+pub enum SearchIn<'a> {
+    Documents(&'a [Uuid]),
+    /// These messages of one conversation.
+    Messages(SessionId, &'a [Seq]),
+}
 
 /// Where documents are kept. A document belongs to every conversation that uses it, and goes away with the
 /// last one of them.
@@ -28,18 +37,31 @@ pub trait Documents: Send + Sync {
     /// What the model made of some pieces. Pieces that were deleted meanwhile are skipped.
     async fn save_meanings(&self, model: &str, read: &[Meaning]) -> Result<(), StoreError>;
 
-    /// The pieces of these documents that have words of the question, the best first.
+    /// The last message of this conversation whose pieces are saved.
+    async fn last_remembered(&self, session: SessionId) -> Result<Option<Seq>, StoreError>;
+
+    /// Saves the pieces of some messages, so that they can be searched. They go away with the conversation.
+    async fn remember(
+        &self,
+        session: SessionId,
+        messages: &[(Seq, Vec<String>)],
+    ) -> Result<(), StoreError>;
+
+    /// These pieces of messages, in this order. Missing ones are left out.
+    async fn message_pieces(&self, ids: &[Uuid]) -> Result<Vec<MessagePiece>, StoreError>;
+
+    /// The pieces that have words of the question, the best first.
     async fn find_by_words(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         question: &str,
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError>;
 
-    /// The pieces of these documents whose meaning is the nearest, the best first.
+    /// The pieces whose meaning is the nearest, the best first.
     async fn find_by_meaning(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         model: &str,
         question: &[f32],
         most: u32,
@@ -51,7 +73,7 @@ pub trait Documents: Send + Sync {
     /// Everything in a document. If it has pages, `\u{c}` stands between them.
     async fn whole_text(&self, id: Uuid) -> Result<String, StoreError>;
 
-    /// These pieces, in this order. Missing ones are left out.
+    /// These pieces of documents, in this order. Missing ones are left out.
     async fn pieces(&self, ids: &[Uuid]) -> Result<Vec<Piece>, StoreError>;
 }
 
@@ -112,5 +134,11 @@ pub struct Piece {
     pub document: Uuid,
     pub title: String,
     pub page: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagePiece {
+    pub message: Seq,
     pub text: String,
 }

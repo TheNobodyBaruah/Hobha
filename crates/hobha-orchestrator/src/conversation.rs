@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hobha_context::{Place, reading_limit};
 use hobha_domain::{
-    AgentId, Control, GrantMode, Role, Seq, SessionId, SessionStatus, Setting, SetupRefused,
+    AgentId, Control, Event, GrantMode, Role, Seq, SessionId, SessionStatus, Setting, SetupRefused,
     TimeLimit, UNFINISHED, check_agent_name, check_setup, interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
@@ -62,8 +62,15 @@ pub trait Tools: Send + Sync {
     /// All of them, for the user to choose from.
     fn known(&self) -> Vec<About>;
 
-    /// Those that are of use in a conversation with these files. The list is the same until it is resumed.
-    async fn toolbox(&self, documents: &[Uuid]) -> Toolbox;
+    /// Those that this agent could use in this conversation. They stay the same until it is resumed. Each agent
+    /// has its own, because a tool may give one of them something that another must not know.
+    async fn toolbox(&self, setup: &NewSession, agent: AgentId) -> Toolbox;
+
+    /// Is there anything yet that the tool could be used for? Until then models are not told about it, because
+    /// every tool costs tokens in each turn, and small models use whatever they see.
+    fn has_a_use(&self, _tool: &str, _setup: &NewSession, _events: &[Event]) -> bool {
+        true
+    }
 }
 
 /// For conversations without tools.
@@ -75,7 +82,7 @@ impl Tools for WithoutTools {
         Vec::new()
     }
 
-    async fn toolbox(&self, _: &[Uuid]) -> Toolbox {
+    async fn toolbox(&self, _: &NewSession, _: AgentId) -> Toolbox {
         Toolbox::default()
     }
 }

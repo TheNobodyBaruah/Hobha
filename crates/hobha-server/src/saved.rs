@@ -35,7 +35,7 @@ pub async fn add_provider(
     State(rooms): App,
     Body(request): Body<ProviderRequest>,
 ) -> Created<ProviderView> {
-    let _others_wait = rooms.changing_providers.lock().await;
+    let _others_wait = rooms.changing.lock().await;
     let (mut provider, key) = read(Uuid::new_v4(), request)?;
     check(&provider, key.is_some())?;
     rooms.saved.add_provider(&provider).await?;
@@ -50,7 +50,7 @@ pub async fn change_provider(
     ItemId(id): ItemId,
     Body(request): Body<ProviderRequest>,
 ) -> Result<Json<ProviderView>, Problem> {
-    let _others_wait = rooms.changing_providers.lock().await;
+    let _others_wait = rooms.changing.lock().await;
     let old = find(&rooms, id).await?;
     let (mut provider, key) = read(id, request)?;
     // A key belongs to one address. Sent to another, it would be in a stranger's hands.
@@ -71,7 +71,7 @@ pub async fn change_provider(
 
 /// The key goes first. If that fails, the provider is still there and shows that something is left.
 pub async fn delete_provider(State(rooms): App, ItemId(id): ItemId) -> Done {
-    let _others_wait = rooms.changing_providers.lock().await;
+    let _others_wait = rooms.changing.lock().await;
     delete_key(&rooms, &find(&rooms, id).await?).await?;
     rooms.saved.delete_provider(id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -165,13 +165,7 @@ fn read(id: Uuid, request: ProviderRequest) -> Result<(SavedProvider, Option<Str
     if label.is_empty() {
         return Err(Problem::new(Reason::NoLabel, "Give this provider a name."));
     }
-    let key = request.key.unwrap_or_default().trim().to_owned();
-    if !key.chars().all(|letter| letter.is_ascii_graphic()) {
-        return Err(Problem::new(
-            Reason::BadKey,
-            "That is not a complete key. Copy it again, without spaces or line breaks.",
-        ));
-    }
+    let key = tidy_key(request.key)?;
     let provider = SavedProvider {
         id,
         kind: request.kind,
@@ -183,7 +177,19 @@ fn read(id: Uuid, request: ProviderRequest) -> Result<(SavedProvider, Option<Str
         }),
         key_name: None,
     };
-    Ok((provider, (!key.is_empty()).then_some(key)))
+    Ok((provider, key))
+}
+
+/// A key as it was copied, or nothing if the field was left empty.
+pub fn tidy_key(key: Option<String>) -> Result<Option<String>, Problem> {
+    let key = key.unwrap_or_default().trim().to_owned();
+    if !key.chars().all(|letter| letter.is_ascii_graphic()) {
+        return Err(Problem::new(
+            Reason::BadKey,
+            "That is not a complete key. Copy it again, without spaces or line breaks.",
+        ));
+    }
+    Ok((!key.is_empty()).then_some(key))
 }
 
 fn check(provider: &SavedProvider, has_key: bool) -> Result<(), Problem> {
@@ -244,7 +250,7 @@ async fn delete_key(rooms: &Rooms, provider: &SavedProvider) -> Result<(), Probl
 }
 
 /// Waits as long as the user needs to unlock the keychain.
-async fn in_keychain(
+pub async fn in_keychain(
     rooms: &Rooms,
     work: impl FnOnce(&dyn Secrets) -> Result<(), String> + Send + 'static,
 ) -> Result<(), Problem> {

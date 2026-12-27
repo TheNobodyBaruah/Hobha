@@ -8,8 +8,8 @@ mod summary;
 mod thread;
 
 pub use budget::{
-    Budget, LEAST_LIMIT, USUAL_LIMIT, call_and_result_size, reading_limit, room_for_result,
-    shorten_result, size, tokens,
+    Budget, LEAST_LIMIT, USUAL_LIMIT, asking_size, may_ask, reading_limit, result_size,
+    room_for_result, shorten_result, size, tokens,
 };
 pub use prompt::{Files, Offer, Place, Prompt, build_prompt, fits_whole, has_room, system_prompt};
 pub use search::{Embedder, ModelProblem, SearchModel, merge};

@@ -1,4 +1,8 @@
-//! Reads in the files that the user added (TOOL-01).
+//! Reads in the files that the user added, and in those that agents wrote (TOOL-01).
+//!
+//! The two are kept apart. The user's files never change, and an answer can name their pages by a number. A
+//! file from an agent can be another one a minute later, so it has no numbers. Its name does not go into the
+//! description either, because that stands among Hobha's own words, and a model chose the name (SEC-03).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,15 +10,21 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
 
-use crate::{About, Granted, Mode, Output, Passage, Tool, ToolError};
+use crate::parts::{part, parts};
+use crate::{About, Granted, Mode, Output, Passage, Tool, ToolError, Workspace};
 
 pub const READ_DOCUMENT: &str = "read_document";
 
 /// How much of the names of the files the description repeats, in bytes.
 const MOST_NAMES: usize = 500;
 
-/// The files that can be read. The tool can reach nothing else.
+/// How long the pieces of a written file are that a search shows, in bytes, and how many it shows.
+const PIECE: usize = 1000;
+const MOST_PIECES: usize = 3;
+
+/// The user's files. Beside them and the workspace, the tool can reach nothing.
 #[async_trait]
 pub trait Shelf: Send + Sync {
     /// A page of a file, by its place in the list. A file without pages has only page 1. Empty if there is
@@ -36,6 +46,7 @@ pub struct ReadDocument {
     about: About,
     files: Vec<FileInfo>,
     shelf: Arc<dyn Shelf>,
+    workspace: Workspace,
 }
 
 /// Every field can be left out. Models also write `""` or `null` for that.
@@ -51,11 +62,17 @@ struct Input {
 
 impl ReadDocument {
     #[must_use]
-    pub fn new(files: Vec<FileInfo>, shelf: Arc<dyn Shelf>) -> ReadDocument {
+    pub fn new(
+        mut files: Vec<FileInfo>,
+        shelf: Arc<dyn Shelf>,
+        workspace: Workspace,
+    ) -> ReadDocument {
+        name_apart(&mut files);
         ReadDocument {
             about: ReadDocument::about_files(&files),
             files,
             shelf,
+            workspace,
         }
     }
 
@@ -74,15 +91,14 @@ impl ReadDocument {
         }
         let files = match (files.len(), left) {
             (0, _) => String::new(),
-            (_, 0) => format!(" The files are:{names}."),
-            (_, left) => format!(
-                " The files are:{names}; and {left} more. Without any input you get the whole list."
-            ),
+            (_, 0) => format!(" The user's files are:{names}."),
+            (_, left) => format!(" The user's files are:{names}; and {left} more."),
         };
         About {
             name: READ_DOCUMENT.into(),
             description: format!(
-                "Reads in the files that the user gave everyone. Give a file and a page, or words to search for.{files}"
+                "Reads in the user's files, and in those written with write_file. Give a file and a page, or words to \
+                 search for. Without any input you get the list.{files}"
             ),
             input: json!({
                 "type": "object",
@@ -98,31 +114,37 @@ impl ReadDocument {
         }
     }
 
-    /// The one file with this name. Part of a name is enough if it fits to only one.
-    fn find(&self, name: &str) -> Option<usize> {
-        let wanted = name.to_lowercase();
-        let same = |file: &FileInfo| file.name.to_lowercase() == wanted;
-        if let Some(place) = self.files.iter().position(same) {
-            return Some(place);
+    fn list(&self, written: &[String]) -> String {
+        let mut list = Vec::new();
+        if !self.files.is_empty() {
+            let files: Vec<String> = self.files.iter().map(FileInfo::in_words).collect();
+            list.push(format!("The user's files are: {}.", files.join("; ")));
         }
-        let files = self.files.iter().enumerate();
-        let mut similar = files.filter(|(_, file)| file.name.to_lowercase().contains(&wanted));
-        match (similar.next(), similar.next()) {
-            (Some((place, _)), None) => Some(place),
-            _ => None,
+        if !written.is_empty() {
+            let written: Vec<String> = written.iter().map(|name| format!("\"{name}\"")).collect();
+            list.push(format!("Files written by agents: {}.", written.join("; ")));
         }
+        if list.is_empty() {
+            list.push("There are no files yet.".into());
+        }
+        list.join(" ")
     }
 
-    fn list(&self) -> String {
-        let files: Vec<String> = self.files.iter().map(FileInfo::in_words).collect();
-        format!("The files are: {}.", files.join("; "))
-    }
-
+    /// A file of the user comes before one from an agent.
     async fn read(&self, name: &str, page: u32) -> Result<Output, ToolError> {
-        let Some(place) = self.find(name) else {
-            let list = self.list();
-            return Err(ToolError::Failed(format!("There is no such file. {list}")));
-        };
+        let users: Vec<&str> = self.files.iter().map(|file| file.name.as_str()).collect();
+        if let Some(place) = find(&users, name) {
+            return self.read_users(place, page).await;
+        }
+        let written = self.written(Workspace::files).await?;
+        if let Some(place) = find(&written, name) {
+            return self.read_written(written[place].clone(), page).await;
+        }
+        let list = self.list(&written);
+        Err(ToolError::Failed(format!("There is no such file. {list}")))
+    }
+
+    async fn read_users(&self, place: usize, page: u32) -> Result<Output, ToolError> {
         let file = &self.files[place];
         // Small models guess a page also for a file that has none.
         let page = if file.pages.is_some() { page } else { 1 };
@@ -143,6 +165,52 @@ impl ReadDocument {
         output.text = format!("\"{}\" {about}\n\n{}", file.name, output.text);
         Ok(output)
     }
+
+    async fn read_written(&self, name: String, page: u32) -> Result<Output, ToolError> {
+        let wanted = name.clone();
+        let text = self.written(move |files| files.read(&wanted)).await?;
+        let text = text.map_err(ToolError::Failed)?;
+        let what = format!("\"{name}\", written by an agent");
+        part(&what, &text, page).map(Output::text)
+    }
+
+    /// Looks for the words in what agents wrote. The pieces with the most of them come first.
+    async fn search_written(&self, words: &str) -> Result<Vec<String>, ToolError> {
+        let words: Vec<String> = words
+            .to_lowercase()
+            .split(|letter: char| !letter.is_alphanumeric())
+            .filter(|word| word.chars().count() > 2)
+            .map(str::to_owned)
+            .collect();
+        self.written(move |files| {
+            let mut found = Vec::new();
+            for name in files.files() {
+                let text = files.read(&name).unwrap_or_default();
+                for piece in parts(&text, PIECE) {
+                    let small = piece.to_lowercase();
+                    let hits = words.iter().filter(|word| small.contains(*word)).count();
+                    if hits > 0 {
+                        let piece = piece.trim();
+                        found.push((hits, format!("\"{name}\", written by an agent:\n{piece}")));
+                    }
+                }
+            }
+            found.sort_by_key(|(hits, _)| std::cmp::Reverse(*hits));
+            let best = found.into_iter().take(MOST_PIECES);
+            best.map(|(_, piece)| piece).collect()
+        })
+        .await
+    }
+
+    /// Reading a folder may take a moment, and would hold up everything else here. So another thread does it.
+    async fn written<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Workspace) -> T + Send + 'static,
+    ) -> Result<T, ToolError> {
+        let workspace = self.workspace.clone();
+        let done = spawn_blocking(move || work(&workspace)).await;
+        done.map_err(|crash| ToolError::Failed(crash.to_string()))
+    }
 }
 
 #[async_trait]
@@ -159,15 +227,28 @@ impl Tool for ReadDocument {
         };
         match (filled(input.search), filled(input.file)) {
             (Some(words), _) => {
-                let found = self.shelf.search(&words).await;
-                let found = found.map_err(ToolError::Failed)?;
-                if found.is_empty() {
-                    return Ok(Output::text("Nothing in the files fits to that.".into()));
+                let mut found = Vec::new();
+                if !self.files.is_empty() {
+                    let users = self.shelf.search(&words).await;
+                    found = users.map_err(ToolError::Failed)?;
                 }
-                Ok(shown(found))
+                let mut output = shown(found);
+                for piece in self.search_written(&words).await? {
+                    if !output.text.is_empty() {
+                        output.text.push_str("\n\n");
+                    }
+                    output.text.push_str(&piece);
+                }
+                if output.text.is_empty() {
+                    output.text = "Nothing in the files fits to that.".into();
+                }
+                Ok(output)
             }
             (None, Some(file)) => self.read(&file, page_number(&input.page)?).await,
-            (None, None) => Ok(Output::text(self.list())),
+            (None, None) => {
+                let written = self.written(Workspace::files).await?;
+                Ok(Output::text(self.list(&written)))
+            }
         }
     }
 }
@@ -182,8 +263,36 @@ impl FileInfo {
     }
 }
 
+/// Two links or files can have the same name. The second one then ends with "(2)", so that both can be opened.
+fn name_apart(files: &mut [FileInfo]) {
+    for place in 1..files.len() {
+        let (before, rest) = files.split_at_mut(place);
+        let there = |name: &str| before.iter().any(|file| file.name == name);
+        let name = rest[0].name.clone();
+        let mut number = 1;
+        while there(&rest[0].name) {
+            number += 1;
+            rest[0].name = format!("{name} ({number})");
+        }
+    }
+}
+
+/// The one file with this name. Part of a name is enough if it fits to only one.
+fn find(files: &[impl AsRef<str>], name: &str) -> Option<usize> {
+    let wanted = name.to_lowercase();
+    let files = files.iter().map(|file| file.as_ref().to_lowercase());
+    if let Some(place) = files.clone().position(|file| file == wanted) {
+        return Some(place);
+    }
+    let mut similar = files.enumerate().filter(|(_, file)| file.contains(&wanted));
+    match (similar.next(), similar.next()) {
+        (Some((place, _)), None) => Some(place),
+        _ => None,
+    }
+}
+
 /// Small models also write `"3"` or `3.0`. Without a number it is the first page.
-fn page_number(page: &Value) -> Result<u32, ToolError> {
+pub(crate) fn page_number(page: &Value) -> Result<u32, ToolError> {
     let number = match page {
         Value::Null => Some(1.0),
         Value::String(text) if text.trim().is_empty() => Some(1.0),

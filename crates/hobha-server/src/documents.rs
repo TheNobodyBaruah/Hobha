@@ -13,16 +13,18 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
 use hobha_context::{Embedder, ModelProblem, Place, SearchModel, merge};
-use hobha_domain::{Source, one_line};
+use hobha_domain::{Seq, SessionId, Source, one_line};
 use hobha_ingest::{Format, MOST_FILE, Page, ReadFile, Unreadable, same_signs, split};
 use hobha_orchestrator::Files;
-use hobha_store::{Documents, Meaning, NewDocument, NewPiece, Outline, Piece, StoreError};
-use hobha_tools::{FileInfo, Passage};
+use hobha_store::{
+    Documents, Meaning, MessagePiece, NewDocument, NewPiece, Outline, Piece, SearchIn, StoreError,
+};
+use hobha_tools::{Download, FileInfo, Kind, Passage};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::spawn_blocking;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::api::{App, Body, Done, ItemId};
@@ -45,6 +47,10 @@ const MOST_PLACES: usize = 24;
 const FOR_A_TOOL: usize = 6;
 /// How long the search model may take to understand a question.
 const MEANING: Duration = Duration::from_secs(5);
+/// How long an agent waits until the model has read what was said last, and how often it looks. After that,
+/// words have to do.
+const READ_LAST: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
 /// No text has more than this in one token on average, so a longer one certainly does not fit.
 const BYTES_IN_A_TOKEN: u64 = 8;
 /// Longer names and questions are cut off.
@@ -170,27 +176,53 @@ impl Library {
         // What the request says about its own length may be wrong, so this counts.
         let bytes = to_bytes(request.into_body(), MOST_FILE).await;
         let bytes = bytes.map_err(|_| Unreadable::TooLarge)?.to_vec();
-        let mut hash = Sha256::new();
-        hash.update([format as u8]);
-        hash.update(&bytes);
-        let sha256 = hash
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let sha256 = hash(format, &bytes);
+        let pages = self.reader.read(format, bytes).await?;
+        self.keep(name.clone(), name, sha256, &pages).await
+    }
 
-        let pages = self.reader.read(&name, bytes).await?;
-        let pieces = split(&pages).into_iter().map(|piece| NewPiece {
+    /// A web page that was read with `read_page`.
+    pub async fn add_page(
+        &self,
+        name: String,
+        page: Download,
+        text: &[Page],
+    ) -> Result<DocumentView, Problem> {
+        let sha256 = hash(format(page.kind), &page.bytes);
+        let name = cut(&name, LONGEST);
+        self.keep(name, page.address, sha256, text).await
+    }
+
+    /// The text of a web page. The error is for the user, or for a model.
+    pub async fn read_page(&self, kind: Kind, bytes: Vec<u8>) -> Result<Vec<Page>, String> {
+        let _others_wait = self.reading.acquire().await;
+        let pages = self.reader.read(format(kind), bytes).await;
+        pages.map_err(|why| match (kind, why) {
+            (Kind::Html, Unreadable::NoText) => {
+                "This page has no text of its own. Some pages show it only in a browser.".into()
+            }
+            _ => why.to_string(),
+        })
+    }
+
+    async fn keep(
+        &self,
+        name: String,
+        source: String,
+        sha256: String,
+        pages: &[Page],
+    ) -> Result<DocumentView, Problem> {
+        let pieces = split(pages).into_iter().map(|piece| NewPiece {
             page: piece.page,
             text: piece.text,
         });
         let new = NewDocument {
             id: Uuid::new_v4(),
             title: name.clone(),
-            source: name.clone(),
+            source,
             sha256,
             pieces: pieces.collect(),
-            text: with_page_breaks(&pages),
+            text: with_page_breaks(pages),
         };
         let id = self.documents.add_document(&new).await?;
         self.work.notify_one();
@@ -211,20 +243,71 @@ impl Library {
         })
     }
 
-    /// The pieces that fit best, by words and by meaning (CTX-02), and whether the meaning counted.
+    /// The pieces of files that fit best, and whether the meaning counted.
     async fn best(
         &self,
         documents: &[Uuid],
         question: &str,
         most: usize,
     ) -> Result<(Vec<Piece>, bool), StoreError> {
+        let within = SearchIn::Documents(documents);
+        let (best, by_meaning) = self.best_in(within, question, most).await?;
+        Ok((self.documents.pieces(&best).await?, by_meaning))
+    }
+
+    /// What was said about something in this conversation, the best first. `said` are all messages, and only
+    /// those in `heard` are searched.
+    pub async fn recall(
+        &self,
+        session: SessionId,
+        said: &[(Seq, String)],
+        heard: &[Seq],
+        words: &str,
+    ) -> Result<Vec<MessagePiece>, StoreError> {
+        let last = self.documents.last_remembered(session).await?;
+        let new = said.iter().filter(|(seq, _)| Some(*seq) > last);
+        let new = new.map(|(seq, text)| {
+            let text = same_signs(text);
+            let pieces = split(&[Page { number: None, text }]);
+            (*seq, pieces.into_iter().map(|piece| piece.text).collect())
+        });
+        let new: Vec<(Seq, Vec<String>)> = new.collect();
+        if !new.is_empty() {
+            self.documents.remember(session, &new).await?;
+        }
+        if self.model.is_here() {
+            self.work.notify_one();
+            let _ = timeout(READ_LAST, self.everything_is_read()).await;
+        }
+        let within = SearchIn::Messages(session, heard);
+        let (best, _) = self.best_in(within, words, FOR_A_TOOL).await?;
+        self.documents.message_pieces(&best).await
+    }
+
+    /// Waits for `read_along`. If the model does not work, waiting is of no use.
+    async fn everything_is_read(&self) -> Result<(), StoreError> {
+        while self.status.lock().unwrap().problem.is_none() {
+            let unread = self.documents.unread_pieces(self.model.name(), 1).await?;
+            if unread.is_empty() {
+                break;
+            }
+            sleep(LOOK_AGAIN).await;
+        }
+        Ok(())
+    }
+
+    /// The pieces that fit best, by words and by meaning (CTX-02), and whether the meaning counted.
+    async fn best_in(
+        &self,
+        within: SearchIn<'_>,
+        question: &str,
+        most: usize,
+    ) -> Result<(Vec<Uuid>, bool), StoreError> {
         let question = same_signs(&cut(question, LONGEST_QUESTION)).replace('\0', " ");
         if question.trim().is_empty() {
             return Ok((Vec::new(), false));
         }
-        let words = self
-            .documents
-            .find_by_words(documents, &question, EACH_FINDS);
+        let words = self.documents.find_by_words(within, &question, EACH_FINDS);
         let mut rankings = vec![words.await?];
         if self.model.is_here()
             // The model may be busy with a new file. Nobody should wait for that.
@@ -234,14 +317,13 @@ impl Library {
             let name = self.model.name();
             let near = self
                 .documents
-                .find_by_meaning(documents, name, &numbers, EACH_FINDS);
+                .find_by_meaning(within, name, &numbers, EACH_FINDS);
             rankings.push(near.await?);
             self.work.notify_one(); // counts again until the model is closed
         }
         let mut best = merge(&rankings);
         best.truncate(most);
-        let pieces = self.documents.pieces(&best).await?;
-        Ok((pieces, rankings.len() > 1))
+        Ok((best, rankings.len() > 1))
     }
 
     async fn search(&self, documents: &[Uuid], question: &str) -> Result<SearchView, StoreError> {
@@ -416,6 +498,22 @@ fn passage(place: Place) -> Passage {
         name: place.source.name,
         page: place.source.page,
         text: place.text,
+    }
+}
+
+fn hash(format: Format, bytes: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    hash.update([format as u8]);
+    hash.update(bytes);
+    let numbers = hash.finalize();
+    numbers.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn format(kind: Kind) -> Format {
+    match kind {
+        Kind::Html => Format::WebPage,
+        Kind::Pdf => Format::Pdf,
+        Kind::Text => Format::Text,
     }
 }
 

@@ -2,7 +2,7 @@
 <script lang="ts">
   import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
-  import { exportConversation } from '../tauri'
+  import { exportConversation, openFolder } from '../tauri'
   import { clock, costSoFar, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
 
@@ -40,7 +40,7 @@
   const left = $derived(talk.left(Math.max(now, Date.now())))
   const elapsed = $derived(talk.elapsed(Math.max(now, Date.now())))
 
-  /** What became of the last export. */
+  /** What became of the last export, or why the folder did not open. */
   let saved = $state({ busy: false, text: '', failed: false })
   async function save() {
     saved = { busy: true, text: '', failed: false }
@@ -51,6 +51,16 @@
       // The app sends an `OpenProblem`.
       const message = (error as { message?: string } | null)?.message
       saved = { busy: false, text: message ?? 'The file could not be saved.', failed: true }
+    }
+  }
+
+  async function showFiles() {
+    saved = { busy: false, text: '', failed: false }
+    try {
+      await openFolder(talk.id)
+    } catch (error) {
+      const message = (error as { message?: string } | null)?.message
+      saved = { busy: false, text: message ?? 'The folder could not be opened.', failed: true }
     }
   }
 
@@ -110,6 +120,9 @@
       </span>
       <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
       <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
+      {#if session.files_written > 0}
+        <button title="The files that agents wrote" onclick={showFiles}>Open folder ({session.files_written})</button>
+      {/if}
       {#if talk.over && !talk.replay}
         <button disabled={saved.busy} onclick={save}>Export</button>
         <button disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>

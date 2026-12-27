@@ -5,7 +5,9 @@ use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, GrantMode, Grants, Progress, Role, Seq,
     Session, SessionId, SessionKind, SessionStatus, Settings, Thinking,
 };
-use hobha_store::{ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme, StageLook};
+use hobha_store::{
+    ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme, SearchService, StageLook,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -33,6 +35,28 @@ pub struct DocumentView {
     pub pieces: u32,
     /// How many of them can already be found by their meaning.
     pub read: u32,
+}
+
+/// A web page to add as a document (CONV-03).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LinkRequest {
+    pub address: String,
+}
+
+/// Who searches the web for the agents (TOOL-10). If it is Tavily, there is a key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct WebSearchView {
+    pub service: Option<SearchService>,
+}
+
+/// It has no `Debug` or `Serialize`, so the key cannot be printed or sent back by accident (SEC-01).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct WebSearchRequest {
+    pub service: Option<SearchService>,
+    /// For Tavily. Without one, the saved key stays.
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -175,6 +199,8 @@ pub struct ToolView {
     pub dangerous: bool,
     /// The mode that a new agent begins with.
     pub usual: GrantMode,
+    /// If not, the user has to set something up first, and agents are not told about it.
+    pub works: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -229,6 +255,10 @@ pub struct SessionView {
     pub clock_runs: bool,
     /// Every turn that began, including those that failed.
     pub turns: u32,
+    /// How many files and links the user has added.
+    pub documents: u32,
+    /// How many files there are that agents wrote.
+    pub files_written: u32,
     /// The newest event this includes.
     pub last_seq: Seq,
 }
@@ -256,6 +286,7 @@ impl SessionView {
         setup: NewSession,
         session: &Session,
         progress: Progress,
+        files_written: u32,
         now: DateTime<Utc>,
     ) -> SessionView {
         let agents = setup.agents.into_iter().map(|agent| AgentView {
@@ -287,6 +318,8 @@ impl SessionView {
             settings: progress.settings,
             agents: agents.collect(),
             created_at: setup.at,
+            documents: u32::try_from(setup.documents.len()).unwrap_or(u32::MAX),
+            files_written,
             last_seq: session.last_seq,
         }
     }

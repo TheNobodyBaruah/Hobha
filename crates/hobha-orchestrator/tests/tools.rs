@@ -725,6 +725,46 @@ async fn ctx_04_long_results_are_shortened() {
     assert!(last > 3_000, "it should still get a good part: {last}");
 }
 
+/// An agent writes files that are longer than all that it may read. The tool gets everything.
+#[tokio::test(start_paused = true)]
+async fn ctx_04_long_files_that_an_agent_writes_are_shortened_only_for_the_agent() {
+    let long = format!("Start. {}End.", "Tea is green. ".repeat(20_000));
+    let tool = PretendTool::new("write_file");
+    let used = tool.used.clone();
+    let write = || asks_for("write_file", json!({ "file": "tea.md", "text": long }));
+    let sam = vec![
+        write(),
+        write(),
+        MockReply::says("Saved."),
+        write(),
+        MockReply::says("Again."),
+    ];
+    let riya = vec![MockReply::says("Good."), MockReply::says("Fine.")];
+    let grants = [(0, "write_file", Allow)];
+    let table = Table::with_tools(turns(4), vec![sam, riya], vec![tool], &grants).await;
+    table.talk.start().await.unwrap();
+    table.ended().await;
+    assert_eq!(table.thread().await[2], "Sam: Again.");
+    assert_eq!(used.lock().unwrap().len(), 3);
+    assert!(
+        used.lock()
+            .unwrap()
+            .iter()
+            .all(|input| input["text"] == long)
+    );
+    let requests = table.mocks[0].requests();
+    assert_eq!(requests.len(), 5);
+    for request in &requests {
+        assert!(size(&request.messages) <= u64::from(USUAL_LIMIT));
+    }
+    let last = format!("{:?}", requests[4]);
+    assert!(
+        last.contains("Start. Tea")
+            && last.contains("green. End.")
+            && last.contains("only for you")
+    );
+}
+
 /// If the service counts more than Hobha does, less is sent, and in the end what the tools gave goes.
 #[tokio::test(start_paused = true)]
 async fn ctx_04_a_turn_with_tools_that_is_too_long_still_ends() {

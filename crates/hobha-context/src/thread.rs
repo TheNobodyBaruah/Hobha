@@ -8,7 +8,7 @@ use hobha_llm::{ChatMessage, ChatRole, ToolCall, ToolResult};
 use hobha_store::NewSession;
 use serde_json::Value;
 
-use crate::budget::{shorten, size, tokens};
+use crate::budget::{Budget, shorten, shorten_step, size, tokens};
 use crate::prompt::{name, quote, user_label};
 
 /// One thing that somebody said, or that happened.
@@ -76,6 +76,17 @@ impl Step {
     fn result(&self, call: Seq) -> Option<&ToolResult> {
         let result = self.results.iter().find(|(seq, _)| *seq == call);
         result.map(|(_, result)| result)
+    }
+
+    /// A long file that the agent wrote must not push everything else out (CTX-04).
+    fn shortened(mut self, budget: Budget) -> Step {
+        let calls: Vec<ToolCall> = self.calls.iter().map(|(_, call)| call.clone()).collect();
+        let (said, calls) = shorten_step(budget, &self.said, &calls);
+        self.said = said;
+        for (whole, short) in self.calls.iter_mut().zip(calls) {
+            whole.1 = short;
+        }
+        self
     }
 
     /// Services refuse a call without an answer.
@@ -196,9 +207,14 @@ impl Thread {
         session: &Session,
         events: &[Event],
         agent: AgentId,
+        budget: Budget,
         longest: u64,
         your_turn: &str,
     ) -> Thread {
+        let shown = |steps: Vec<Step>| -> Vec<Step> {
+            let complete = steps.into_iter().filter(Step::is_complete);
+            complete.map(|step| step.shortened(budget)).collect()
+        };
         let asking = size(&[ChatMessage::new(ChatRole::User, your_turn)]) + 1;
         let mut thread = Thread::default();
         let mut news = News::new(setup, longest);
@@ -295,8 +311,7 @@ impl Thread {
                     } if *author == agent => {
                         let turn = turn.take().unwrap_or(Turn::began(seq));
                         let data = turn.data;
-                        let mut steps = turn.steps;
-                        steps.retain(Step::is_complete);
+                        let steps = shown(turn.steps);
                         let short = |data: &Value| tokens(&data.to_string()) <= longest;
                         let all = steps.iter().map(|step| &step.data).chain([&data]);
                         let is_short = all.flatten().all(short);
@@ -333,8 +348,7 @@ impl Thread {
             }
         }
         if let Some(turn) = turn {
-            thread.open = turn.steps;
-            thread.open.retain(Step::is_complete);
+            thread.open = shown(turn.steps);
         }
         thread
     }
