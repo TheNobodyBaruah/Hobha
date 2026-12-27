@@ -30,8 +30,9 @@ Newest first. Each entry says what was decided and why.
   1,000 files in the folder are too many to look at.
 - **The list of tools waits at most 2 seconds for Docker.** If Docker is slower, the look goes on in the background.
 - **`docker rm` ends a command,** because ending the program `docker` does not. If Hobha crashes, the container ends by
-  itself after at most 150 seconds. Only a crash in the moment between making and starting one could leave an empty
-  container that does not run.
+  itself after at most 150 seconds.
+- **The start of a container is never broken off.** Docker would make it all the same, after Hobha has tried to delete
+  it, and it would stay. This happened on GitHub's computers. So the start goes on alone, and then it is deleted.
 - **The settings for a proxy are emptied.** Docker adds them from the user's own settings, maybe with a password.
 - **Of a long output, the first and the last 20,000 bytes are kept.**
 - **An error code is a result and not a failure,** so that the agent sees what its command complained about.

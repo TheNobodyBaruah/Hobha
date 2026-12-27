@@ -88,13 +88,28 @@ pub async fn ask(
     input: &[u8],
     heard: &mut Heard,
 ) -> io::Result<End> {
+    talk(program, arguments, input, heard, true).await
+}
+
+/// Like `ask`, but the program goes on if the future is dropped.
+pub async fn ask_to_the_end(program: &str, arguments: &[&str]) -> io::Result<End> {
+    talk(program, arguments, &[], &mut Heard::new(100, 0), false).await
+}
+
+async fn talk(
+    program: &str,
+    arguments: &[&str],
+    input: &[u8],
+    heard: &mut Heard,
+    ends_with_us: bool,
+) -> io::Result<End> {
     let mut command = Command::new(program);
     command
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(ends_with_us);
     if let Some(folders) = folders_for(program) {
         command.env("PATH", folders);
     }

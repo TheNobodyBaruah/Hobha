@@ -1,15 +1,18 @@
 //! One container for each command, with Docker or Podman (TOOL-06).
 
+use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hobha_tools::{MOST_FILES, MOST_LETTERS};
+use tokio::sync::oneshot;
+use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::archive::{pack, unpack};
-use crate::program::{End, Heard, ask, start};
+use crate::program::{End, Heard, ask, ask_to_the_end, start};
 use crate::{File, Files, Ran, Sandbox, State};
 
 /// The official image of Python, on Debian: `python:3.14-slim-trixie` of 2026-12-23. The long number stands for its
@@ -222,19 +225,27 @@ struct Running {
 }
 
 impl Running {
+    /// Docker makes the container even if the program that asked for it ends too early. If it were deleted before that,
+    /// it would be made after all, and stay. So the start always goes on to its end, in a task of its own. If nobody
+    /// waits for the answer any more, the container is deleted then.
     async fn start(program: String) -> Result<Running, String> {
-        // Made first. If the start is given up halfway, the container is deleted too.
         let running = Running {
             program,
             name: format!("hobha-bash-{}", Uuid::new_v4()),
         };
-        let arguments = lock_in(&running.name);
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let mut heard = Heard::new(100, 0);
-        running
-            .step("start", &arguments, &[], &mut heard)
-            .await
-            .map(|()| running)
+        let (program, name) = (running.program.clone(), running.name.clone());
+        let (answer, answered) = oneshot::channel();
+        tokio::spawn(async move {
+            let arguments = lock_in(&name);
+            let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            let end = ask_to_the_end(&program, &arguments).await;
+            if answer.send(end).is_err() {
+                delete(&program, &name);
+            }
+        });
+        let end = timeout(STEP, answered).await;
+        let end = end.map(|end| end.unwrap_or_else(|_| Err(io::Error::other("Hobha closes"))));
+        check("start", end).map(|()| running)
     }
 
     async fn give(&self, files: &[File]) -> Result<(), String> {
@@ -269,20 +280,29 @@ impl Running {
         heard: &mut Heard,
     ) -> Result<(), String> {
         let asking = ask(&self.program, arguments, input, heard);
-        match timeout(STEP, asking).await {
-            Ok(Ok(End { code: Some(0), .. })) => Ok(()),
-            Ok(Ok(End { complaint, .. })) => Err(broken(what, &complaint)),
-            Ok(Err(error)) => Err(broken(what, &error.to_string())),
-            Err(_) => Err(broken(what, "it took too long")),
-        }
+        check(what, timeout(STEP, asking).await)
     }
+}
+
+/// Did a step work? If not, developers can read why.
+fn check(what: &str, end: Result<io::Result<End>, Elapsed>) -> Result<(), String> {
+    match end {
+        Ok(Ok(End { code: Some(0), .. })) => Ok(()),
+        Ok(Ok(End { complaint, .. })) => Err(broken(what, &complaint)),
+        Ok(Err(error)) => Err(broken(what, &error.to_string())),
+        Err(_) => Err(broken(what, "it took too long")),
+    }
+}
+
+fn delete(program: &str, name: &str) {
+    start(program, &["rm", "--force", name]);
 }
 
 impl Drop for Running {
     /// Ending the program `docker` does not end the container, so it is deleted by its name. This does not need the
     /// rest of Hobha any more, which may be closing.
     fn drop(&mut self) {
-        start(&self.program, &["rm", "--force", &self.name]);
+        delete(&self.program, &self.name);
     }
 }
 

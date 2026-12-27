@@ -63,7 +63,11 @@ fn containers() -> BTreeSet<String> {
 async fn gone(names: &BTreeSet<String>) {
     let begun = Instant::now();
     while !containers().is_disjoint(names) {
-        assert!(begun.elapsed() < Duration::from_secs(40), "still there");
+        let all = ["ps", "-a", "--filter", "name=^hobha-bash-"];
+        if begun.elapsed() > Duration::from_secs(40) {
+            let there = Command::new(program()).args(all).output().unwrap();
+            panic!("still there: {}", String::from_utf8_lossy(&there.stdout));
+        }
         sleep(Duration::from_millis(300)).await;
     }
 }
