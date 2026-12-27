@@ -133,6 +133,7 @@ impl Api {
         Stream {
             response,
             unread: String::new(),
+            bytes: Vec::new(),
             searched: 0,
         }
     }
@@ -229,6 +230,8 @@ pub async fn problem(response: Response, status: StatusCode) -> Problem {
 pub struct Stream {
     response: Response,
     unread: String,
+    /// The start of a letter whose rest has not come yet.
+    bytes: Vec<u8>,
     /// How much of `unread` is known to hold no end of a message.
     searched: usize,
 }
@@ -256,7 +259,15 @@ impl Stream {
             // The two line breaks may arrive separately.
             self.searched = self.unread.trim_end_matches('\n').len();
             let more = self.response.chunk().await.unwrap()?;
-            self.unread.push_str(std::str::from_utf8(&more).unwrap());
+            // A letter of several bytes can arrive in two parts. The rest of it comes with the next one.
+            self.bytes.extend_from_slice(&more);
+            let whole = match std::str::from_utf8(&self.bytes) {
+                Ok(text) => text.len(),
+                Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                Err(error) => panic!("not text: {error}"),
+            };
+            let letters: Vec<u8> = self.bytes.drain(..whole).collect();
+            self.unread.push_str(&String::from_utf8(letters).unwrap());
         }
     }
 
