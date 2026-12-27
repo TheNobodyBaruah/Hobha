@@ -37,17 +37,17 @@
   <table>
     <thead>
       <tr>
-        <th scope="col">Agent</th>
-        {#each tools as tool (tool.name)}
-          <th scope="col">{toolName(tool.name)}<span class="soft">{toolDoes(tool)}</span></th>
+        <th scope="col">Tool</th>
+        {#each rows as row (row.id)}
+          <th scope="col">{row.name}{#if row.note}<span class="soft">{row.note}</span>{/if}</th>
         {/each}
       </tr>
     </thead>
     <tbody>
-      {#each rows as row (row.id)}
+      {#each tools as tool (tool.name)}
         <tr>
-          <th scope="row">{row.name}{#if row.note}<span class="soft">{row.note}</span>{/if}</th>
-          {#each tools as tool (tool.name)}
+          <th scope="row">{toolName(tool.name)}<span class="soft">{toolDoes(tool)}</span></th>
+          {#each rows as row (row.id)}
             <td>
               <select
                 aria-label="{toolName(tool.name)}, for {row.name}"
@@ -94,11 +94,12 @@
     overflow-wrap: anywhere;
   }
 
-  /* The names stay in sight when many tools make the table wider than the window. */
+  /* The tools stay in sight when many agents make the table wider than the window. */
   th:first-child {
     position: sticky;
     left: 0;
-    min-width: 7rem;
+    min-width: 11rem;
+    max-width: 26rem;
     background: var(--card);
   }
 
@@ -107,13 +108,14 @@
     padding-right: 0;
   }
 
-  thead th {
+  thead th,
+  tbody th {
     font-weight: 600;
   }
 
   th span {
     display: block;
-    max-width: 16rem;
+    max-width: 26rem;
     font-weight: 400;
     font-size: 0.88rem;
   }

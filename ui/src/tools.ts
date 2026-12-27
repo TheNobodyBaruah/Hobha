@@ -37,11 +37,11 @@ export function risksOf(tools: ToolView[]): string[] {
   }
   const added = [...servers].map(
     ([label, some]) =>
-      `${names(some)}: Hobha cannot check what ${label} does with them. It gets what the agent writes, and may change or send things in your name. An agent can be misled by what it reads. “Ask me first” shows you each use before.`,
+      `Hobha cannot check what ${label} does with ${names(some)}. It gets what the agent writes, and may change or send things in your name. An agent can be misled by what it reads. “Ask me first” shows you each use before.`,
   )
   const services = tools.filter(({ from }) => from.is === 'service')
   if (services.length > 0) {
-    added.push(`${names(services)}: the service gets what the agent writes, which can include words from your files. “Ask me first” shows you each use before.`)
+    added.push(`What an agent writes for ${names(services)} goes to a service on the internet, and can include words from your files. “Ask me first” shows you each use before.`)
   }
   return [...own, ...added]
 }

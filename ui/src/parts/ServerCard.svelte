@@ -113,7 +113,7 @@
         <label>
           <input
             type="checkbox"
-            checked={tool.state !== 'off'}
+            checked={tool.state === 'on' || tool.state === 'gone'}
             disabled={working !== ''}
             onchange={({ currentTarget: box }) => {
               const isOn = box.checked

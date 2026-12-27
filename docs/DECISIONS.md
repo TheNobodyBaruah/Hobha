@@ -43,6 +43,13 @@ Newest first. Each entry says what was decided and why.
   host, and whatever they contain is written so that it has no meaning there (`/` becomes `%2F`). `..` is refused.
 - **A key needs an encrypted address.**
 
+**The page**
+
+- **The grid has a line for each tool and a column for each agent.** Before, it was the other way round. With added tools
+  it became so wide that the dangerous ones were out of sight.
+- **Each argument of a command stands in a box of its own,** so that it is clear what belongs together.
+- **The risk of added tools is explained once for each server,** and not for each tool.
+
 **What is saved**
 
 - **A tool that is switched off stays in the database,** because conversations point to it. A deleted one goes, and the
