@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, SubsecRound, Utc};
-use hobha_domain::{Event, EventPayload, Progress, Seq, Session, SessionId, Visibility};
+use hobha_domain::{
+    AgentId, Event, EventPayload, GrantMode, Progress, Seq, Session, SessionId, Visibility,
+};
 use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
+use hobha_tools::{GrantPolicy, Mode};
 use tokio::sync::broadcast;
 
 use crate::{Clock, Live};
@@ -17,6 +20,8 @@ pub struct Log {
     pub events: Vec<Event>,
     pub session: Session,
     pub progress: Progress,
+    /// Who may use which tool now.
+    pub policy: GrantPolicy<AgentId>,
 }
 
 impl Log {
@@ -30,6 +35,15 @@ impl Log {
         let events = store.events(id).await?;
         let replayed = Progress::replay(setup.settings.clone(), &events);
         let (session, progress) = replayed.map_err(StoreError::Refused)?;
+        let mut policy = GrantPolicy::default();
+        for agent in &setup.agents {
+            for (tool, mode) in &agent.grants {
+                policy.set(agent.id, tool, permission(*mode));
+            }
+        }
+        for event in &events {
+            take_in_grant(&mut policy, &event.payload);
+        }
         Ok(Log {
             store,
             clock,
@@ -38,6 +52,7 @@ impl Log {
             events,
             session,
             progress,
+            policy,
         })
     }
 
@@ -90,7 +105,23 @@ impl Log {
     fn take_in(&mut self, event: Event) -> Result<(), StoreError> {
         self.session.apply(&event).map_err(StoreError::Refused)?;
         self.progress.apply(&self.session, &event);
+        take_in_grant(&mut self.policy, &event.payload);
         self.events.push(event);
         Ok(())
+    }
+}
+
+fn take_in_grant(policy: &mut GrantPolicy<AgentId>, payload: &EventPayload) {
+    if let EventPayload::GrantChanged { agent, tool, mode } = payload {
+        policy.set(*agent, tool, permission(*mode));
+    }
+}
+
+/// `hobha-tools` does not know Hobha's own types, so that other projects can use it.
+fn permission(mode: GrantMode) -> Mode {
+    match mode {
+        GrantMode::Allow => Mode::Allow,
+        GrantMode::Ask => Mode::Ask,
+        GrantMode::Deny => Mode::Deny,
     }
 }

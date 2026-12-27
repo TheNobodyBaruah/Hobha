@@ -2,6 +2,56 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Tools and permissions (M5.3)
+
+**The owner's decisions**
+
+- **`read_document` came forward from M5.4**, so that there is a tool to try by hand.
+- **"Ask me first" waits two minutes.** No answer counts as a no, and the agent goes on. The user is asked even when only
+  listening. Whether the conversation's time runs meanwhile follows the setting for waiting. When that time is up, an
+  open question counts as refused.
+- **A saved agent brings its grants along, but never a dangerous one** (TOOL-03). `write_file` and `bash` are allowed anew
+  in each conversation. The local API refuses to save such a grant.
+- **New agents begin with Allow for `read_document` and `recall`,** and with "Ask me first" for `web_search` and
+  `fetch_page`.
+- **A model that cannot use tools takes part without them,** and the chat and the grid say so.
+- **An agent keeps what its own tools gave it** in later turns, shortened, until space gets tight. Others never see it.
+- **At the cost limit there are no more tools in that turn.** The agent only finishes its answer.
+- **The address for approvals names the conversation,** because a call's number is unique only in there.
+- **The log that outlives a conversation keeps no content:** only the time, the tool, the agent and the decision.
+
+**How a permission works**
+
+- **There is one way to a tool.** `GrantPolicy::check` gives a `Granted` for one call with exactly that input. Its fields
+  are private, it cannot be copied, and running the tool uses it up. So code that skips the check does not compile.
+- **The check comes right before the tool runs.** A new "Deny" counts at once and stops a tool that is running. A tool
+  that is newly allowed comes with the next turn, because the services want the beginning of a request to stay the same.
+- **A tool name that a model made up is refused,** and the call is in the events and in the log. The exception is an agent
+  without any tools: if its model asks for one all the same, nothing runs, and the turn fails with that reason.
+- **No address runs a tool.** The page can only change grants and answer an open question.
+
+**How a turn works now**
+
+- **A model is asked, gets its results, and is asked again,** at most 8 calls long (TOOL-09). Several calls in one reply
+  run one after the other, so that the user sees one question at a time.
+- **The thinking setting stays the same for a whole turn.** Before, a change counted from the next request.
+- **A result takes at most half of the room that is left.** What a model says and thinks between its calls counts as well.
+  So one that thinks a lot may get fewer calls. If the service still says "too long", the results are left out.
+- **Results are marked as quoted text** (SEC-03), with `>` before every line, like files.
+- **Prompts still only grow within a turn** (CTX-06), so the cache keeps working, and Claude's check of its own thinking too.
+- **Nothing runs twice.** A retry only asks the model again. If Hobha closes during a question, the turn is cancelled.
+
+**Smaller things**
+
+- **`hobha-tools` knows nothing about conversations.** The orchestrator and the server now depend on it.
+- **`hobha-llm` uses `uuid`** for calls to which a service gives no number, as Gemini can. It is not a new dependency for
+  the project.
+- **`0005_grants.sql`** adds the grants to saved agents. `tool_grants` has what a conversation began with, and later
+  changes are events, like the settings.
+- **`hobha-cli` has no tools.** There is no place in it to ask the user.
+- **"Allow" and "Refuse" look the same, and wait 0.4 seconds.** The next question can take the place of the last one, and a
+  double click must not answer both.
+
 ## 2026-12-27: What agents read, and summaries (M5.2)
 
 **The owner's decisions**

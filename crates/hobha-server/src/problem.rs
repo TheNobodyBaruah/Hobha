@@ -39,6 +39,12 @@ pub enum Reason {
     UserIsObserving,
     EmptyMessage,
     AgentCannotAnswer,
+    /// Nobody waits for this answer about a tool any more.
+    NotAsked,
+    UnknownAgent,
+    UnknownTool,
+    /// It cannot be saved with an agent.
+    DangerousTool,
     LimitReached,
     /// So a cost limit would not work.
     PriceNotKnown,
@@ -76,6 +82,13 @@ impl Problem {
         Problem::new(
             Reason::InvalidRequest,
             "The request is not written correctly.",
+        )
+    }
+
+    pub fn unknown_tool() -> Problem {
+        Problem::new(
+            Reason::UnknownTool,
+            "One of the tools does not exist in this version of Hobha.",
         )
     }
 
@@ -121,6 +134,7 @@ impl From<StoreError> for Problem {
                     "One of the files is not in Hobha any more. Add it again.",
                 );
             }
+            StoreError::UnknownTool => return Problem::unknown_tool(),
             StoreError::StillRunning => {
                 return Problem::new(
                     Reason::StillRunning,
@@ -156,6 +170,9 @@ impl From<Refused> for Problem {
             Refused::UserIsObserving => Reason::UserIsObserving,
             Refused::EmptyMessage => Reason::EmptyMessage,
             Refused::AgentCannotAnswer => Reason::AgentCannotAnswer,
+            Refused::NotAsked => Reason::NotAsked,
+            Refused::UnknownAgent => Reason::UnknownAgent,
+            Refused::UnknownTool => Reason::UnknownTool,
             Refused::LimitReached => Reason::LimitReached,
             Refused::Setup(why) => Reason::Setup(why),
             Refused::PriceNotKnown { .. } | Refused::CostNotKnown => Reason::PriceNotKnown,

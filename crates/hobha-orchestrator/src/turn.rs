@@ -1,0 +1,418 @@
+//! One turn of an agent. Its model is asked, may use tools and is then asked again, until it has answered.
+
+use std::time::Duration;
+
+use futures::StreamExt;
+use hobha_context::{Files, Offer, Place, build_prompt, named_sources, room_for_result};
+use hobha_domain::{
+    AgentId, Author, CancelReason, EndReason, EventPayload, Seq, SessionStatus, Source, Thinking,
+    Thought, WhyNoTools,
+};
+use hobha_llm::{ChatRequest, StopReason, ToolCall, ToolSpec, Usage};
+use hobha_store::StoreError;
+use serde_json::Value;
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::Live;
+use crate::actor::{Actor, Halt, Next, message};
+use crate::attempts::{TurnItem, attempts};
+
+/// How often a model may use tools in one turn (TOOL-09).
+const MOST_CALLS: u32 = 8;
+
+/// The turn that goes on now. Services check that nothing at the beginning of a request changes while a model
+/// uses tools, so what is in here stays the same until it has answered.
+pub(crate) struct Turn<'a> {
+    pub agent: AgentId,
+    pub began: Seq,
+    /// The places in files that fit to what was said last, if they are not read whole.
+    found: &'a [Place],
+    /// What the model is told about.
+    pub tools: Vec<ToolSpec>,
+    thinking: hobha_llm::Thinking,
+    /// How often it has asked for tools, and how many calls that were together.
+    pub step: u32,
+    pub calls: u32,
+    /// How many tokens all of that takes in the prompt.
+    pub used: u64,
+    was_too_long: bool,
+    /// What the tools gave was too much for the model.
+    without_results: bool,
+}
+
+/// What a model has given so far to one request.
+#[derive(Default)]
+pub(crate) struct Reply {
+    pub text: String,
+    thought: String,
+    /// The provider showed only a summary of the thinking (THK-01).
+    is_summary: bool,
+    /// The places in files that the model was given.
+    given: Vec<Source>,
+    /// What the model needs back with this reply (THK-04).
+    pub data: Option<Value>,
+    pub calls: Vec<ToolCall>,
+    usage: Vec<Usage>,
+}
+
+enum ReplyEnd {
+    Finished(StopReason),
+    /// It waits for its tools.
+    UsesTools,
+    Failed(String),
+    /// The model cannot read this much.
+    TooLong(String),
+    /// The model does not know how to use tools.
+    NoTools(String),
+    /// By Stop, or because the time was up.
+    CutOff,
+}
+
+/// What came of waiting for something during a turn.
+pub(crate) enum Waited<T> {
+    Done(T),
+    /// By Stop, or because the time was up.
+    CutOff,
+    /// The user or the clock did something. The turn goes on, and so does the work.
+    GoOn,
+}
+
+impl Actor {
+    pub(crate) async fn take_turn(
+        &mut self,
+        agent: AgentId,
+        found: &[Place],
+        tools: Vec<ToolSpec>,
+    ) -> Result<(), Halt> {
+        let names = tools.iter().map(|tool| tool.name.clone()).collect();
+        let started = EventPayload::TurnStarted {
+            agent,
+            tools: names,
+        };
+        let mut turn = Turn {
+            agent,
+            began: self.log.record(started).await?,
+            found,
+            tools,
+            thinking: self.thinking(agent),
+            step: 0,
+            calls: 0,
+            used: 0,
+            was_too_long: false,
+            without_results: false,
+        };
+        self.grace_ends = None;
+        let (reply, end) = loop {
+            let (mut reply, end) = self.ask_model(&turn).await?;
+            match end {
+                ReplyEnd::UsesTools => {
+                    if !self.use_tools(&mut turn, &mut reply).await? {
+                        break (Reply::default(), ReplyEnd::CutOff);
+                    }
+                }
+                // The service counts more than Hobha does. With half of it, it should fit (CTX-04).
+                ReplyEnd::TooLong(_) if !turn.was_too_long => {
+                    turn.was_too_long = true;
+                    self.room.read_less(agent);
+                }
+                ReplyEnd::TooLong(_) if turn.step > 0 && !turn.without_results => {
+                    turn.without_results = true;
+                }
+                ReplyEnd::NoTools(_) if !turn.tools.is_empty() => {
+                    turn.tools.clear();
+                    self.room.cannot_use_tools.insert(agent);
+                    self.say_tools_are_left_out(agent, WhyNoTools::ModelCannot)
+                        .await?;
+                }
+                ReplyEnd::TooLong(why) | ReplyEnd::NoTools(why) => {
+                    break (reply, ReplyEnd::Failed(why));
+                }
+                end => break (reply, end),
+            }
+            let spent = std::mem::take(&mut reply.usage);
+            self.log.record_together(self.usage(agent, spent)).await?;
+        };
+        if self.stop_now && self.log.session.status == SessionStatus::Running {
+            self.end(EndReason::UserStopped).await?;
+        }
+        self.save_reply(&turn, reply, end).await?;
+        for payload in std::mem::take(&mut self.meanwhile) {
+            self.log.record(payload).await?;
+        }
+        Ok(())
+    }
+
+    /// Waits during a turn. The work is not lost if something else comes first, so it can be waited for again.
+    pub(crate) async fn wait_in_turn<T>(
+        &mut self,
+        work: impl Future<Output = T>,
+    ) -> Result<Waited<T>, Halt> {
+        let time = self.next_look();
+        let grace_ends = self.grace_ends;
+        // With `biased`, the first one that is ready wins, so Stop is never kept waiting by a model that
+        // talks fast.
+        let next = tokio::select! {
+            biased;
+            command = self.inbox.recv() => Next::Command(command),
+            () = sleep_until(grace_ends.unwrap_or_else(Instant::now)), if grace_ends.is_some() => {
+                Next::GraceIsOver
+            }
+            done = work => Next::Done(done),
+            () = sleep(time), if grace_ends.is_none() => Next::LookAtTheTime,
+        };
+        match next {
+            Next::Command(None) => return Err(Halt::NobodyLeft),
+            Next::Command(Some(command)) => {
+                self.handle(command, true).await?;
+                if self.stop_now {
+                    return Ok(Waited::CutOff);
+                }
+            }
+            Next::GraceIsOver => return Ok(Waited::CutOff),
+            Next::Done(done) => return Ok(Waited::Done(done)),
+            Next::LookAtTheTime => {
+                if self.look_at_the_time().await? {
+                    let seconds = self.log.progress.settings.last_speaker_seconds;
+                    self.grace_ends = Some(Instant::now() + Duration::from_secs(seconds.into()));
+                }
+            }
+        }
+        Ok(Waited::GoOn)
+    }
+
+    /// Asks the model once, and listens until it is done.
+    async fn ask_model(&mut self, turn: &Turn<'_>) -> Result<(Reply, ReplyEnd), Halt> {
+        let (request, given) = self.request(turn);
+        let may_call = request.may_call;
+        // Starting and resuming made sure that every agent has a provider.
+        let mut items = attempts(self.providers[&turn.agent].clone(), request);
+        let mut reply = Reply {
+            given,
+            ..Reply::default()
+        };
+        let end = loop {
+            let item = match self.wait_in_turn(items.next()).await? {
+                Waited::Done(item) => item,
+                Waited::GoOn => continue,
+                Waited::CutOff => break ReplyEnd::CutOff,
+            };
+            match item {
+                Some(TurnItem::Finished(reason)) if reply.calls.is_empty() => {
+                    break ReplyEnd::Finished(reason);
+                }
+                Some(TurnItem::Finished(StopReason::UsesTools)) if may_call => {
+                    break ReplyEnd::UsesTools;
+                }
+                // It asked for a tool although it had to answer. Nobody will answer that, so the model must
+                // not be shown it again either.
+                Some(TurnItem::Finished(_)) => {
+                    reply.data = None;
+                    break if reply.text.trim().is_empty() {
+                        ReplyEnd::Failed("the model asked for a tool instead of answering".into())
+                    } else {
+                        ReplyEnd::Finished(StopReason::Finished)
+                    };
+                }
+                Some(TurnItem::Failed(why)) => break ReplyEnd::Failed(why),
+                Some(TurnItem::TooLong(why)) => break ReplyEnd::TooLong(why),
+                Some(TurnItem::NoTools(why)) => break ReplyEnd::NoTools(why),
+                Some(item) => self.hear(turn, &mut reply, item),
+                None => break ReplyEnd::Failed("the model gave no answer".into()),
+            }
+        };
+        // Here `items` is dropped, which cancels the request if it is still open.
+        Ok((reply, end))
+    }
+
+    fn hear(&self, turn: &Turn, reply: &mut Reply, item: TurnItem) {
+        let (agent, turn) = (turn.agent, turn.began);
+        reply.is_summary |= matches!(item, TurnItem::Summary(_));
+        match item {
+            TurnItem::Text(text) => {
+                reply.text.push_str(&text);
+                self.log.send(Live::Text { agent, turn, text });
+            }
+            TurnItem::Thought(text) | TurnItem::Summary(text) => {
+                reply.thought.push_str(&text);
+                self.log.send(Live::Thought { agent, turn, text });
+            }
+            TurnItem::Data(data) => reply.data = Some(data),
+            TurnItem::Call(call) => reply.calls.push(call),
+            TurnItem::Usage(usage) => reply.usage.push(usage),
+            TurnItem::Retrying {
+                wait,
+                rate_limit,
+                why,
+            } => {
+                reply.text.clear();
+                reply.thought.clear();
+                reply.is_summary = false;
+                reply.data = None;
+                reply.calls.clear();
+                self.log.send(Live::Retrying {
+                    agent,
+                    turn,
+                    seconds: wait.as_secs_f64().ceil() as u64,
+                    rate_limit,
+                    why,
+                });
+            }
+            TurnItem::Finished(_)
+            | TurnItem::Failed(_)
+            | TurnItem::TooLong(_)
+            | TurnItem::NoTools(_) => {}
+        }
+    }
+
+    /// The message, or the reason why there is none, comes last, because it closes the turn.
+    async fn save_reply(
+        &mut self,
+        turn: &Turn<'_>,
+        mut reply: Reply,
+        end: ReplyEnd,
+    ) -> Result<(), Halt> {
+        let agent = turn.agent;
+        // Data of half a reply would be refused.
+        if !matches!(end, ReplyEnd::Finished(StopReason::Finished)) {
+            reply.data = None;
+        }
+        let mut events = self.what_it_took(turn, &mut reply);
+        let nothing_said = reply.text.trim().is_empty();
+        let sources = named_sources(&reply.text, &reply.given, &self.log.events, agent);
+        let cancelled = |reason| EventPayload::TurnCancelled {
+            agent,
+            turn: turn.began,
+            reason: Some(reason),
+        };
+        let cut_off = !matches!(end, ReplyEnd::Finished(StopReason::Finished));
+        events.push(match end {
+            ReplyEnd::Failed(why) | ReplyEnd::TooLong(why) | ReplyEnd::NoTools(why) => {
+                cancelled(CancelReason::Failed(why))
+            }
+            ReplyEnd::CutOff | ReplyEnd::UsesTools if nothing_said => {
+                cancelled(CancelReason::Stopped)
+            }
+            ReplyEnd::CutOff | ReplyEnd::UsesTools | ReplyEnd::Finished(_) => {
+                message(Author::Agent(agent), reply.text, None, cut_off, sources)
+            }
+        });
+        Ok(self.log.record_together(events).await?)
+    }
+
+    /// The thinking and the costs of a reply.
+    pub(crate) fn what_it_took(&self, turn: &Turn, reply: &mut Reply) -> Vec<EventPayload> {
+        let thought = |thought| EventPayload::ThoughtRecorded {
+            agent: turn.agent,
+            turn: turn.began,
+            thought,
+        };
+        let mut events = Vec::new();
+        let thinking = std::mem::take(&mut reply.thought);
+        if !thinking.is_empty() {
+            events.push(thought(if reply.is_summary {
+                Thought::Summary(thinking)
+            } else {
+                Thought::Raw(thinking)
+            }));
+        }
+        events.extend(self.usage(turn.agent, std::mem::take(&mut reply.usage)));
+        let data = reply.data.take().map(Thought::ProviderData);
+        events.extend(data.map(thought));
+        events
+    }
+
+    fn usage(&self, agent: AgentId, usage: Vec<Usage>) -> Vec<EventPayload> {
+        let model = self.model(agent);
+        let usage = usage.into_iter();
+        usage
+            .map(|usage| usage_event(Some(agent), model.clone(), usage))
+            .collect()
+    }
+
+    /// `agent` is `None` for a summary, which is for everyone.
+    pub(crate) async fn record_usage(
+        &mut self,
+        agent: Option<AgentId>,
+        model: String,
+        usage: Usage,
+    ) -> Result<(), StoreError> {
+        self.log.record(usage_event(agent, model, usage)).await?;
+        Ok(())
+    }
+
+    fn request(&self, turn: &Turn) -> (ChatRequest, Vec<Source>) {
+        let log = &self.log;
+        let agent = turn.agent;
+        let budget = self.room.budget(agent);
+        let files = match self.files_for(budget) {
+            Files::Found(_) => Files::Found(turn.found),
+            other => other,
+        };
+        let offer = Offer {
+            tools: &turn.tools,
+            without_results: turn.without_results,
+        };
+        let prompt = build_prompt(
+            &log.setup,
+            &log.session,
+            &log.events,
+            agent,
+            budget,
+            files,
+            offer,
+        );
+        let request = ChatRequest {
+            model: self.model(agent),
+            messages: prompt.messages,
+            thinking: turn.thinking,
+            // Thinking would count towards it, so a short limit could leave no answer. The prompt
+            // asks for short turns instead.
+            max_output_tokens: None,
+            tools: turn.tools.clone(),
+            may_call: self.has_to_answer(turn).is_none(),
+        };
+        (request, prompt.sources)
+    }
+
+    /// Why the agent may not use any more tools in this turn, if that is so. The text is for the agent.
+    pub(crate) fn has_to_answer(&self, turn: &Turn) -> Option<&'static str> {
+        let progress = &self.log.progress;
+        let budget = self.room.budget(turn.agent);
+        if turn.tools.is_empty() || turn.without_results || turn.calls >= MOST_CALLS {
+            Some("No more tools in this turn. Answer now.")
+        } else if self.log.session.status != SessionStatus::Running {
+            Some("The time is up. Answer now.")
+        } else if progress.cost_limit_reached() || progress.cost_limit_fails() {
+            Some("The limit for costs is reached. Answer now.")
+        } else if room_for_result(budget, turn.used).is_none() {
+            Some("There is no room for anything more to read. Answer now.")
+        } else {
+            None
+        }
+    }
+
+    /// Read again for each turn, so a change counts from the next one on (THK-05).
+    fn thinking(&self, agent: AgentId) -> hobha_llm::Thinking {
+        let own = self.setup_of(agent).map(|agent| agent.thinking);
+        match own.unwrap_or_default() {
+            _ if self.log.progress.settings.thinking_off_all => hobha_llm::Thinking::Off,
+            Thinking::Usual => hobha_llm::Thinking::Usual,
+            Thinking::Off => hobha_llm::Thinking::Off,
+            Thinking::Low => hobha_llm::Thinking::Low,
+            Thinking::Medium => hobha_llm::Thinking::Medium,
+            Thinking::High => hobha_llm::Thinking::High,
+        }
+    }
+}
+
+fn usage_event(agent: Option<AgentId>, model: String, usage: Usage) -> EventPayload {
+    EventPayload::UsageRecorded {
+        agent,
+        model,
+        input_tokens: usage.input_tokens,
+        cached_input_tokens: usage.cached_input_tokens,
+        stored_input_tokens: usage.stored_input_tokens,
+        output_tokens: usage.output_tokens,
+        cost_micros: usage.cost_micros,
+    }
+}

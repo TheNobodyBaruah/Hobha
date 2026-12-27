@@ -5,6 +5,7 @@
 
 mod avatar;
 mod event;
+mod grants;
 mod ids;
 mod progress;
 mod seat;
@@ -15,8 +16,10 @@ mod status;
 
 pub use avatar::Avatar;
 pub use event::{
-    Author, CancelReason, EndReason, Event, EventPayload, Participant, Source, Thought, Visibility,
+    Author, CancelReason, DecidedBy, EndReason, Event, EventPayload, Participant, Source, Thought,
+    Visibility, WhyNoTools,
 };
+pub use grants::{GrantMode, Grants, grants_after};
 pub use ids::{AgentId, Seq, SessionId};
 pub use progress::{FloorDecision, Progress, interruption};
 pub use seat::{AgentState, Reading, Role, Seat, enough_speakers};

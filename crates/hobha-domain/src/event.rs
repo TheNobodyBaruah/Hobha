@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{AgentId, Role, Seq, SessionId, SessionKind, Setting};
+use crate::{AgentId, GrantMode, Role, Seq, SessionId, SessionKind, Setting};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Event {
@@ -89,6 +89,29 @@ pub enum CancelReason {
     Failed(String),
 }
 
+/// Who or what answered the question whether a tool may be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    User,
+    /// The user did not answer for a while, which counts as a no.
+    NoAnswer,
+    /// The time of the conversation was up, which counts as a no.
+    TimeUp,
+    /// The user changed what the agent may do with this tool.
+    NewGrant,
+}
+
+/// Why an agent takes part without its tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNoTools {
+    /// The model does not know how to use tools.
+    ModelCannot,
+    /// The agent reads too little at once.
+    NoRoom,
+}
+
 /// A `turn` is named by the number of its `TurnStarted` event, and a `call` by the number of its
 /// `ToolCallRequested` event.
 ///
@@ -119,6 +142,9 @@ pub enum EventPayload {
     SessionEnded {},
     TurnStarted {
         agent: AgentId,
+        /// The tools that the model is told about in this turn. Empty in conversations from before M5.3.
+        #[serde(default)]
+        tools: Vec<String>,
     },
     /// The turn ended without a message. Every other turn ends with a message from its agent.
     TurnCancelled {
@@ -148,19 +174,49 @@ pub enum EventPayload {
     ToolCallRequested {
         agent: AgentId,
         turn: Seq,
+        /// Whatever the model wrote, so there may be no such tool.
         tool: String,
         input: Value,
+        /// The model's own name for this call.
+        id: String,
+        /// Calls with the same number were asked for together. A turn begins with 0.
+        step: u32,
+        /// What the agent said before it asked. Only in the first call of a step.
+        said: String,
+    },
+    /// The user has to decide about this call.
+    ToolApprovalAsked {
+        agent: AgentId,
+        call: Seq,
     },
     ToolApprovalDecided {
         agent: AgentId,
         call: Seq,
         approved: bool,
+        by: DecidedBy,
     },
+    /// Every call gets exactly one of these, unless its turn is cancelled.
     ToolCallFinished {
         agent: AgentId,
         call: Seq,
+        /// What the agent reads. It can be shorter than what the tool gave.
         output: String,
         failed: bool,
+        /// The tool was not used at all, and `output` says why.
+        refused: bool,
+        /// The places in files that `output` shows, so that the agent can name them (CTX-05).
+        sources: Vec<Source>,
+    },
+    /// The user changed what an agent may do with a tool (TOOL-02).
+    GrantChanged {
+        agent: AgentId,
+        tool: String,
+        mode: GrantMode,
+    },
+    /// The agent goes on without tools, although it may use some.
+    ToolsLeftOut {
+        agent: AgentId,
+        why: WhyNoTools,
     },
     SummaryCreated {
         /// The last event the summary covers.
@@ -233,8 +289,11 @@ impl EventPayload {
             | E::TurnStarted { .. }
             | E::TurnCancelled { .. }
             | E::ToolCallRequested { .. }
+            | E::ToolApprovalAsked { .. }
             | E::ToolApprovalDecided { .. }
             | E::ToolCallFinished { .. }
+            | E::GrantChanged { .. }
+            | E::ToolsLeftOut { .. }
             | E::MessagesLeftOut { .. }
             | E::UsageRecorded { .. }
             | E::SpeakerPicked { .. }
@@ -247,12 +306,15 @@ impl EventPayload {
     pub fn agent(&self) -> Option<AgentId> {
         use EventPayload as E;
         match self {
-            E::TurnStarted { agent }
+            E::TurnStarted { agent, .. }
             | E::TurnCancelled { agent, .. }
             | E::ThoughtRecorded { agent, .. }
             | E::ToolCallRequested { agent, .. }
+            | E::ToolApprovalAsked { agent, .. }
             | E::ToolApprovalDecided { agent, .. }
             | E::ToolCallFinished { agent, .. }
+            | E::GrantChanged { agent, .. }
+            | E::ToolsLeftOut { agent, .. }
             | E::MessagesLeftOut { agent, .. }
             | E::SpeakerPicked { agent }
             | E::MessageCommitted {

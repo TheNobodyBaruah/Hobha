@@ -2,6 +2,7 @@
 import type { AgentId } from "./AgentId";
 import type { AgentState } from "./AgentState";
 import type { Avatar } from "./Avatar";
+import type { GrantMode } from "./GrantMode";
 import type { Role } from "./Role";
 import type { Thinking } from "./Thinking";
 
@@ -13,4 +14,8 @@ thinking: Thinking,
 /**
  * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
  */
-reads_at_most: number | null, state: AgentState, };
+reads_at_most: number | null, 
+/**
+ * With every change made so far. A tool that is not in here is denied.
+ */
+grants: { [key in string]: GrantMode }, state: AgentState, };

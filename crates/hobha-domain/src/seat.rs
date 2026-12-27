@@ -84,9 +84,12 @@ impl Seat {
                 shooter: *shooter,
                 target: *target,
             },
-            // Its own turns, and the data that its own model needs back unchanged (THK-04).
-            payload @ (EventPayload::TurnStarted { agent }
+            // Its own turns, what its own tools gave, and the data that its own model needs back unchanged
+            // (THK-04). What another agent's tools gave stays with that agent.
+            payload @ (EventPayload::TurnStarted { agent, .. }
             | EventPayload::TurnCancelled { agent, .. }
+            | EventPayload::ToolCallRequested { agent, .. }
+            | EventPayload::ToolCallFinished { agent, .. }
             | EventPayload::ThoughtRecorded {
                 agent,
                 thought: Thought::ProviderData(_),

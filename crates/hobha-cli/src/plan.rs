@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::{
-    AgentId, Avatar, FloorPolicy, Role, SessionId, SessionKind, Settings, Thinking, TimeLimit,
-    one_line,
+    AgentId, Avatar, FloorPolicy, Grants, Role, SessionId, SessionKind, Settings, Thinking,
+    TimeLimit, one_line,
 };
 use hobha_llm::{ApiKey, ChatProvider, Provider as Model, Service};
 use hobha_orchestrator::{Clock, Providers, SystemClock};
@@ -119,6 +119,7 @@ impl Plan {
                 model: agent.model.clone(),
                 thinking: agent.thinking,
                 reads_at_most: None,
+                grants: Grants::new(),
             }
         });
         let usual = Settings::default();

@@ -452,10 +452,10 @@ fn ctx_04_only_as_many_places_as_there_is_room_for() {
 #[test]
 fn ctx_04_instructions_that_leave_no_room_are_noticed() {
     let mut table = small(4_000);
-    assert!(has_room(&table.setup, SAM, table.budget));
+    assert!(has_room(&table.setup, SAM, table.budget, &[]));
     table.setup.agents[0].system_prompt = "You like tea. ".repeat(1_000);
-    assert!(!has_room(&table.setup, SAM, table.budget));
-    assert!(has_room(&table.setup, RIYA, table.budget));
+    assert!(!has_room(&table.setup, SAM, table.budget, &[]));
+    assert!(has_room(&table.setup, RIYA, table.budget, &[]));
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn ctx_05_only_places_that_were_given_count_as_sources() {
         .map(|place| place.source.clone())
         .collect();
     let numbers = |text: &str, given: &[Source], events: &[Event]| -> Vec<u32> {
-        let named = named_sources(text, given, events);
+        let named = named_sources(text, given, events, SAM);
         named.iter().map(|source| source.number).collect()
     };
     let named = |text| numbers(text, &given, &[]);

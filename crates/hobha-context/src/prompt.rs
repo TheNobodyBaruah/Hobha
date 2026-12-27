@@ -4,11 +4,11 @@
 //! marked with `>`, and only Hobha writes lines without it (SEC-03).
 
 use hobha_domain::{AgentId, Event, Seq, Session, Source, one_line};
-use hobha_llm::{ChatMessage, ChatRole};
+use hobha_llm::{ChatMessage, ChatRole, ToolSpec};
 use hobha_store::NewSession;
 
-use crate::budget::{Budget, size, tokens};
-use crate::thread::{Base, Kind, LEFT_OUT, Part, Thread};
+use crate::budget::{Budget, size, tokens, tools_size};
+use crate::thread::{Base, Began, Kind, LEFT_OUT, Part, Thread};
 
 /// Every character that some program shows as a new line.
 const LINE_BREAKS: [char; 7] = [
@@ -34,6 +34,14 @@ pub enum Files<'a> {
     Found(&'a [Place]),
 }
 
+/// The tools that an agent's model is told about.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Offer<'a> {
+    pub tools: &'a [ToolSpec],
+    /// What they gave in this turn was too much for the model, so it answers without that.
+    pub without_results: bool,
+}
+
 /// What an agent's model is sent for one turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
@@ -48,15 +56,15 @@ pub fn fits_whole(files: &[Place], budget: Budget) -> bool {
     tokens(&whole_files(files)) <= budget.for_files()
 }
 
-/// Is there room for a conversation beside the agent's own instructions and the user's terms?
+/// Is there room for a conversation beside the agent's own instructions, the user's terms and these tools?
 #[must_use]
-pub fn has_room(setup: &NewSession, agent: AgentId, budget: Budget) -> bool {
+pub fn has_room(setup: &NewSession, agent: AgentId, budget: Budget, tools: &[ToolSpec]) -> bool {
     let files = if setup.documents.is_empty() {
         Files::None
     } else {
         Files::Found(&[])
     };
-    Frame::new(setup, agent, budget, files).room >= LEAST_ROOM
+    Frame::new(setup, agent, budget, files, tools).room >= LEAST_ROOM
 }
 
 /// What to send to `agent`'s model for its next turn. It never has more tokens than `budget` allows (CTX-04).
@@ -66,6 +74,8 @@ pub fn has_room(setup: &NewSession, agent: AgentId, budget: Budget) -> bool {
 /// and the newest Claude models refuse their own earlier thinking if anything before it has changed
 /// (THK-04). So this must not depend on anything but the events, and an event must always lead to the same
 /// lines. Where something does change, the earlier thinking is left out.
+///
+/// In the middle of a turn, the steps with its tools come last, exactly as they were.
 #[must_use]
 pub fn build_prompt(
     setup: &NewSession,
@@ -74,8 +84,9 @@ pub fn build_prompt(
     agent: AgentId,
     budget: Budget,
     files: Files,
+    offer: Offer,
 ) -> Prompt {
-    let frame = Frame::new(setup, agent, budget, files);
+    let frame = Frame::new(setup, agent, budget, files, offer.tools);
     let thread = Thread::read(
         setup,
         session,
@@ -84,7 +95,12 @@ pub fn build_prompt(
         frame.longest(),
         &frame.your_turn,
     );
-    let place = settle(&thread, frame.room, frame.sends_data);
+    let place = settle(
+        &thread,
+        frame.room,
+        frame.sends_data,
+        !offer.tools.is_empty(),
+    );
 
     let mut sources = Vec::new();
     let mut prompt = Draft {
@@ -117,10 +133,20 @@ pub fn build_prompt(
     for part in parts {
         match &part.kind {
             Kind::Heard(line) | Kind::State(_, line) => prompt.hear(line),
-            Kind::Own { text, data, began } => {
+            Kind::Own {
+                text,
+                data,
+                began,
+                steps,
+            } => {
+                let with_data = place.sends_data(*began, part.seq);
                 prompt.ask();
+                if place.shows_steps(*began) {
+                    let steps = steps.iter().flat_map(|step| step.messages(with_data));
+                    prompt.messages.extend(steps);
+                }
                 prompt.messages.push(ChatMessage {
-                    reasoning: data.clone().filter(|_| place.sends_data(*began, part.seq)),
+                    reasoning: data.clone().filter(|_| with_data),
                     ..ChatMessage::new(ChatRole::Assistant, text)
                 });
             }
@@ -132,6 +158,10 @@ pub fn build_prompt(
         prompt.your_turn = format!("{text}\n\n{}", frame.your_turn);
     }
     prompt.ask();
+    if !offer.tools.is_empty() && !offer.without_results {
+        let steps = thread.open.iter().flat_map(|step| step.messages(true));
+        prompt.messages.extend(steps);
+    }
     Prompt {
         messages: prompt.messages,
         sources,
@@ -149,7 +179,13 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub fn new(setup: &NewSession, agent: AgentId, budget: Budget, files: Files) -> Frame {
+    pub fn new(
+        setup: &NewSession,
+        agent: AgentId,
+        budget: Budget,
+        files: Files,
+        tools: &[ToolSpec],
+    ) -> Frame {
         let system = system_prompt(setup, agent);
         let your_turn = format!(
             "[It is your turn, {}. Two or three sentences.]",
@@ -165,7 +201,13 @@ impl Frame {
             ChatMessage::new(ChatRole::System, &system),
             ChatMessage::new(ChatRole::User, &your_turn),
         ];
-        let taken = size(&around) + for_files + 20;
+        // Kept free, because nothing said before may change in the middle of a turn.
+        let for_tools = if tools.is_empty() {
+            0
+        } else {
+            tools_size(tools) + budget.for_tools()
+        };
+        let taken = size(&around) + for_files + for_tools + 20;
         Frame {
             room: budget
                 .for_thread()
@@ -190,6 +232,8 @@ pub(crate) struct Settled {
     changed: Option<Seq>,
     no_data_up_to: Option<Seq>,
     sends_data: bool,
+    /// Does the model know about tools? Without them it may not be sent what they gave earlier.
+    has_tools: bool,
     pub fits: bool,
     /// It fits, but the next messages would not.
     pub tight: bool,
@@ -200,14 +244,23 @@ impl Settled {
         self.base.as_ref().map(|base| base.up_to)
     }
 
+    fn is_new(&self, began: Seq) -> bool {
+        self.changed.is_none_or(|changed| began >= changed)
+    }
+
+    fn shows_steps(&self, began: Seq) -> bool {
+        self.has_tools && self.is_new(began)
+    }
+
+    /// The data of a turn with tools belongs to all of its steps, so it is of no use without them.
     fn sends_data(&self, began: Seq, seq: Seq) -> bool {
-        let is_new = self.changed.is_none_or(|changed| began >= changed);
-        self.sends_data && is_new && self.no_data_up_to.is_none_or(|last| seq > last)
+        self.sends_data && self.is_new(began) && self.no_data_up_to.is_none_or(|last| seq > last)
     }
 
     fn size_of(&self, part: &Part) -> u64 {
         match part.kind {
             Kind::Own { began, .. } if self.sends_data(began, part.seq) => part.with_data,
+            Kind::Own { began, .. } if self.shows_steps(began) => part.with_steps,
             _ => part.size,
         }
     }
@@ -227,16 +280,24 @@ impl Settled {
 /// time, so it is the same after the app was closed.
 ///
 /// Something is left out only when the thread does not fit any more. First that is the agent's earlier
-/// thinking, if that is enough for a while, and then the older messages. A change costs the work that the
+/// thinking, with what its tools gave, if that is enough for a while, and then the older messages. A change costs the work that the
 /// provider had saved (CTX-06), so it should not happen in every turn.
-pub(crate) fn settle(thread: &Thread, room: u64, sends_data: bool) -> Settled {
+pub(crate) fn settle(thread: &Thread, room: u64, sends_data: bool, has_tools: bool) -> Settled {
     let mut now = Settled {
         sends_data,
         no_data_up_to: thread.no_data_up_to,
         ..Settled::default()
     };
-    let end = Seq(u64::MAX);
-    for when in thread.turns.iter().copied().chain([end]) {
+    let end = Began {
+        seq: Seq(u64::MAX),
+        has_tools,
+    };
+    for Began {
+        seq: when,
+        has_tools,
+    } in thread.turns.iter().copied().chain([end])
+    {
+        now.has_tools = has_tools;
         now.tight = false;
         now.fits = now.size(thread, Some(when)) <= room;
         if now.fits {

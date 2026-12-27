@@ -2,9 +2,11 @@
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, parse, problem, with_kept};
+use crate::reader::{End, Reader, as_object, input_from, parse, problem, with_kept};
 use crate::thinking::{Plan, Setting};
-use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
+use crate::{
+    ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, ToolCall, Usage,
+};
 
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut instructions = Vec::new();
@@ -18,10 +20,23 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
         };
+        for result in &message.results {
+            input.push(json!({ "type": "function_call_output", "call_id": result.id, "output": result.text }));
+        }
         // One reply can be several things here, such as its thinking and its message.
-        match kept {
-            Some(Value::Array(output)) => input.extend(output.iter().cloned()),
-            _ => input.push(json!({ "role": role, "content": message.whole() })),
+        if let Some(Value::Array(output)) = kept {
+            input.extend(output.iter().cloned());
+            continue;
+        }
+        let text = message.whole();
+        if !text.is_empty() || (message.results.is_empty() && message.calls.is_empty()) {
+            input.push(json!({ "role": role, "content": text }));
+        }
+        for call in &message.calls {
+            input.push(
+                json!({ "type": "function_call", "call_id": call.id, "name": call.name,
+                "arguments": as_object(&call.input).to_string() }),
+            );
         }
     }
     let mut body = json!({
@@ -33,6 +48,17 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
         // nor the price.
         "store": false,
     });
+    if !request.tools.is_empty() {
+        // `strict` would allow only schemas in which every field is required.
+        let tools = request.tools.iter().map(|tool| {
+            json!({ "type": "function", "name": tool.name, "description": tool.description,
+                "parameters": tool.input, "strict": false })
+        });
+        body["tools"] = tools.collect();
+    }
+    if plan.forbids_calls(request) {
+        body["tool_choice"] = json!("none");
+    }
     if let Some(Setting::Effort(effort)) = &plan.setting {
         body["reasoning"]["effort"] = json!(effort);
     }
@@ -92,6 +118,20 @@ impl Reader for Reply {
             _ => return Ok(Vec::new()), // OpenAI adds new kinds of events now and then
         };
         Ok(vec![item])
+    }
+
+    fn calls(&mut self) -> Vec<ToolCall> {
+        let calls = self
+            .output
+            .iter()
+            .filter(|item| item["type"] == "function_call");
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let calls = calls.map(|item| ToolCall {
+            id: text(&item["call_id"]),
+            name: text(&item["name"]),
+            input: input_from(&text(&item["arguments"])),
+        });
+        calls.collect()
     }
 
     fn reply_to_keep(&mut self) -> Option<Value> {

@@ -13,6 +13,7 @@ mod problem;
 mod rooms;
 mod saved;
 mod stream;
+mod tools;
 mod wire;
 
 use std::net::Ipv4Addr;
@@ -34,10 +35,10 @@ pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, DocumentView, FoundMessage, FoundPiece, LibraryEntry, LibraryPage,
-    NewAgentRequest, NewSessionRequest, PickRequest, PromptPreview, ProviderRequest, ProviderView,
-    SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView, SessionView,
-    ThinkingSupport, ThinkingView, Update,
+    AgentView, AppChoices, ApprovalRequest, DocumentView, FoundMessage, FoundPiece, GrantRequest,
+    LibraryEntry, LibraryPage, NewAgentRequest, NewSessionRequest, PickRequest, PromptPreview,
+    ProviderRequest, ProviderView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest,
+    SearchView, SessionView, ThinkingSupport, ThinkingView, ToolView, Update,
 };
 
 use guard::Guard;
@@ -92,6 +93,8 @@ impl Server {
         let (closing, is_closing) = watch::channel(false);
         let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins.clone());
         let rooms = Arc::new(Rooms::new(options, is_closing.clone()));
+        let known = tools::rows(&rooms.tools.known());
+        rooms.store.save_tools(&known).await?;
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
         let app = api::router(rooms.clone(), Arc::new(guard));

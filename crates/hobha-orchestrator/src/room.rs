@@ -1,7 +1,7 @@
 //! What has to be done before a turn, so that everything fits into the prompt: finding out how much the model
 //! reads, looking into the files, and summing up what was said long ago (CTX-01, CTX-03, CTX-04).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,10 +9,12 @@ use futures::StreamExt;
 use hobha_context::{
     Budget, Files, Place, SummaryTask, fits_whole, has_room, next_summary, search_question,
 };
-use hobha_domain::{AgentId, CancelReason, EventPayload};
+use hobha_domain::{AgentId, CancelReason, EventPayload, WhyNoTools};
 use hobha_llm::{
-    ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, Thinking, Usage, Window,
+    ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, Thinking, ToolSpec, Usage,
+    Window,
 };
+use hobha_tools::{Mode, Toolbox};
 use tokio::time::{sleep, timeout};
 
 use crate::actor::{Actor, Halt};
@@ -42,10 +44,15 @@ pub struct Room {
     /// The model that writes summaries.
     pub writer: Option<(Arc<dyn ChatProvider>, String)>,
     writer_budget: Option<Budget>,
+    tools: Arc<dyn crate::Tools>,
+    /// The tools that this conversation can use. Filled before the first turn.
+    pub toolbox: Option<Toolbox>,
+    /// Agents whose models have said so.
+    pub cannot_use_tools: HashSet<AgentId>,
 }
 
 impl Room {
-    pub fn new(files: Arc<dyn crate::Files>) -> Room {
+    pub fn new(files: Arc<dyn crate::Files>, tools: Arc<dyn crate::Tools>) -> Room {
         Room {
             files,
             whole: None,
@@ -53,6 +60,9 @@ impl Room {
             budgets: HashMap::new(),
             writer: None,
             writer_budget: None,
+            tools,
+            toolbox: None,
+            cannot_use_tools: HashSet::new(),
         }
     }
 
@@ -60,6 +70,13 @@ impl Room {
     pub fn forget_sizes(&mut self) {
         self.budgets.clear();
         self.writer_budget = None;
+        self.toolbox = None;
+        self.cannot_use_tools.clear();
+    }
+
+    /// Also one that this conversation has no use for now.
+    pub fn knows_tool(&self, name: &str) -> bool {
+        self.tools.known().iter().any(|tool| tool.name == name)
     }
 
     pub fn budget(&self, agent: AgentId) -> Budget {
@@ -123,10 +140,24 @@ impl Actor {
             self.room.budgets.insert(agent, Budget::new(chosen, window));
         }
         let budget = self.room.budget(agent);
-        if !has_room(&self.log.setup, agent, budget) {
-            return self.cannot_read_this(agent).await;
-        }
         let documents = self.log.setup.documents.clone();
+        if self.room.toolbox.is_none() {
+            let source = self.room.tools.clone();
+            let Some(toolbox) = self.wait_for(source.toolbox(&documents)).await? else {
+                return Ok(());
+            };
+            self.room.toolbox = Some(toolbox);
+        }
+        let mut tools = self.tools_of(agent);
+        if !has_room(&self.log.setup, agent, budget, &tools) {
+            if !has_room(&self.log.setup, agent, budget, &[]) {
+                return self.cannot_read_this(agent).await;
+            }
+            // It can still take part without them.
+            tools.clear();
+            self.say_tools_are_left_out(agent, WhyNoTools::NoRoom)
+                .await?;
+        }
         let files = self.room.files.clone();
         let most = budget.for_files();
         if !documents.is_empty() && self.room.whole.is_none() && self.room.tried < most {
@@ -136,7 +167,7 @@ impl Actor {
             self.room.whole = whole;
             self.room.tried = most;
         }
-        if let Some(task) = self.summary_for(agent) {
+        if let Some(task) = self.summary_for(agent, &tools) {
             return self.write_summary(agent, task).await;
         }
         let mut found = Vec::new();
@@ -149,7 +180,9 @@ impl Actor {
                 _ => return Ok(()),
             }
         }
-        self.take_turn(agent, &found).await
+        // Asked again, because the user may have changed a grant during the search.
+        tools.retain(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny);
+        self.take_turn(agent, &found, tools).await
     }
 
     /// Whether an agent with this budget reads the files whole. The places are found later.
@@ -165,7 +198,13 @@ impl Actor {
 
     /// A turn that fails at once, so that the user sees why, and the conversation pauses if it goes on.
     async fn cannot_read_this(&mut self, agent: AgentId) -> Result<(), Halt> {
-        let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
+        let turn = self
+            .log
+            .record(EventPayload::TurnStarted {
+                agent,
+                tools: Vec::new(),
+            })
+            .await?;
         let why = "the instructions of this agent and the terms are too long for what it may read. Make them \
                    shorter, let it read more, or give it another model";
         self.log
@@ -178,7 +217,7 @@ impl Actor {
         Ok(())
     }
 
-    fn summary_for(&self, agent: AgentId) -> Option<SummaryTask> {
+    fn summary_for(&self, agent: AgentId, tools: &[ToolSpec]) -> Option<SummaryTask> {
         let budget = self.room.budget(agent);
         let everyone = self.room.budgets.values().copied();
         let smallest = everyone.min_by_key(|budget| budget.prompt());
@@ -194,6 +233,7 @@ impl Actor {
                 writer.unwrap_or(Budget::new(None, Window::ON_THIS_COMPUTER)),
             ),
             self.files_for(budget),
+            tools,
         )
     }
 
@@ -214,6 +254,8 @@ impl Actor {
             messages: task.messages.clone(),
             thinking: Thinking::Off, // or as little as the model can
             max_output_tokens: None,
+            tools: Vec::new(),
+            may_call: false,
         };
         let Some(written) = self.wait_for(write(&*provider, request)).await? else {
             return Ok(());
@@ -282,7 +324,8 @@ async fn read(
             StreamItem::Done(_) => return Ok(answer),
             StreamItem::ThoughtDelta(_)
             | StreamItem::SummaryDelta(_)
-            | StreamItem::ReasoningData(_) => {}
+            | StreamItem::ReasoningData(_)
+            | StreamItem::ToolCall(_) => {} // it was told about none
         }
     }
     Err(ProviderError::Broken("it ended too early".into()))

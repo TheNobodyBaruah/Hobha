@@ -4,7 +4,7 @@
 use chrono::DateTime;
 use hobha_context::*;
 use hobha_domain::*;
-use hobha_llm::{ChatMessage, ChatRole, Window};
+use hobha_llm::{ChatMessage, ChatRole, ToolSpec, Window};
 use hobha_store::{NewAgent, NewSession};
 use serde_json::json;
 use uuid::Uuid;
@@ -25,6 +25,16 @@ pub struct Table {
     pub files: Vec<Place>,
     /// Are the files searched, instead of being shown whole?
     pub searched: bool,
+    /// What every agent may use.
+    pub tools: Vec<ToolSpec>,
+}
+
+pub fn tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: name.into(),
+        description: format!("Does {name}."),
+        input: json!({ "type": "object" }),
+    }
 }
 
 impl Table {
@@ -44,6 +54,7 @@ impl Table {
             model: "mock".into(),
             thinking: Thinking::Usual,
             reads_at_most: None,
+            grants: Grants::new(),
         });
         let setup = NewSession {
             id: SessionId(Uuid::from_u128(100)),
@@ -65,6 +76,7 @@ impl Table {
             budget: Budget::new(None, Window::known(200_000)),
             files: Vec::new(),
             searched: false,
+            tools: Vec::new(),
         };
         table.add(EventPayload::SessionStarted {});
         table
@@ -112,10 +124,18 @@ impl Table {
             agent,
             self.budget,
             files,
+            self.offer(),
         )
         .messages;
         assert!(size(&prompt) <= self.budget.prompt(), "{}", size(&prompt));
         prompt
+    }
+
+    pub fn offer(&self) -> Offer<'_> {
+        Offer {
+            tools: &self.tools,
+            without_results: false,
+        }
     }
 
     pub fn has_files(&mut self, files: &[(&str, Option<u32>, &str)], searched: bool) {
@@ -148,6 +168,7 @@ impl Table {
             agent,
             all,
             self.files(),
+            &self.tools,
         )?;
         assert!(size(&task.messages) <= self.budget.prompt());
         Some(task)
@@ -182,7 +203,8 @@ impl Table {
     }
 
     pub fn starts(&mut self, agent: AgentId) {
-        self.add(EventPayload::TurnStarted { agent });
+        let tools = self.tools.iter().map(|tool| tool.name.clone()).collect();
+        self.add(EventPayload::TurnStarted { agent, tools });
     }
 
     pub fn changes(&mut self, setting: Setting) {

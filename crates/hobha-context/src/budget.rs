@@ -1,6 +1,8 @@
 //! How much a model may be sent (CTX-04).
 
-use hobha_llm::{ChatMessage, Window};
+use hobha_llm::{ChatMessage, ToolCall, ToolSpec, Window};
+
+use crate::prompt::quote;
 
 /// What an agent reads at most, unless the user chooses another number (the owner's decision).
 pub const USUAL_LIMIT: u32 = 32_000;
@@ -49,6 +51,12 @@ impl Budget {
     /// CTX-01.
     #[must_use]
     pub fn for_files(self) -> u64 {
+        self.prompt / 4
+    }
+
+    /// What tools may give in one turn, all together.
+    #[must_use]
+    pub fn for_tools(self) -> u64 {
         self.prompt / 4
     }
 
@@ -134,9 +142,72 @@ pub fn size(messages: &[ChatMessage]) -> u64 {
         // What is kept is sent in place of the text, but only to the service that it came from.
         let kept = kept.map_or(0, |data| tokens(&data.to_string()));
         let apart = message.apart.as_deref().map_or(0, tokens);
-        AROUND_A_MESSAGE + tokens(&message.text).max(kept) + apart
+        let calls: u64 = message.calls.iter().map(call_size).sum();
+        let results = message.results.iter();
+        let results: u64 = results.map(|r| AROUND_A_MESSAGE + tokens(&r.text)).sum();
+        AROUND_A_MESSAGE + (tokens(&message.text) + calls).max(kept) + apart + results
     };
     messages.iter().map(one).sum()
+}
+
+fn call_size(call: &ToolCall) -> u64 {
+    AROUND_A_MESSAGE + tokens(&call.name) + tokens(&call.input.to_string())
+}
+
+/// What services add to explain tools to a model, at most.
+const AROUND_TOOLS: u64 = 100;
+
+/// How many tokens it takes to tell a model about these tools.
+pub(crate) fn tools_size(tools: &[ToolSpec]) -> u64 {
+    let one = |tool: &ToolSpec| {
+        let texts = tokens(&tool.name) + tokens(&tool.description);
+        AROUND_A_MESSAGE + texts + tokens(&tool.input.to_string())
+    };
+    match tools {
+        [] => 0,
+        tools => AROUND_TOOLS + tools.iter().map(one).sum::<u64>(),
+    }
+}
+
+/// What stands around a call and its result, at most.
+const AROUND_A_RESULT: u64 = 60;
+/// A shorter result would be of no use.
+const LEAST_RESULT: u64 = 50;
+
+/// How many tokens the next result may have, if the calls before it in this turn took `used`. It gets half of
+/// what is left, so that something remains for another one. `None` if there is no room for any more.
+#[must_use]
+pub fn room_for_result(budget: Budget, used: u64) -> Option<u64> {
+    let left = budget.for_tools().saturating_sub(used);
+    let room = [left / 2, left].map(|room| room.saturating_sub(AROUND_A_RESULT));
+    room.into_iter().find(|room| *room >= LEAST_RESULT)
+}
+
+/// How much room a call and its result take.
+#[must_use]
+pub fn call_and_result_size(call: &ToolCall, output: &str) -> u64 {
+    AROUND_A_RESULT + tokens(&call.input.to_string()) + tokens(&quote(output))
+}
+
+/// What an agent is given of a result: all of it, or the start and the end.
+#[must_use]
+pub fn shorten_result(text: &str, most: u64) -> String {
+    // The agent gets it with a mark before each line, which takes room as well.
+    let mut length = most;
+    loop {
+        let Some((start, end)) = shorten(text, length) else {
+            if tokens(&quote(text)) <= most {
+                return text.to_owned();
+            }
+            length = length * 9 / 10;
+            continue;
+        };
+        let short = format!("{start}\n[…]\n{end}");
+        if tokens(&quote(&short)) <= most || length < 10 {
+            return short;
+        }
+        length = length * 9 / 10;
+    }
 }
 
 /// The start and the end of a text that is too long. `None` if it is short enough.

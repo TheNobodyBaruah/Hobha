@@ -97,7 +97,10 @@ fn prd_5_1_an_ended_conversation_never_runs_again() {
     let impossible = Err(ReplayError::ImpossibleChange { status: Ended });
     assert_eq!(log.add(EventPayload::SessionResumed {}), impossible);
     assert_eq!(log.add(EventPayload::SessionStarted {}), impossible);
-    let turn = EventPayload::TurnStarted { agent: agent(1) };
+    let turn = EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    };
     assert_eq!(log.add(turn), impossible);
 }
 
@@ -120,7 +123,10 @@ fn run_05_no_turn_starts_while_paused() {
         cost_unknown: false,
     })
     .unwrap();
-    let turn = log.add(EventPayload::TurnStarted { agent: agent(1) });
+    let turn = log.add(EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    });
     assert_eq!(turn, Err(ReplayError::ImpossibleChange { status: Paused }));
 }
 

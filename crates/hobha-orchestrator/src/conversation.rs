@@ -4,11 +4,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hobha_context::{Place, reading_limit};
 use hobha_domain::{
-    AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, TimeLimit, UNFINISHED,
-    check_agent_name, check_setup, interruption, model_name, one_line,
+    AgentId, Control, GrantMode, Role, Seq, SessionId, SessionStatus, Setting, SetupRefused,
+    TimeLimit, UNFINISHED, check_agent_name, check_setup, interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
+use hobha_tools::{About, Toolbox};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -52,6 +53,30 @@ impl Files for NoFiles {
 
     async fn find(&self, _: &[Uuid], _: &str) -> Vec<Place> {
         Vec::new()
+    }
+}
+
+/// The tools that agents can be allowed to use (TOOL-01).
+#[async_trait]
+pub trait Tools: Send + Sync {
+    /// All of them, for the user to choose from.
+    fn known(&self) -> Vec<About>;
+
+    /// Those that are of use in a conversation with these files. The list is the same until it is resumed.
+    async fn toolbox(&self, documents: &[Uuid]) -> Toolbox;
+}
+
+/// For conversations without tools.
+pub struct WithoutTools;
+
+#[async_trait]
+impl Tools for WithoutTools {
+    fn known(&self) -> Vec<About> {
+        Vec::new()
+    }
+
+    async fn toolbox(&self, _: &[Uuid]) -> Toolbox {
+        Toolbox::default()
     }
 }
 
@@ -178,7 +203,7 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Opens a draft or a paused conversation without files. Nothing happens until `start` or `resume`.
+    /// Opens a draft or a paused conversation without files and tools. Nothing happens until `start` or `resume`.
     pub async fn open(
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
@@ -186,7 +211,8 @@ impl Conversation {
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let (live, _) = broadcast::channel(LIVE_UPDATES);
-        Conversation::open_on(live, store, clock, connect, Arc::new(NoFiles), id).await
+        let (files, tools) = (Arc::new(NoFiles), Arc::new(WithoutTools));
+        Conversation::open_on(live, store, clock, connect, files, tools, id).await
     }
 
     /// Sends what happens to `live`, so that somebody can watch before the conversation is opened, and
@@ -197,6 +223,7 @@ impl Conversation {
         clock: Arc<dyn Clock>,
         connect: Arc<dyn Connect>,
         files: Arc<dyn Files>,
+        tools: Arc<dyn Tools>,
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let log = Log::read(store.clone(), clock, live.clone(), id).await?;
@@ -206,7 +233,7 @@ impl Conversation {
             SessionStatus::Ended => return Err(Refused::Over),
         }
         let (commands, inbox) = mpsc::channel(COMMANDS);
-        tokio::spawn(Actor::new(log, connect, files, inbox).run());
+        tokio::spawn(Actor::new(log, connect, files, tools, inbox).run());
         Ok(Conversation {
             id,
             store,
@@ -256,6 +283,18 @@ impl Conversation {
 
     pub async fn change(&self, setting: Setting) -> Result<(), Refused> {
         self.ask(Request::Change(setting)).await
+    }
+
+    /// Answers the question whether an agent may use a tool. `call` is the event in which it asked for it
+    /// (TOOL-02).
+    pub async fn approve(&self, call: Seq, yes: bool) -> Result<(), Refused> {
+        self.ask(Request::Approve { call, yes }).await
+    }
+
+    /// What this agent may do with a tool from now on (TOOL-02).
+    pub async fn grant(&self, agent: AgentId, tool: &str, mode: GrantMode) -> Result<(), Refused> {
+        let tool = tool.to_owned();
+        self.ask(Request::Grant { agent, tool, mode }).await
     }
 
     /// Everything that happens from now on. For what came before, read the events from the store.

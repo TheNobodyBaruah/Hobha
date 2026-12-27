@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, Author, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
-    SessionKind, SessionStatus, Settings, Thinking,
+    AgentId, AgentState, Author, Avatar, EndReason, Event, GrantMode, Grants, Progress, Role, Seq,
+    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking,
 };
 use hobha_store::{ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme, StageLook};
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,9 @@ pub struct NewAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// What it may do with tools. One that is not in here is denied (TOOL-02).
+    #[serde(default)]
+    pub grants: Grants,
 }
 
 /// What an agent's model is told before anything else (AGT-05).
@@ -145,6 +148,9 @@ pub struct SavedAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// What it may do with tools. One that is not in here has the usual mode.
+    #[serde(default)]
+    pub grants: Grants,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -159,6 +165,31 @@ pub struct SayRequest {
 #[serde(deny_unknown_fields)]
 pub struct PickRequest {
     pub agent: AgentId,
+}
+
+/// Something that agents can be allowed to use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ToolView {
+    pub name: String,
+    /// It can do harm, so the user is told about the risk before allowing it (TOOL-03).
+    pub dangerous: bool,
+    /// The mode that a new agent begins with.
+    pub usual: GrantMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct GrantRequest {
+    pub agent: AgentId,
+    pub tool: String,
+    pub mode: GrantMode,
+}
+
+/// The answer to the question whether an agent may use a tool this time.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalRequest {
+    pub allow: bool,
 }
 
 /// The user's choices for the whole app.
@@ -215,6 +246,8 @@ pub struct AgentView {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// With every change made so far. A tool that is not in here is denied.
+    pub grants: Grants,
     pub state: AgentState,
 }
 
@@ -238,6 +271,7 @@ impl SessionView {
             model: agent.model,
             thinking: agent.thinking,
             reads_at_most: agent.reads_at_most,
+            grants: agent.grants,
         });
         SessionView {
             id: setup.id,

@@ -33,6 +33,8 @@ fn request() -> ChatRequest {
         ],
         thinking: Thinking::Usual,
         max_output_tokens: None,
+        tools: Vec::new(),
+        may_call: false,
     }
 }
 

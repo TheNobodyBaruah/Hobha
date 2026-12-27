@@ -18,6 +18,7 @@ hobha-ingest.workspace = true
 hobha-llm.workspace = true
 hobha-orchestrator.workspace = true
 hobha-store.workspace = true
+hobha-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

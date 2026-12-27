@@ -103,6 +103,8 @@ async fn ask(
         messages: messages.to_vec(),
         thinking,
         max_output_tokens: limit.or(Some(4000)),
+        tools: Vec::new(),
+        may_call: false,
     });
     let start = Instant::now();
     let mut answer = ChatMessage::new(ChatRole::Assistant, "");
@@ -123,6 +125,7 @@ async fn ask(
                 println!("It needs this reply back as it was.");
                 answer.reasoning = Some(data);
             }
+            StreamItem::ToolCall(call) => println!("It asks for {}: {}", call.name, call.input),
             StreamItem::Done(reason) => println!("Stopped because: {reason:?}"),
         }
     }

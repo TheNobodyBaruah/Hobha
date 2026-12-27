@@ -9,8 +9,8 @@ mod secrets;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, Avatar, Event, EventPayload, Participant, ReplayError, Role, Seq, Session, SessionId,
-    SessionKind, SessionStatus, Settings, Thinking,
+    AgentId, Avatar, Event, EventPayload, Grants, Participant, ReplayError, Role, Seq, Session,
+    SessionId, SessionKind, SessionStatus, Settings, Thinking,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -52,9 +52,21 @@ pub trait EventStore: Send + Sync {
     /// that no other one uses (HIST-08). One that is running is refused.
     async fn delete(&self, id: SessionId) -> Result<(), StoreError>;
 
+    /// Tells the store which tools there are. A grant for any other one is refused.
+    async fn save_tools(&self, tools: &[ToolRow]) -> Result<(), StoreError>;
+
     async fn app_settings(&self) -> Result<AppSettings, StoreError>;
 
     async fn save_app_settings(&self, settings: &AppSettings) -> Result<(), StoreError>;
+}
+
+/// A tool, as far as the database has to know it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolRow {
+    pub name: String,
+    pub description: String,
+    pub input: serde_json::Value,
+    pub dangerous: bool,
 }
 
 /// Which conversations to look for.
@@ -200,6 +212,8 @@ pub struct NewAgent {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// What it may do with tools at the start. A tool that is not in here is denied (TOOL-02).
+    pub grants: Grants,
 }
 
 impl NewSession {
@@ -234,6 +248,8 @@ pub enum StoreError {
     Refused(ReplayError),
     #[error("the agent's provider does not exist")]
     UnknownProvider,
+    #[error("one of the tools does not exist")]
+    UnknownTool,
     #[error("one of the documents does not exist")]
     UnknownDocument,
     /// HIST-05.

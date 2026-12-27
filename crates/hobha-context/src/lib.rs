@@ -7,8 +7,11 @@ mod sources;
 mod summary;
 mod thread;
 
-pub use budget::{Budget, LEAST_LIMIT, USUAL_LIMIT, reading_limit, size, tokens};
-pub use prompt::{Files, Place, Prompt, build_prompt, fits_whole, has_room, system_prompt};
+pub use budget::{
+    Budget, LEAST_LIMIT, USUAL_LIMIT, call_and_result_size, reading_limit, room_for_result,
+    shorten_result, size, tokens,
+};
+pub use prompt::{Files, Offer, Place, Prompt, build_prompt, fits_whole, has_room, system_prompt};
 pub use search::{Embedder, ModelProblem, SearchModel, merge};
 pub use sources::{named_sources, search_question};
 pub use summary::{SummaryTask, next_summary};

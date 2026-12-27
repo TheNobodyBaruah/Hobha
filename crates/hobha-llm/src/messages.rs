@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::reader::{End, Reader, parse, problem, take, with_kept};
+use crate::reader::{End, Reader, as_object, input_from, parse, problem, take, with_kept};
 use crate::thinking::{Plan, Setting};
 use crate::{
-    ChatMessage, ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage,
+    ChatMessage, ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, ToolCall,
+    Usage,
 };
 
 /// The version of the format that this file was written for.
@@ -57,6 +58,15 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
     }
+    if !request.tools.is_empty() {
+        let tools = request.tools.iter().map(|tool| {
+            json!({ "name": tool.name, "description": tool.description, "input_schema": tool.input })
+        });
+        body["tools"] = tools.collect();
+    }
+    if plan.forbids_calls(request) {
+        body["tool_choice"] = json!({ "type": "none" });
+    }
     // Asking for a summary where there will be no thinking is an error here.
     if plan.summary {
         body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
@@ -71,14 +81,25 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
 
 /// Two blocks, if a part is kept apart. Claude compares whole blocks with what it still has.
 fn content(message: &ChatMessage) -> Value {
-    let Some(apart) = &message.apart else {
+    if message.apart.is_none() && message.calls.is_empty() && message.results.is_empty() {
         return json!(message.text);
-    };
-    let texts = [&message.text, apart].into_iter();
-    let blocks = texts.filter(|text| !text.is_empty()); // an empty one is refused
-    blocks
-        .map(|text| json!({ "type": "text", "text": text }))
-        .collect()
+    }
+    // Results have to be the first thing in a message.
+    let results = message.results.iter().map(|result| {
+        let mut block =
+            json!({ "type": "tool_result", "tool_use_id": result.id, "content": result.text });
+        if result.failed {
+            block["is_error"] = json!(true);
+        }
+        block
+    });
+    let texts = [Some(&message.text), message.apart.as_ref()].into_iter();
+    let texts = texts.flatten().filter(|text| !text.is_empty()); // an empty one is refused
+    let texts = texts.map(|text| json!({ "type": "text", "text": text }));
+    let calls = message.calls.iter().map(|call| {
+        json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": as_object(&call.input) })
+    });
+    results.chain(texts).chain(calls).collect()
 }
 
 /// Puts the mark on the last block before the part that changes.
@@ -95,6 +116,9 @@ fn mark_what_stays(messages: &mut [Value], mark: &Value) {
         before["content"] = json!([{ "type": "text", "text": text, "cache_control": mark }]);
     }
 }
+
+/// Where the input of a call is collected, until it is complete and can be read.
+const PARTIAL: &str = "partial_json";
 
 #[derive(Default)]
 pub(crate) struct Reply {
@@ -125,6 +149,7 @@ impl Reply {
             "text_delta" => "text",
             "thinking_delta" => "thinking",
             "signature_delta" => "signature",
+            "input_json_delta" => PARTIAL,
             _ => return None,
         };
         let more = delta[field].as_str()?;
@@ -156,7 +181,7 @@ impl Reader for Reply {
                 self.count(&event["usage"]);
                 if let Some(reason) = event["delta"]["stop_reason"].as_str() {
                     end.stopped = Some(match reason {
-                        "end_turn" | "stop_sequence" => StopReason::Finished,
+                        "end_turn" | "stop_sequence" | "tool_use" => StopReason::Finished,
                         "max_tokens" | "model_context_window_exceeded" => StopReason::TooLong,
                         "refusal" => StopReason::Filtered,
                         other => StopReason::Other(other.to_owned()),
@@ -173,6 +198,28 @@ impl Reader for Reply {
             _ => {} // such as `ping`. New kinds may come at any time
         }
         Ok(items)
+    }
+
+    fn calls(&mut self) -> Vec<ToolCall> {
+        let mut calls = Vec::new();
+        for block in self.blocks.values_mut() {
+            if block["type"] != "tool_use" {
+                continue;
+            }
+            let partial = block
+                .as_object_mut()
+                .and_then(|block| block.remove(PARTIAL));
+            if let Some(partial) = partial.as_ref().and_then(Value::as_str) {
+                block["input"] = input_from(partial);
+            }
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            calls.push(ToolCall {
+                id: text(&block["id"]),
+                name: text(&block["name"]),
+                input: block["input"].clone(),
+            });
+        }
+        calls
     }
 
     fn reply_to_keep(&mut self) -> Option<Value> {

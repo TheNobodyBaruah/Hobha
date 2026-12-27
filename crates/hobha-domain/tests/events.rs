@@ -64,8 +64,11 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             UserOnly,
         ),
         (
-            E::TurnStarted { agent: a },
-            json!({ "kind": "TurnStarted", "payload": { "agent": id } }),
+            E::TurnStarted {
+                agent: a,
+                tools: vec!["web_search".into()],
+            },
+            json!({ "kind": "TurnStarted", "payload": { "agent": id, "tools": ["web_search"] } }),
             UserOnly,
         ),
         (
@@ -136,9 +139,21 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 turn: Seq(5),
                 tool: "web_search".into(),
                 input: json!({ "query": "tea" }),
+                id: "c1".into(),
+                step: 1,
+                said: "Let me look.".into(),
             },
             json!({ "kind": "ToolCallRequested", "payload": {
-                "agent": id, "turn": 5, "tool": "web_search", "input": { "query": "tea" } } }),
+                "agent": id, "turn": 5, "tool": "web_search", "input": { "query": "tea" },
+                "id": "c1", "step": 1, "said": "Let me look." } }),
+            UserOnly,
+        ),
+        (
+            E::ToolApprovalAsked {
+                agent: a,
+                call: Seq(6),
+            },
+            json!({ "kind": "ToolApprovalAsked", "payload": { "agent": id, "call": 6 } }),
             UserOnly,
         ),
         (
@@ -146,9 +161,10 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 agent: a,
                 call: Seq(6),
                 approved: false,
+                by: DecidedBy::NoAnswer,
             },
             json!({ "kind": "ToolApprovalDecided", "payload": {
-                "agent": id, "call": 6, "approved": false } }),
+                "agent": id, "call": 6, "approved": false, "by": "no_answer" } }),
             UserOnly,
         ),
         (
@@ -157,9 +173,34 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 call: Seq(6),
                 output: "Tea is a drink.".into(),
                 failed: false,
+                refused: false,
+                sources: vec![Source {
+                    number: 3,
+                    name: "tea.pdf".into(),
+                    page: Some(2),
+                }],
             },
             json!({ "kind": "ToolCallFinished", "payload": {
-                "agent": id, "call": 6, "output": "Tea is a drink.", "failed": false } }),
+                "agent": id, "call": 6, "output": "Tea is a drink.", "failed": false,
+                "refused": false, "sources": [{ "number": 3, "name": "tea.pdf", "page": 2 }] } }),
+            UserOnly,
+        ),
+        (
+            E::GrantChanged {
+                agent: a,
+                tool: "write_file".into(),
+                mode: GrantMode::Ask,
+            },
+            json!({ "kind": "GrantChanged", "payload": {
+                "agent": id, "tool": "write_file", "mode": "ask" } }),
+            UserOnly,
+        ),
+        (
+            E::ToolsLeftOut {
+                agent: a,
+                why: WhyNoTools::ModelCannot,
+            },
+            json!({ "kind": "ToolsLeftOut", "payload": { "agent": id, "why": "model_cannot" } }),
             UserOnly,
         ),
         (
@@ -231,14 +272,14 @@ fn prd_5_3_events_are_stored_and_read_back_exactly() {
 }
 
 #[test]
-fn prd_5_3_the_test_above_covers_all_20_kinds() {
+fn prd_5_3_the_test_above_covers_all_23_kinds() {
     let mut kinds: Vec<String> = stored()
         .iter()
         .map(|(_, json, _)| json["kind"].as_str().unwrap().to_owned())
         .collect();
     kinds.sort();
     kinds.dedup();
-    assert_eq!(kinds.len(), 20);
+    assert_eq!(kinds.len(), 23);
 }
 
 #[test]
@@ -356,5 +397,46 @@ fn run_07_settings_are_stored_by_name() {
         assert_eq!(serde_json::to_value(setting).unwrap(), expected);
         let read: Setting = serde_json::from_value(expected).unwrap();
         assert_eq!(read, setting);
+    }
+}
+
+/// Turns from before there were tools say nothing about them.
+#[test]
+fn prd_5_3_a_turn_from_before_m5_3_can_still_be_read() {
+    let id = "00000000-0000-0000-0000-000000000001";
+    let old = json!({ "kind": "TurnStarted", "payload": { "agent": id } });
+    let read: EventPayload = serde_json::from_value(old).unwrap();
+    let expected = EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    };
+    assert_eq!(read, expected);
+}
+
+/// SEC-03: an agent reads what its own tools gave, and never what another one's gave. Who allowed a call, and
+/// which tools there are, it is not told at all.
+#[test]
+fn sec_03_only_the_agent_itself_reads_what_its_tools_gave() {
+    for (payload, ..) in stored() {
+        use EventPayload as E;
+        let own = matches!(
+            payload,
+            E::ToolCallRequested { .. } | E::ToolCallFinished { .. }
+        );
+        let hidden = matches!(
+            payload,
+            E::ToolApprovalAsked { .. }
+                | E::ToolApprovalDecided { .. }
+                | E::GrantChanged { .. }
+                | E::ToolsLeftOut { .. }
+        );
+        if !own && !hidden {
+            continue;
+        }
+        let event = event(5, payload);
+        let reads =
+            |number| Seat::new(agent(number), Role::Speaker).read(&event) != Reading::Nothing;
+        assert_eq!(reads(1), own, "{event:?}");
+        assert!(!reads(2), "{event:?}");
     }
 }

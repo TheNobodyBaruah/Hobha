@@ -4,16 +4,22 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::thinking::Plan;
-use crate::{ChatMessage, ChatRequest, ProviderError, Service, StopReason, StreamItem, Usage};
+use crate::{
+    ChatMessage, ChatRequest, ProviderError, Service, StopReason, StreamItem, ToolCall, Usage,
+};
 
 /// Understands the events of one format. It remembers what it needs until the reply is complete.
 pub(crate) trait Reader: Send {
     /// What one event adds to the reply. Whatever is about its end goes into `end`.
     fn read(&mut self, event: &str, end: &mut End) -> Result<Vec<StreamItem>, ProviderError>;
 
-    /// The complete reply as it was received, if the service needs it back like that (THK-04).
+    /// The tools that the reply asks for. It is called once, when the reply is complete.
+    fn calls(&mut self) -> Vec<ToolCall>;
+
+    /// The complete reply as it was received, if the service needs it back like that (THK-04). With the calls.
     fn reply_to_keep(&mut self) -> Option<Value>;
 }
 
@@ -124,6 +130,40 @@ pub(crate) fn keep(
     data
 }
 
+/// DeepSeek ignores its thinking as long as there are no tools. With tools it must have all of it.
+pub(crate) fn needs_all(request: &ChatRequest, plan: &Plan) -> bool {
+    !request.tools.is_empty() && !plan.is_disabled()
+}
+
+const MADE_UP: &str = "made_up_";
+
+/// For a call without an id. No two of them are the same, because some services refuse that.
+pub(crate) fn made_up_id() -> String {
+    format!("{MADE_UP}{}", Uuid::new_v4().simple())
+}
+
+/// The id, if the service gave one.
+pub(crate) fn given_id(id: &str) -> Option<&str> {
+    (!id.starts_with(MADE_UP)).then_some(id)
+}
+
+/// The input that a model wrote as text. Nothing means an empty object.
+pub(crate) fn input_from(text: &str) -> Value {
+    if text.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str(text).unwrap_or_else(|_| json!(text))
+}
+
+/// The input of an earlier call, for the services that accept only an object there.
+pub(crate) fn as_object(input: &Value) -> Value {
+    if input.is_object() {
+        input.clone()
+    } else {
+        json!({ "not_readable": input })
+    }
+}
+
 /// Every message to send, and the reply that was kept with it if this model needs that back (THK-04).
 ///
 /// Thinking that was refused once is never sent again, although newer thinking is. Claude checks that no
@@ -140,8 +180,7 @@ pub(crate) fn with_kept<'a>(
     };
     let marked = |message| own(message).is_some_and(|data| data["without_earlier"] == true);
     let first = request.messages.iter().rposition(marked).unwrap_or(0);
-    // DeepSeek ignores it as long as there are no tools. With tools it must have all of it.
-    let sends = service != Service::DeepSeek && !plan.without_kept;
+    let sends = !plan.without_kept && (service != Service::DeepSeek || needs_all(request, plan));
     let messages = request.messages.iter().enumerate();
     messages
         .map(|(position, message)| {

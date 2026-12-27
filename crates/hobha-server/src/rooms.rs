@@ -5,13 +5,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hobha_domain::{SessionId, SessionStatus, TimeLimit, UNFINISHED};
-use hobha_orchestrator::{Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, recover_one};
+use hobha_orchestrator::{
+    Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, Tools, recover_one,
+};
 use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
+use crate::tools::BuiltIn;
 use crate::{Options, closed};
 
 /// How long to wait before trying again to save the pause of a conversation that halted.
@@ -22,6 +25,7 @@ pub struct Rooms {
     pub saved: Arc<dyn SavedItems>,
     pub secrets: Arc<dyn Secrets>,
     pub library: Arc<Library>,
+    pub tools: Arc<dyn Tools>,
     /// Held while a provider or its key changes, because that takes several steps.
     pub changing_providers: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
@@ -47,15 +51,16 @@ impl Room {
 
 impl Rooms {
     pub fn new(options: Options, closing: watch::Receiver<bool>) -> Rooms {
+        let library = Library::new(options.documents, options.reader, options.model);
+        let library = Arc::new(library);
         Rooms {
             store: options.store,
             saved: options.saved,
             secrets: options.secrets,
-            library: Arc::new(Library::new(
-                options.documents,
-                options.reader,
-                options.model,
-            )),
+            tools: Arc::new(BuiltIn {
+                library: library.clone(),
+            }),
+            library,
             changing_providers: tokio::sync::Mutex::default(),
             clock: options.clock,
             connect: options.connect,
@@ -89,6 +94,7 @@ impl Rooms {
             self.clock.clone(),
             self.connect.clone(),
             self.library.clone(),
+            self.tools.clone(),
             id,
         );
         let opened = opened.await?;
@@ -244,6 +250,7 @@ mod tests {
                 model: "mock".into(),
                 thinking: hobha_domain::Thinking::Usual,
                 reads_at_most: None,
+                grants: hobha_domain::Grants::new(),
             };
             let new = NewSession {
                 id: SessionId(Uuid::new_v4()),
