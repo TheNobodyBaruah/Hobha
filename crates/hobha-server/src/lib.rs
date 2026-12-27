@@ -4,10 +4,13 @@
 //! needs the token made at launch, so that a web page in the user's browser cannot control Hobha
 //! (SEC-02).
 
+mod added;
 mod api;
 mod documents;
 mod export;
 mod guard;
+mod http_tools;
+mod mcp;
 mod models;
 mod problem;
 mod recall;
@@ -28,7 +31,7 @@ use hobha_context::SearchModel;
 use hobha_domain::SessionId;
 use hobha_ingest::ReadFile;
 use hobha_orchestrator::{Clock, Connect, recover};
-use hobha_store::{Documents, EventStore, SavedItems, Secrets, StoreError};
+use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -40,11 +43,13 @@ pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, ApprovalRequest, DocumentView, FoundMessage, FoundPiece, GrantRequest,
-    LibraryEntry, LibraryPage, LinkRequest, NewAgentRequest, NewSessionRequest, PickRequest,
-    PromptPreview, ProviderRequest, ProviderView, SavedAgentRequest, SayRequest, SearchModelView,
-    SearchRequest, SearchView, SessionView, ThinkingSupport, ThinkingView, ToolView, Update,
-    WebSearchRequest, WebSearchView,
+    AgentView, AppChoices, ApprovalRequest, ApprovedTool, ConfirmRequest, DocumentView,
+    FoundMessage, FoundPiece, GrantRequest, HttpToolRequest, HttpToolView, LibraryEntry,
+    LibraryPage, LinkRequest, McpServerRequest, McpServerView, McpToolState, McpToolView,
+    McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest, NewVariable, NewWay,
+    PickRequest, PromptPreview, ProviderRequest, ProviderView, SavedAgentRequest, SayRequest,
+    SearchModelView, SearchRequest, SearchView, SessionView, ThinkingSupport, ThinkingView,
+    ToolSource, ToolView, Update, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;
@@ -56,6 +61,7 @@ const LAST_REQUESTS: Duration = Duration::from_secs(3);
 pub struct Options {
     pub store: Arc<dyn EventStore>,
     pub saved: Arc<dyn SavedItems>,
+    pub added: Arc<dyn AddedTools>,
     /// Where keys are kept.
     pub secrets: Arc<dyn Secrets>,
     pub clock: Arc<dyn Clock>,
@@ -104,8 +110,8 @@ impl Server {
         let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins.clone());
         let rooms = Arc::new(Rooms::new(options, is_closing.clone()));
         rooms.workspaces.clean_up().await;
-        let known = tools::rows(&rooms.tools.known());
-        rooms.store.save_tools(&known).await?;
+        rooms.store.save_tools(&tools::rows(&tools::own())).await?;
+        rooms.added.refresh().await?;
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
         let app = api::router(rooms.clone(), Arc::new(guard));

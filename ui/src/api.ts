@@ -2,11 +2,18 @@
 
 import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
+import type { ApprovedTool } from './generated/ApprovedTool'
+import type { ConfirmRequest } from './generated/ConfirmRequest'
 import type { Connection } from './generated/Connection'
 import type { DocumentView } from './generated/DocumentView'
 import type { GrantMode } from './generated/GrantMode'
+import type { HttpToolRequest } from './generated/HttpToolRequest'
+import type { HttpToolView } from './generated/HttpToolView'
 import type { LibraryPage } from './generated/LibraryPage'
 import type { LinkRequest } from './generated/LinkRequest'
+import type { McpServerRequest } from './generated/McpServerRequest'
+import type { McpServerView } from './generated/McpServerView'
+import type { McpToolsRequest } from './generated/McpToolsRequest'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
 import type { PromptPreview } from './generated/PromptPreview'
@@ -19,6 +26,7 @@ import type { SayRequest } from './generated/SayRequest'
 import type { SearchModelView } from './generated/SearchModelView'
 import type { SearchRequest } from './generated/SearchRequest'
 import type { SearchView } from './generated/SearchView'
+import type { ServerWay } from './generated/ServerWay'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
@@ -68,6 +76,27 @@ export class Api {
 
   /** What agents can be allowed to use. */
   tools = (): Promise<ToolView[]> => this.#ask('GET', '/api/tools')
+
+  mcpServers = (): Promise<McpServerView[]> => this.#ask('GET', '/api/mcp-servers')
+  /** Nothing is started before `confirmServer`. */
+  addServer = (server: McpServerRequest): Promise<McpServerView> => this.#ask('POST', '/api/mcp-servers', server)
+  changeServer = (id: string, server: McpServerRequest): Promise<McpServerView> =>
+    this.#ask('PATCH', `/api/mcp-servers/${id}`, server)
+  deleteServer = (id: string): Promise<void> => this.#ask('DELETE', `/api/mcp-servers/${id}`)
+  /** `way` is what the user saw. If it is not what is saved now, Hobha refuses. */
+  confirmServer = (id: string, way: ServerWay): Promise<void> =>
+    this.#ask('POST', `/api/mcp-servers/${id}/confirm`, { way } satisfies ConfirmRequest)
+  /** Starts it and asks for its tools. */
+  lookAtServer = (id: string): Promise<McpServerView> => this.#ask('POST', `/api/mcp-servers/${id}/look`)
+  /** All of its tools that should be on. */
+  chooseServerTools = (id: string, tools: ApprovedTool[]): Promise<void> =>
+    this.#ask('PUT', `/api/mcp-servers/${id}/tools`, { tools } satisfies McpToolsRequest)
+
+  httpTools = (): Promise<HttpToolView[]> => this.#ask('GET', '/api/http-tools')
+  addHttpTool = (tool: HttpToolRequest): Promise<HttpToolView> => this.#ask('POST', '/api/http-tools', tool)
+  changeHttpTool = (name: string, tool: HttpToolRequest): Promise<HttpToolView> =>
+    this.#ask('PATCH', `/api/http-tools/${name}`, tool)
+  deleteHttpTool = (name: string): Promise<void> => this.#ask('DELETE', `/api/http-tools/${name}`)
 
   /** Who searches the web for the agents. */
   webSearch = (): Promise<WebSearchView> => this.#ask('GET', '/api/web-search')

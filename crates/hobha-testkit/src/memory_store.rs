@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -7,9 +7,9 @@ use hobha_domain::{
     Event, EventPayload, Seq, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
-    AppSettings, Document, Documents, EventStore, Found, Meaning, MessagePiece, NewDocument,
-    NewSession, Outline, Piece, SavedAgent, SavedItems, SavedProvider, Search, SearchIn,
-    StoreError, ToolRow, Unread,
+    AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, McpServer, Meaning,
+    MessagePiece, NewDocument, NewSession, Outline, Piece, SavedAgent, SavedItems, SavedProvider,
+    Search, SearchIn, StoreError, ToolFrom, ToolRow, Unread,
 };
 use uuid::Uuid;
 
@@ -22,6 +22,10 @@ pub struct MemoryStore {
     agents: Mutex<Vec<SavedAgent>>,
     /// Their names.
     tools: Mutex<HashSet<String>>,
+    mcp_servers: Mutex<Vec<McpServer>>,
+    /// Their names are in `tools` too.
+    added_tools: Mutex<Vec<AddedTool>>,
+    deleted_tools: Mutex<BTreeSet<String>>,
     /// Oldest first.
     documents: Mutex<Vec<SavedDocument>>,
     /// Pieces of messages. In `piece`, the title is empty.
@@ -272,6 +276,90 @@ impl SavedItems for MemoryStore {
         let mut agents = self.agents.lock().unwrap();
         let place = agents.iter().position(|agent| agent.id == id);
         agents.remove(place.ok_or(StoreError::NotFound)?);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AddedTools for MemoryStore {
+    async fn mcp_servers(&self) -> Result<Vec<McpServer>, StoreError> {
+        Ok(self.mcp_servers.lock().unwrap().clone())
+    }
+
+    async fn add_mcp_server(&self, server: &McpServer) -> Result<(), StoreError> {
+        self.mcp_servers.lock().unwrap().push(server.clone());
+        Ok(())
+    }
+
+    async fn change_mcp_server(&self, server: &McpServer) -> Result<(), StoreError> {
+        let mut servers = self.mcp_servers.lock().unwrap();
+        let old = servers.iter_mut().find(|old| old.id == server.id);
+        *old.ok_or(StoreError::NotFound)? = server.clone();
+        Ok(())
+    }
+
+    async fn delete_mcp_server(&self, id: Uuid) -> Result<(), StoreError> {
+        let mut servers = self.mcp_servers.lock().unwrap();
+        let place = servers.iter().position(|server| server.id == id);
+        servers.remove(place.ok_or(StoreError::NotFound)?);
+        let mut names = self.tools.lock().unwrap();
+        self.added_tools.lock().unwrap().retain(|tool| {
+            let goes = matches!(&tool.from, ToolFrom::Mcp { server, .. } if *server == id);
+            if goes {
+                names.remove(&tool.name);
+                self.deleted_tools.lock().unwrap().insert(tool.name.clone());
+            }
+            !goes
+        });
+        Ok(())
+    }
+
+    async fn added_tools(&self) -> Result<Vec<AddedTool>, StoreError> {
+        Ok(self.added_tools.lock().unwrap().clone())
+    }
+
+    async fn deleted_tools(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.deleted_tools.lock().unwrap().iter().cloned().collect())
+    }
+
+    async fn add_tool(&self, tool: &AddedTool) -> Result<(), StoreError> {
+        let deleted = self.deleted_tools().await?;
+        if deleted
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&tool.name))
+        {
+            return Err(StoreError::NameTaken);
+        }
+        if let ToolFrom::Mcp { server, .. } = &tool.from
+            && !self
+                .mcp_servers
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|one| one.id == *server)
+        {
+            return Err(StoreError::NotFound);
+        }
+        if !self.tools.lock().unwrap().insert(tool.name.clone()) {
+            return Err(StoreError::NameTaken);
+        }
+        self.added_tools.lock().unwrap().push(tool.clone());
+        Ok(())
+    }
+
+    async fn change_tool(&self, tool: &AddedTool) -> Result<(), StoreError> {
+        let mut tools = self.added_tools.lock().unwrap();
+        let old = tools.iter_mut().find(|old| old.name == tool.name);
+        *old.ok_or(StoreError::NotFound)? = tool.clone();
+        Ok(())
+    }
+
+    async fn delete_tool(&self, name: &str) -> Result<(), StoreError> {
+        let mut tools = self.added_tools.lock().unwrap();
+        let place = tools.iter().position(|tool| tool.name == name);
+        tools.remove(place.ok_or(StoreError::NotFound)?);
+        self.tools.lock().unwrap().remove(name);
+        self.deleted_tools.lock().unwrap().insert(name.into());
         Ok(())
     }
 }

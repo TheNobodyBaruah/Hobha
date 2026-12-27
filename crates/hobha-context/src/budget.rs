@@ -166,15 +166,18 @@ fn call_size(call: &ToolCall) -> u64 {
 /// What services add to explain tools to a model, at most.
 const AROUND_TOOLS: u64 = 100;
 
+/// How many tokens one more tool takes, in each turn of everybody who has it.
+#[must_use]
+pub fn tool_size(tool: &ToolSpec) -> u64 {
+    let texts = tokens(&tool.name) + tokens(&tool.description);
+    AROUND_A_MESSAGE + texts + tokens(&tool.input.to_string())
+}
+
 /// How many tokens it takes to tell a model about these tools.
 pub(crate) fn tools_size(tools: &[ToolSpec]) -> u64 {
-    let one = |tool: &ToolSpec| {
-        let texts = tokens(&tool.name) + tokens(&tool.description);
-        AROUND_A_MESSAGE + texts + tokens(&tool.input.to_string())
-    };
     match tools {
         [] => 0,
-        tools => AROUND_TOOLS + tools.iter().map(one).sum::<u64>(),
+        tools => AROUND_TOOLS + tools.iter().map(tool_size).sum::<u64>(),
     }
 }
 
@@ -205,12 +208,44 @@ pub fn result_size(output: &str) -> u64 {
     AROUND_A_RESULT + tokens(&quote(output))
 }
 
-/// How much room it takes to show an agent again what it said and asked for in one step.
+/// How much room it takes to show an agent again what it said and asked for in one step, if the steps before it
+/// took `used`. `data` is what its model needs back with that (THK-04).
 #[must_use]
-pub fn asking_size(budget: Budget, said: &str, calls: &[ToolCall]) -> u64 {
+pub fn asking_size(
+    budget: Budget,
+    used: u64,
+    said: &str,
+    calls: &[ToolCall],
+    data: Option<&Value>,
+) -> u64 {
     let (said, calls) = shorten_step(budget, said, calls);
     let inputs = calls.iter().map(|call| tokens(&call.input.to_string()));
-    tokens(&said) + inputs.sum::<u64>()
+    let asking = tokens(&said) + inputs.sum::<u64>();
+    asking
+        + data.map_or(0, |data| {
+            data_size(budget, used + asking, data).unwrap_or(0)
+        })
+}
+
+/// How much room the data of a step takes. `None` if it is not sent, because it would leave too little for what the
+/// tools give. It holds the whole calls again, and a service refuses it if anything in it is shortened.
+fn data_size(budget: Budget, used: u64, data: &Value) -> Option<u64> {
+    let size = tokens(&data.to_string());
+    let left = budget.for_tools().saturating_sub(used);
+    (size <= left / 2).then_some(size)
+}
+
+/// Does the step's data go back to its model? This depends only on the steps before it, so the answer is the
+/// same in every later prompt. Claude accepts that a piece is missing only if it was never sent.
+pub(crate) fn sends_data(
+    budget: Budget,
+    used: u64,
+    said: &str,
+    calls: &[ToolCall],
+    data: &Value,
+) -> bool {
+    let asking = asking_size(budget, used, said, calls, None);
+    data_size(budget, used + asking, data).is_some()
 }
 
 /// What an agent is shown of its own step. A file that it wrote can be longer than all that it may read. The tool

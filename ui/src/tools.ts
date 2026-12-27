@@ -1,5 +1,6 @@
 // What agents may do with tools (PRD section 7.5), in words.
 
+import { visible } from './added'
 import type { DecidedBy } from './generated/DecidedBy'
 import type { GrantMode } from './generated/GrantMode'
 import type { ToolView } from './generated/ToolView'
@@ -18,21 +19,48 @@ const WORDS: Record<string, { name: string; does: string }> = {
   write_file: { name: 'Write files', does: 'Saves text files in a folder of this conversation.' },
 }
 export const toolName = (tool: string): string => WORDS[tool]?.name ?? tool
-export const toolDoes = (tool: string): string => WORDS[tool]?.does ?? ''
+/** A server can write a whole page about its tool. The start of it is enough in a table. */
+const shorten = (text: string) => (text.length > 120 ? `${[...text].slice(0, 110).join('')}…` : text)
+export function toolDoes({ name, from, description }: ToolView): string {
+  if (from.is === 'hobha') return WORDS[name]?.does ?? ''
+  const source = from.is === 'server' ? `From ${from.label}` : 'Your HTTP tool'
+  return description ? `${source}: ${visible(shorten(description))}` : `${source}.`
+}
 
-/** What can go wrong with a dangerous tool (TOOL-03). */
-export const riskOf = (tool: string): string =>
+/** What can go wrong with these dangerous tools (TOOL-03). Those of one server are explained together. */
+export function risksOf(tools: ToolView[]): string[] {
+  const own = tools.filter(({ from }) => from.is === 'hobha').map(({ name }) => riskOf(name))
+  const names = (some: ToolView[]) => some.map(({ name }) => `“${name}”`).join(', ')
+  const servers = new Map<string, ToolView[]>()
+  for (const tool of tools) {
+    if (tool.from.is === 'server') servers.set(tool.from.label, [...(servers.get(tool.from.label) ?? []), tool])
+  }
+  const added = [...servers].map(
+    ([label, some]) =>
+      `Hobha cannot check what ${label} does with ${names(some)}. It gets what the agent writes, and may change or send things in your name. An agent can be misled by what it reads. “Ask me first” shows you each use before.`,
+  )
+  const services = tools.filter(({ from }) => from.is === 'service')
+  if (services.length > 0) {
+    added.push(`What an agent writes for ${names(services)} goes to a service on the internet, and can include words from your files. “Ask me first” shows you each use before.`)
+  }
+  return [...own, ...added]
+}
+
+const riskOf = (tool: string): string =>
   tool === 'write_file'
     ? `“${toolName(tool)}” lets an agent save text files, and replace those that agents wrote before. It cannot reach any other folder. But an agent can be misled by what it reads, so look at a file before you trust it.`
     : `“${toolName(tool)}” can do harm. An agent can be misled by what it reads, so allow this only if you would let a stranger do it. “Ask me first” lets you look at each use.`
 
-/** With these, words of an agent reach more than its own provider. */
-const SENDS_OUT = ['web_search', 'fetch_page']
+/** Why agents do not get this tool now. */
+export const whyNot = ({ name, from }: ToolView): string =>
+  from.is === 'hobha'
+    ? `“${toolName(name)}” does not work yet. Choose a search service in Settings first.`
+    : `“${name}” does not work now. Look at it under Tools first.`
 
 /** Who could send something from the user's files to strangers, without the user seeing it first. */
 export const couldTell = (rows: { name: string; grants: Grants }[], tools: ToolView[]): string[] =>
   rows
-    .filter(({ grants }) => tools.some(({ name, works }) => works && SENDS_OUT.includes(name) && grants[name] === 'allow'))
+    .filter(({ grants }) => tools.some(({ name, works, sends_out }) => works && sends_out && grants[name] === 'allow'))
     .map(({ name }) => name)
 
 export const MODES: Record<GrantMode, string> = { allow: 'Allow', ask: 'Ask me first', deny: 'Deny' }

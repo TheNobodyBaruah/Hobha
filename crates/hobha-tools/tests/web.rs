@@ -7,8 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use common::call;
 use hobha_tools::{
-    Download, FetchPage, GetPage, Hit, Kind, Mode, SearchTheWeb, ToText, ToolError, WebError,
-    WebSearch,
+    Ask, Download, FetchPage, GetPage, Hit, Kind, Mode, Reply, SearchTheWeb, ToText, ToolError,
+    WebError, WebSearch,
 };
 use serde_json::json;
 
@@ -25,6 +25,10 @@ impl GetPage for Pretend {
             kind: Kind::Html,
             bytes: b"Tea is old.[3]".to_vec(),
         })
+    }
+
+    async fn ask(&self, _: Ask) -> Result<Reply, WebError> {
+        Err(WebError::Unreachable)
     }
 }
 

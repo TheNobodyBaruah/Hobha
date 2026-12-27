@@ -4,6 +4,7 @@
 //! an agent open the router, a database on this computer, or a service that gives out passwords.
 
 use std::error::Error;
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,12 +14,15 @@ use encoding_rs::Encoding;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION};
 use reqwest::{Client, Response, redirect};
+use serde_json::Value;
 use tokio::time::timeout;
 use url::{Host, Url};
 
 const MOST_REDIRECTS: usize = 5;
 /// The largest page, in bytes. It is counted while it comes, because a server can say anything about it.
 const MOST_BYTES: usize = 10 * 1024 * 1024;
+/// The longest answer of a service. A model could not read a tenth of it.
+const MOST_ANSWER: usize = 1024 * 1024;
 /// For everything together, also the redirects.
 const TIME: Duration = Duration::from_secs(30);
 const CONNECT: Duration = Duration::from_secs(10);
@@ -29,6 +33,38 @@ const PROGRAM: &str = "Mozilla/5.0 (compatible; Hobha)";
 #[async_trait]
 pub trait GetPage: Send + Sync {
     async fn get(&self, address: &str) -> Result<Download, WebError>;
+
+    /// Asks a service that the user has set up. The same addresses are blocked, and it follows no redirect, because
+    /// a key could go along.
+    async fn ask(&self, request: Ask) -> Result<Reply, WebError>;
+}
+
+/// One request to a service.
+#[derive(Clone, PartialEq)]
+pub struct Ask {
+    pub address: Url,
+    /// With a body it is a POST, and otherwise a GET.
+    pub body: Option<Value>,
+    /// The name of a header, and a secret (SEC-01).
+    pub header: Option<(String, String)>,
+}
+
+/// What a service answered, whether it did what it was asked or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub bytes: Vec<u8>,
+}
+
+/// Without the secret.
+impl fmt::Debug for Ask {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ask")
+            .field("address", &self.address.as_str())
+            .field("body", &self.body)
+            .field("header", &self.header.as_ref().map(|(name, _)| name))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +188,30 @@ impl GetPage for Web {
         let url = url.map_err(|_| WebError::NotAnAddress)?;
         let result = timeout(TIME, self.follow(url)).await;
         result.unwrap_or(Err(WebError::TooSlow))
+    }
+
+    async fn ask(&self, request: Ask) -> Result<Reply, WebError> {
+        self.check(&request.address)?;
+        let sending = match &request.body {
+            None => self.client.get(request.address),
+            Some(body) => self.client.post(request.address).json(body),
+        };
+        let mut sending = sending.header(ACCEPT, "application/json, text/plain, */*;q=0.1");
+        if let Some((name, secret)) = request.header {
+            // So that it is left out wherever the request is shown.
+            let secret = HeaderValue::from_str(&secret);
+            let mut secret = secret.map_err(|_| WebError::NotAnAddress)?;
+            secret.set_sensitive(true);
+            sending = sending.header(name, secret);
+        }
+        let work = async {
+            let response = sending.send().await.map_err(|error| reason(&error))?;
+            Ok(Reply {
+                status: response.status().as_u16(),
+                bytes: body(response, MOST_ANSWER).await?,
+            })
+        };
+        timeout(TIME, work).await.unwrap_or(Err(WebError::TooSlow))
     }
 }
 
@@ -432,7 +492,7 @@ pub(crate) mod tests {
         ip == IpAddr::from([127, 0, 0, 1])
     }
 
-    fn web(names: &[(&str, &[[u8; 4]])]) -> Web {
+    pub(crate) fn web(names: &[(&str, &[[u8; 4]])]) -> Web {
         let names = names.iter().map(|(name, addresses)| {
             let addresses = addresses.iter().map(|ip| IpAddr::from(*ip)).collect();
             ((*name).to_owned(), addresses)

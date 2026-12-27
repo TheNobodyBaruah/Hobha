@@ -1,5 +1,6 @@
 //! Storage traits, Postgres queries and migrations.
 
+mod added;
 mod documents;
 mod managed;
 mod postgres;
@@ -16,6 +17,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+pub use added::{
+    AddedTool, AddedTools, HttpMethod, HttpParameter, HttpSettings, McpServer, ParameterShape,
+    ServerWay, ToolFrom,
+};
 pub use documents::{
     Document, Documents, Meaning, MessagePiece, NewDocument, NewPiece, Outline, Piece, SearchIn,
     Unread,
@@ -267,6 +272,8 @@ pub enum StoreError {
     UnknownProvider,
     #[error("one of the tools does not exist")]
     UnknownTool,
+    #[error("another tool has this name")]
+    NameTaken,
     #[error("one of the documents does not exist")]
     UnknownDocument,
     /// HIST-05.

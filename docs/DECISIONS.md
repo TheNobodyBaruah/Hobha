@@ -2,6 +2,73 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: MCP servers and HTTP tools (M5.5)
+
+**The owner's decisions**
+
+- **An MCP server may be on this computer or in the home network,** if the user typed the address and confirmed it. HTTP
+  tools can only reach the internet (SEC-04).
+- **Added tools are allowed anew in each conversation,** as `write_file` is. Hobha cannot know what they do.
+- **A remote server is signed in to with a token,** which is in the keychain. Signing in through the browser comes later.
+- **HTTP tools can use GET and POST,** with one secret header.
+- **Only text reaches the agents.** If a server also sent a picture, the agent is told that it is missing.
+
+**MCP servers (TOOL-07)**
+
+- **`rmcp` is the new dependency,** the official package for MCP in Rust. It knows the newest protocol and the older ones,
+  and ends a program together with all that the program started. Only its client is used.
+- **A local server is a normal program with the rights of the user.** Hobha cannot lock it in, and says so. It is not given
+  Hobha's own environment, only the usual variables and those that the user entered for it.
+- **Approved is what the user saw:** the name, the description and the input of a tool. A mark (SHA-256) stands for them.
+  It is compared before a call, with a list that is at most a minute old. If it is another one, the tool stops until the
+  user has approved it again. A server could otherwise change the words later, and agents read them as instructions.
+- **Keys are replaced by `•••`** in everything that a server or a service says, in case it repeats them. Values shorter
+  than 6 letters are not, because they would stand in many other words.
+- **No redirects,** because a token could go along to another place.
+- **What is confirmed is the exact command.** The page sends back what it showed, and the backend compares. Another
+  program, argument, variable or value needs a new confirmation. A new name or a new token for the same address does not.
+  The backend also looks at this directly before every start.
+- **A key belongs to one address.** If the address changes, the token is deleted and has to be entered again.
+- **Tools are called `github_create_issue`** and not `mcp:github:create_issue`, because the services of models allow only
+  letters, digits, `_` and `-`. A name is made once and then stays, because grants point to it. No added tool can have
+  the name of one of Hobha's own, also not `bash`.
+- **The name of a deleted tool is never used again** (`0008_deleted_tools.sql`). A conversation remembers by name what
+  the user allowed, so another tool with this name would be allowed at once. If a server is deleted and added again, its
+  tools are called `github_create_issue_2`.
+- **A change, a delete or closing the app ends a server at once,** also if it is just starting or a tool still works.
+- **A proxy of the computer is used only for encrypted addresses.** It could read the token otherwise.
+- **The page shows letters that nobody can see** as `⟨200B⟩`. They could hide words from the user that a model reads.
+- **A tool that is switched off stops at once,** also if a conversation runs. New tools and new words reach a running
+  conversation when it is paused and continued.
+- **A server is started when it is needed, and ended after 10 minutes without a call.**
+
+**HTTP tools (TOOL-08)**
+
+- **An agent only fills in the parameters.** In the address they can stand in the path and after the `?`, never in the
+  host, and whatever they contain is written so that it has no meaning there (`/` becomes `%2F`). `..` is refused.
+- **A key needs an encrypted address.**
+
+**The page**
+
+- **The grid has a line for each tool and a column for each agent.** Before, it was the other way round. With added tools
+  it became so wide that the dangerous ones were out of sight.
+- **Each argument of a command stands in a box of its own,** so that it is clear what belongs together.
+- **The risk of added tools is explained once for each server,** and not for each tool.
+
+**What is saved**
+
+- **A tool that is switched off stays in the database,** because conversations point to it. A deleted one goes, and the
+  conversations stay.
+
+**Thinking and the reading limit (CTX-04, THK-04)**
+
+- **Thinking goes back to its model only if it leaves enough room for what tools give:** at most half of what is left.
+  OpenAI, Claude and Gemini want it back together with the whole call, and a call can hold a file that is longer than all
+  that the model may read. Without it, the agent is shown the short form of its call, and the model loses that one thought.
+- **This is decided once for each step, before it is first sent,** and only from the steps before it. Claude refuses
+  thinking if an earlier piece was taken away later, but not if it was never there. Google has a placeholder for a missing
+  one. The plan was to leave out the whole step. This way the agent still sees what it did.
+
 ## 2026-12-27: Searching, web pages and written files (M5.4)
 
 **The owner's decisions**
@@ -31,7 +98,8 @@ Newest first. Each entry says what was decided and why.
 - **An agent is shown only the start and the end of a long file that it wrote,** or of anything else long that it asks a
   tool for (CTX-04). A file can be longer than all that a small model may read. The tool, the events and the chat have
   all of it. Room for this is kept free, at most 1,000 tokens. Only the data that some services
-  want back unchanged is never shortened. If a service then says "too long", the results go, as before.
+  want back unchanged is never shortened (M5.5 changed this: it is left out if it is too long). If a service then says
+  "too long", the results go, as before.
 
 **Web pages (SEC-04)**
 

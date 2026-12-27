@@ -13,7 +13,7 @@ use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
 use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel};
-use hobha_tools::{Download, GetPage, Kind, WebError};
+use hobha_tools::{Ask, Download, GetPage, Kind, Reply, WebError};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -142,6 +142,7 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
     Options {
         store,
         saved: Arc::new(MemoryStore::default()),
+        added: Arc::new(MemoryStore::default()),
         secrets: Arc::new(Notebook::default()),
         clock: Arc::new(SystemClock),
         connect,
@@ -174,6 +175,17 @@ impl GetPage for PretendWeb {
             address: address.into(),
             kind: Kind::Html,
             bytes: page.into(),
+        })
+    }
+
+    /// A service that says what it was asked, also the key.
+    async fn ask(&self, request: Ask) -> Result<Reply, WebError> {
+        let body = request.body.map(|body| body.to_string());
+        let key = request.header.map(|(name, key)| format!("{name}: {key}"));
+        let words = format!("{} {body:?} {key:?}", request.address);
+        Ok(Reply {
+            status: 200,
+            bytes: words.into_bytes(),
         })
     }
 }

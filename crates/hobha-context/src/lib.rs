@@ -9,7 +9,7 @@ mod thread;
 
 pub use budget::{
     Budget, LEAST_LIMIT, USUAL_LIMIT, asking_size, may_ask, reading_limit, result_size,
-    room_for_result, shorten_result, size, tokens,
+    room_for_result, shorten_result, size, tokens, tool_size,
 };
 pub use prompt::{Files, Offer, Place, Prompt, build_prompt, fits_whole, has_room, system_prompt};
 pub use search::{Embedder, ModelProblem, SearchModel, merge};

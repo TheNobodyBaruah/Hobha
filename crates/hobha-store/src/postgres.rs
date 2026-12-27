@@ -1,5 +1,6 @@
 //! Conversations in Postgres.
 
+mod added;
 mod audit;
 mod documents;
 
@@ -364,7 +365,8 @@ impl EventStore for PgStore {
                 "INSERT INTO tools (id, kind, description, input_schema, dangerous)
                  VALUES ($1, 'builtin', $2, $3, $4)
                  ON CONFLICT (id) DO UPDATE SET description = excluded.description,
-                   input_schema = excluded.input_schema, dangerous = excluded.dangerous",
+                   input_schema = excluded.input_schema, dangerous = excluded.dangerous
+                 WHERE tools.kind = 'builtin'",
             )
             .bind(&tool.name)
             .bind(&tool.description)

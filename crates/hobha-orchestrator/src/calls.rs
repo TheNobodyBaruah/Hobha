@@ -6,7 +6,7 @@
 use std::pin::pin;
 use std::time::Duration;
 
-use hobha_context::{asking_size, result_size, room_for_result, shorten_result, tokens};
+use hobha_context::{asking_size, result_size, room_for_result, shorten_result};
 use hobha_domain::{
     AgentId, DecidedBy, EventPayload, GrantMode, Seq, SessionStatus, Source, WhyNoTools,
 };
@@ -85,11 +85,10 @@ impl Actor {
         turn: &mut Turn<'_>,
         reply: &mut Reply,
     ) -> Result<bool, Halt> {
-        let data = reply.data.as_ref().map(ToString::to_string);
         let calls = std::mem::take(&mut reply.calls);
         let budget = self.room.budget(turn.agent);
-        turn.used += asking_size(budget, &reply.text, &calls);
-        turn.used += data.map_or(0, |data| tokens(&data));
+        let data = reply.data.as_ref();
+        turn.used += asking_size(budget, turn.used, &reply.text, &calls, data);
         // Together, because a step without all of its calls could not be shown to the model again.
         let mut events = self.what_it_took(turn, reply);
         let mut seq = Seq(self.log.session.last_seq.0 + events.len() as u64);

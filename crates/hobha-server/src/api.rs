@@ -37,6 +37,7 @@ use crate::wire::{
     AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewSessionRequest, PickRequest,
     PromptPreview, SayRequest, SessionView, Update,
 };
+use crate::{http_tools, mcp};
 
 pub type App = State<Arc<Rooms>>;
 pub type Done = Result<StatusCode, Problem>;
@@ -61,6 +62,22 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         )
         .route("/api/search-model", get(read_model).post(get_model))
         .route("/api/tools", get(list_tools))
+        .route("/api/mcp-servers", get(mcp::list).post(mcp::add))
+        .route(
+            "/api/mcp-servers/{id}",
+            patch(mcp::change).delete(mcp::delete),
+        )
+        .route("/api/mcp-servers/{id}/confirm", post(mcp::confirm))
+        .route("/api/mcp-servers/{id}/look", post(mcp::look))
+        .route("/api/mcp-servers/{id}/tools", put(mcp::choose))
+        .route(
+            "/api/http-tools",
+            get(http_tools::list).post(http_tools::add),
+        )
+        .route(
+            "/api/http-tools/{name}",
+            patch(http_tools::change).delete(http_tools::delete),
+        )
         .route("/api/web-search", get(read_web_search).put(save_web_search))
         .route("/api/prompt-preview", post(preview))
         .route("/api/sessions", get(list_sessions).post(create_session))

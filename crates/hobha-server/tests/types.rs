@@ -35,6 +35,12 @@ fn prd_10_the_typescript_types_are_written() {
     WebSearchRequest::export_all(&config).unwrap();
     WebSearchView::export_all(&config).unwrap();
     ToolView::export_all(&config).unwrap();
+    McpServerView::export_all(&config).unwrap();
+    McpServerRequest::export_all(&config).unwrap();
+    ConfirmRequest::export_all(&config).unwrap();
+    McpToolsRequest::export_all(&config).unwrap();
+    HttpToolView::export_all(&config).unwrap();
+    HttpToolRequest::export_all(&config).unwrap();
     GrantRequest::export_all(&config).unwrap();
     ApprovalRequest::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();

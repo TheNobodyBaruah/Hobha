@@ -263,6 +263,7 @@ impl App {
                 keychain_limit: KEYCHAIN_LIMIT,
             }),
             saved: store.clone(),
+            added: store.clone(),
             documents: store.clone(),
             reader: Arc::new(Reader::new(tools.program.clone())),
             model: Arc::new(LocalModel::new(

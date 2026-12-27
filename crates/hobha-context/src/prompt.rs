@@ -75,7 +75,7 @@ pub fn has_room(setup: &NewSession, agent: AgentId, budget: Budget, tools: &[Too
 /// (THK-04). So this must not depend on anything but the events, and an event must always lead to the same
 /// lines. Where something does change, the earlier thinking is left out.
 ///
-/// In the middle of a turn, the steps with its tools come last, exactly as they were.
+/// In the middle of a turn, the steps with its tools come last. Each is shown in the same way every time.
 #[must_use]
 pub fn build_prompt(
     setup: &NewSession,
