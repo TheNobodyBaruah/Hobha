@@ -140,6 +140,7 @@ impl Session {
             | EventPayload::ToolApprovalDecided { .. }
             | EventPayload::ToolCallFinished { .. }
             | EventPayload::SummaryCreated { .. }
+            | EventPayload::MessagesLeftOut { .. }
             | EventPayload::UsageRecorded { .. }
             | EventPayload::TimeWarning { .. }
             | EventPayload::SpeakerPicked { .. }

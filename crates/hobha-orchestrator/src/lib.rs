@@ -8,13 +8,15 @@ mod actor;
 mod attempts;
 mod conversation;
 mod log;
+mod room;
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
 pub use conversation::{
-    Connect, Conversation, LIVE_UPDATES, Providers, checked, create, recover, recover_one,
+    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, checked, create, recover,
+    recover_one,
 };
 
 /// Tells the time. Tests use one they control.
@@ -63,6 +65,8 @@ pub enum Live {
     /// message will do. It is sent again every few seconds
     /// while that lasts, so a screen that is opened meanwhile learns it too.
     WaitingForUser,
+    /// The older part of the conversation has become too long, and a model writes a summary of it (CTX-03).
+    WritingSummary,
     /// Something could not be saved, so the conversation stopped working. What was saved is safe, and
     /// it can be continued after [`recover`].
     Halted { why: String },
@@ -90,12 +94,16 @@ pub enum Refused {
     /// The limit would already have been reached.
     #[error("that limit has already been reached. Choose a higher or later one")]
     LimitReached,
-    /// A cost limit would not count what this agent says (RUN-09).
+    /// A cost limit would not count what this model says (RUN-09).
     #[error(
         "the price of {model} is not known, so a cost limit would not work. Leave out the limit, or use a \
          model whose price Hobha knows"
     )]
-    PriceNotKnown { agent: AgentId, model: String },
+    PriceNotKnown {
+        /// `None` for the model that writes summaries.
+        agent: Option<AgentId>,
+        model: String,
+    },
     #[error("the cost of an earlier reply is not known, so a cost limit would not work")]
     CostNotKnown,
     #[error("{0}")]

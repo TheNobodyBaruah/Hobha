@@ -2,4 +2,8 @@
 import type { Avatar } from "./Avatar";
 import type { Thinking } from "./Thinking";
 
-export type SavedAgentRequest = { name: string, avatar: Avatar, system_prompt: string, provider: string | null, model: string, thinking: Thinking, };
+export type SavedAgentRequest = { name: string, avatar: Avatar, system_prompt: string, provider: string | null, model: string, thinking: Thinking, 
+/**
+ * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+ */
+reads_at_most: number | null, };

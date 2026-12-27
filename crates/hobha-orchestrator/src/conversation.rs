@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use hobha_context::{Place, reading_limit};
 use hobha_domain::{
     AgentId, Control, Role, SessionId, SessionStatus, Setting, SetupRefused, TimeLimit, UNFINISHED,
     check_agent_name, check_setup, interruption, model_name, one_line,
@@ -9,6 +10,7 @@ use hobha_domain::{
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewSession, StoreError};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use uuid::Uuid;
 
 use crate::actor::{Actor, Command, Request};
 use crate::log::Log;
@@ -23,6 +25,34 @@ pub type Providers = HashMap<AgentId, Arc<dyn ChatProvider>>;
 pub trait Connect: Send + Sync {
     /// An agent whose model cannot be reached is left out.
     async fn connect(&self, setup: &NewSession) -> Providers;
+
+    /// One of the saved providers, for the model that the user chose for summaries. `None` if it cannot be
+    /// reached.
+    async fn provider(&self, id: Uuid) -> Option<Arc<dyn ChatProvider>>;
+}
+
+/// The files of a conversation (CTX-01). A file that cannot be read now is left out.
+#[async_trait]
+pub trait Files: Send + Sync {
+    /// Everything in them, or `None` if that is more than about this many tokens.
+    async fn whole(&self, documents: &[Uuid], most: u64) -> Option<Vec<Place>>;
+
+    /// The places that fit best to `question`, the best first.
+    async fn find(&self, documents: &[Uuid], question: &str) -> Vec<Place>;
+}
+
+/// For conversations without files.
+pub struct NoFiles;
+
+#[async_trait]
+impl Files for NoFiles {
+    async fn whole(&self, _: &[Uuid], _: u64) -> Option<Vec<Place>> {
+        Some(Vec::new())
+    }
+
+    async fn find(&self, _: &[Uuid], _: &str) -> Vec<Place> {
+        Vec::new()
+    }
 }
 
 /// The same models every time.
@@ -30,6 +60,10 @@ pub trait Connect: Send + Sync {
 impl Connect for Providers {
     async fn connect(&self, _: &NewSession) -> Providers {
         self.clone()
+    }
+
+    async fn provider(&self, _: Uuid) -> Option<Arc<dyn ChatProvider>> {
+        None
     }
 }
 
@@ -66,6 +100,7 @@ fn cleaned(new: &NewSession) -> NewSession {
         agent.name = one_line(&agent.name);
         agent.model = model_name(&agent.model);
         agent.system_prompt = agent.system_prompt.replace('\0', "");
+        agent.reads_at_most = agent.reads_at_most.map(reading_limit);
     }
     new
 }
@@ -143,7 +178,7 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Opens a draft or a paused conversation. Nothing happens until `start` or `resume`.
+    /// Opens a draft or a paused conversation without files. Nothing happens until `start` or `resume`.
     pub async fn open(
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
@@ -151,7 +186,7 @@ impl Conversation {
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let (live, _) = broadcast::channel(LIVE_UPDATES);
-        Conversation::open_on(live, store, clock, connect, id).await
+        Conversation::open_on(live, store, clock, connect, Arc::new(NoFiles), id).await
     }
 
     /// Sends what happens to `live`, so that somebody can watch before the conversation is opened, and
@@ -161,6 +196,7 @@ impl Conversation {
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
         connect: Arc<dyn Connect>,
+        files: Arc<dyn Files>,
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let log = Log::read(store.clone(), clock, live.clone(), id).await?;
@@ -170,7 +206,7 @@ impl Conversation {
             SessionStatus::Ended => return Err(Refused::Over),
         }
         let (commands, inbox) = mpsc::channel(COMMANDS);
-        tokio::spawn(Actor::new(log, connect, inbox).run());
+        tokio::spawn(Actor::new(log, connect, files, inbox).run());
         Ok(Conversation {
             id,
             store,

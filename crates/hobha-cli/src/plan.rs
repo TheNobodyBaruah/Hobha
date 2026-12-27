@@ -118,6 +118,7 @@ impl Plan {
                 provider: None, // the file says how to reach it
                 model: agent.model.clone(),
                 thinking: agent.thinking,
+                reads_at_most: None,
             }
         });
         let usual = Settings::default();

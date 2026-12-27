@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::PgStore;
-use crate::{Document, Documents, Meaning, NewDocument, Piece, StoreError, Unread};
+use super::{PgStore, to_int};
+use crate::{Document, Documents, Meaning, NewDocument, Outline, Piece, StoreError, Unread};
 
 #[async_trait]
 impl Documents for PgStore {
@@ -173,6 +173,37 @@ impl Documents for PgStore {
         Ok(found)
     }
 
+    async fn outlines(&self, ids: &[Uuid]) -> Result<Vec<Outline>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT documents.id, title, octet_length(text)::bigint AS size,
+                    (SELECT max(page) FROM chunks WHERE document_id = documents.id) AS last_page
+             FROM unnest($1::uuid[]) WITH ORDINALITY AS wanted (id, place)
+               JOIN documents ON documents.id = wanted.id
+             ORDER BY place",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut outlines = Vec::with_capacity(rows.len());
+        for row in rows {
+            let last_page: Option<i32> = row.try_get("last_page")?;
+            let size: i64 = row.try_get("size")?;
+            outlines.push(Outline {
+                document: row.try_get("id")?,
+                title: row.try_get("title")?,
+                last_page: last_page.map(i32::cast_unsigned),
+                size: size.cast_unsigned(),
+            });
+        }
+        Ok(outlines)
+    }
+
+    async fn whole_text(&self, id: Uuid) -> Result<String, StoreError> {
+        let text = sqlx::query_scalar("SELECT text FROM documents WHERE id = $1").bind(id);
+        let text = text.fetch_optional(&self.pool).await?;
+        text.ok_or(StoreError::NotFound)
+    }
+
     async fn pieces(&self, ids: &[Uuid]) -> Result<Vec<Piece>, StoreError> {
         let rows = sqlx::query(
             "SELECT chunks.id, document_id, title, page, chunks.text
@@ -219,10 +250,6 @@ pub(super) async fn drop_unused(
     .execute(db)
     .await?;
     Ok(())
-}
-
-fn to_int(page: u32) -> i32 {
-    i32::try_from(page).unwrap_or(i32::MAX)
 }
 
 fn to_count(number: i64) -> u32 {

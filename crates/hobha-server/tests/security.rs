@@ -107,7 +107,7 @@ async fn sec_02_another_web_page_is_refused() {
         }
     }
     let settings = api.get("/api/settings").await;
-    let untouched = r#"{"user_name":null,"confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple"}"#;
+    let untouched = r#"{"user_name":null,"confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple","summary_model":null}"#;
     assert_eq!(settings.text().await.unwrap(), untouched);
 }
 

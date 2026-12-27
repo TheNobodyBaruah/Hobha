@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub use documents::{Document, Documents, Meaning, NewDocument, NewPiece, Piece, Unread};
+pub use documents::{Document, Documents, Meaning, NewDocument, NewPiece, Outline, Piece, Unread};
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
 pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
@@ -101,6 +101,15 @@ pub struct AppSettings {
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,
+    /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
+    pub summary_model: Option<ModelChoice>,
+}
+
+/// One model of a saved provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ModelChoice {
+    pub provider: Uuid,
+    pub model: String,
 }
 
 /// How the stage looks (STG-08).
@@ -155,6 +164,7 @@ impl Default for AppSettings {
             quality: Quality::default(),
             movement: Movement::default(),
             room: RoomTheme::default(),
+            summary_model: None,
         }
     }
 }
@@ -188,6 +198,8 @@ pub struct NewAgent {
     pub provider: Option<Uuid>,
     pub model: String,
     pub thinking: Thinking,
+    /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+    pub reads_at_most: Option<u32>,
 }
 
 impl NewSession {

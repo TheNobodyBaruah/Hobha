@@ -59,6 +59,7 @@ impl Screen {
                 "[Waiting for you. Write to someone with @Name, or choose who speaks with /next Name]"
                     .to_owned()
             }
+            Live::WritingSummary => "[A model sums up the older part...]".to_owned(),
             Live::Text { .. } | Live::Thought { .. } => return None,
         };
         Some(plain(&line))
@@ -89,6 +90,13 @@ impl Screen {
                 reason: Some(CancelReason::Failed(why)),
                 ..
             } => format!("[{} is skipped: {why}]", self.name(*agent)),
+            EventPayload::SummaryCreated { .. } => {
+                "[The older part was summed up for agents who cannot read all of it]".to_owned()
+            }
+            EventPayload::MessagesLeftOut { agent, why, .. } => format!(
+                "[{} goes on without the oldest messages, because there is no summary: {why}]",
+                self.name(*agent)
+            ),
             EventPayload::SessionPaused {
                 cost_unknown: true, ..
             } => "[Paused, because the cost of a reply is not known, and there is a cost limit]"
@@ -241,6 +249,7 @@ mod tests {
             to: None,
             replying_to: None,
             cut_off: false,
+            sources: Vec::new(),
         });
         let shown = screen().show(&trick).unwrap();
         assert_eq!(shown, "\nSam: Tea[2J]0;x31mCoffee\nनमस्ते 🍵\tyes");

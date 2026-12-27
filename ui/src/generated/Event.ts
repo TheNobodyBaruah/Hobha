@@ -8,6 +8,7 @@ import type { Seq } from "./Seq";
 import type { SessionId } from "./SessionId";
 import type { SessionKind } from "./SessionKind";
 import type { Setting } from "./Setting";
+import type { Source } from "./Source";
 import type { Thought } from "./Thought";
 import type { JsonValue } from "./serde_json/JsonValue";
 
@@ -35,11 +36,23 @@ to: AgentId | null,
 /**
  * The last event the speaker had read, when agents talk over each other (RUN-03).
  */
-replying_to: Seq | null, cut_off: boolean, } } | { "kind": "ThoughtRecorded", "payload": { agent: AgentId, turn: Seq, thought: Thought, } } | { "kind": "ToolCallRequested", "payload": { agent: AgentId, turn: Seq, tool: string, input: JsonValue, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, output: string, failed: boolean, } } | { "kind": "SummaryCreated", "payload": { 
+replying_to: Seq | null, cut_off: boolean, 
+/**
+ * The places in files that the text names. Empty in conversations from before M5.2.
+ */
+sources: Array<Source>, } } | { "kind": "ThoughtRecorded", "payload": { agent: AgentId, turn: Seq, thought: Thought, } } | { "kind": "ToolCallRequested", "payload": { agent: AgentId, turn: Seq, tool: string, input: JsonValue, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, output: string, failed: boolean, } } | { "kind": "SummaryCreated", "payload": { 
 /**
  * The last event the summary covers.
  */
-up_to: Seq, text: string, } } | { "kind": "UsageRecorded", "payload": { 
+up_to: Seq, text: string, } } | { "kind": "MessagesLeftOut", "payload": { agent: AgentId, 
+/**
+ * The last event that is left out.
+ */
+up_to: Seq, 
+/**
+ * For the user.
+ */
+why: string, } } | { "kind": "UsageRecorded", "payload": { 
 /**
  * `None` for work done for nobody in particular, such as a summary.
  */

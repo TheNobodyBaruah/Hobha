@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::StreamExt;
-use hobha_context::build_prompt;
+use hobha_context::{Files, Place, build_prompt, named_sources};
 use hobha_domain::{
     AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seq,
-    SessionStatus, Setting, Settings, SetupRefused, Thinking, Thought, TimeLimit, control,
+    SessionStatus, Setting, Settings, SetupRefused, Source, Thinking, Thought, TimeLimit, control,
     enough_speakers, interruption,
 };
 use hobha_llm::{ChatRequest, StopReason, Usage};
@@ -24,6 +24,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::attempts::{TurnItem, attempts};
 use crate::log::Log;
+use crate::room::Room;
 use crate::{Connect, Live, Providers, Refused};
 
 /// RUN-08: when agents are told to wrap up.
@@ -54,10 +55,12 @@ pub enum Request {
 }
 
 pub struct Actor {
-    log: Log,
+    pub(crate) log: Log,
     connect: Arc<dyn Connect>,
     /// How to reach every agent's model. Filled at each start and resume.
-    providers: Providers,
+    pub(crate) providers: Providers,
+    /// How much each model reads, and what there is to read.
+    pub(crate) room: Room,
     inbox: mpsc::Receiver<Command>,
     /// When the last warning said the conversation would end. `None` if there was none since it was
     /// opened, or since the limit changed.
@@ -72,7 +75,7 @@ pub struct Actor {
 }
 
 /// Why the actor stops working before the conversation has ended.
-enum Halt {
+pub(crate) enum Halt {
     /// Every `Conversation` is gone, or the app is closing.
     NobodyLeft,
     Store(StoreError),
@@ -99,6 +102,8 @@ struct Reply {
     thought: String,
     /// The provider showed only a summary of the thinking (THK-01).
     is_summary: bool,
+    /// The places in files that the model was given.
+    given: Vec<Source>,
     /// What the model needs back with this reply (THK-04).
     data: Option<Value>,
     usage: Vec<Usage>,
@@ -112,12 +117,18 @@ enum TurnEnd {
 }
 
 impl Actor {
-    pub fn new(log: Log, connect: Arc<dyn Connect>, inbox: mpsc::Receiver<Command>) -> Actor {
+    pub fn new(
+        log: Log,
+        connect: Arc<dyn Connect>,
+        files: Arc<dyn crate::Files>,
+        inbox: mpsc::Receiver<Command>,
+    ) -> Actor {
         Actor {
             announced_end: None,
             log,
             connect,
             providers: Providers::new(),
+            room: Room::new(files),
             inbox,
             pause_after_turn: false,
             stop_now: false,
@@ -194,7 +205,7 @@ impl Actor {
             return Ok(self.end(EndReason::BudgetLimit).await?);
         }
         match progress.next_speaker(&self.log.session) {
-            FloorDecision::Speak(agent) => self.take_turn(agent).await,
+            FloorDecision::Speak(agent) => self.get_ready(agent).await,
             FloorDecision::WaitForUser => {
                 self.log.send(Live::WaitingForUser);
                 self.wait().await
@@ -217,12 +228,43 @@ impl Actor {
         }
     }
 
-    async fn take_turn(&mut self, agent: AgentId) -> Result<(), Halt> {
+    /// Waits for something that has to be done before a turn. The user and the clock are still heard, and
+    /// nobody is speaking. `None` if the conversation does not go on, and then the work is dropped.
+    pub(crate) async fn wait_for<T>(
+        &mut self,
+        work: impl Future<Output = T>,
+    ) -> Result<Option<T>, Halt> {
+        let mut work = std::pin::pin!(work);
+        loop {
+            let time = self.next_look();
+            tokio::select! {
+                biased;
+                command = self.inbox.recv() => match command {
+                    None => return Err(Halt::NobodyLeft),
+                    Some(command) => self.handle(command, false).await?,
+                },
+                done = &mut work => return Ok(Some(done)),
+                () = sleep(time) => {
+                    self.look_at_the_time().await?;
+                }
+            }
+            if self.log.session.status != SessionStatus::Running {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// `found` are the places in files that fit to what was said last, if they are not read whole.
+    pub(crate) async fn take_turn(&mut self, agent: AgentId, found: &[Place]) -> Result<(), Halt> {
         let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
-        let request = self.request(agent);
+        let (request, given) = self.request(agent, found);
         // Starting and resuming made sure that every agent has a provider.
         let mut items = attempts(self.providers[&agent].clone(), request);
-        let mut reply = Reply::default();
+        let mut reply = Reply {
+            given,
+            ..Reply::default()
+        };
+        let mut was_too_long = false;
         let mut grace_ends: Option<Instant> = None;
 
         let end = loop {
@@ -244,6 +286,15 @@ impl Actor {
                 Next::GraceIsOver => break TurnEnd::CutOff,
                 Next::Item(Some(TurnItem::Finished(reason))) => break TurnEnd::Finished(reason),
                 Next::Item(Some(TurnItem::Failed(why))) => break TurnEnd::Failed(why),
+                // The service counts more than Hobha does. With half of it, it should fit (CTX-04).
+                Next::Item(Some(TurnItem::TooLong(_))) if !was_too_long => {
+                    was_too_long = true;
+                    self.room.read_less(agent);
+                    let request;
+                    (request, reply.given) = self.request(agent, found);
+                    items = attempts(self.providers[&agent].clone(), request);
+                }
+                Next::Item(Some(TurnItem::TooLong(why))) => break TurnEnd::Failed(why),
                 Next::Item(Some(item)) => self.hear(agent, turn, &mut reply, item),
                 Next::Item(None) => break TurnEnd::Failed("the model gave no answer".into()),
                 Next::LookAtTheTime => {
@@ -298,7 +349,7 @@ impl Actor {
                     why,
                 });
             }
-            TurnItem::Finished(_) | TurnItem::Failed(_) => {}
+            TurnItem::Finished(_) | TurnItem::Failed(_) | TurnItem::TooLong(_) => {}
         }
     }
 
@@ -325,18 +376,11 @@ impl Actor {
                 .await?;
         }
         for usage in reply.usage {
-            let usage = EventPayload::UsageRecorded {
-                agent: Some(agent),
-                model: self.model(agent),
-                input_tokens: usage.input_tokens,
-                cached_input_tokens: usage.cached_input_tokens,
-                stored_input_tokens: usage.stored_input_tokens,
-                output_tokens: usage.output_tokens,
-                cost_micros: usage.cost_micros,
-            };
-            self.log.record(usage).await?;
+            let model = self.model(agent);
+            self.record_usage(Some(agent), model, usage).await?;
         }
         let nothing_said = reply.text.trim().is_empty();
+        let sources = named_sources(&reply.text, &reply.given, &self.log.events);
         let cancelled = |reason| EventPayload::TurnCancelled {
             agent,
             turn,
@@ -358,11 +402,31 @@ impl Actor {
             TurnEnd::Failed(why) => cancelled(CancelReason::Failed(why)),
             TurnEnd::CutOff if nothing_said => cancelled(CancelReason::Stopped),
             TurnEnd::CutOff | TurnEnd::Finished(StopReason::TooLong | StopReason::Filtered) => {
-                message(Author::Agent(agent), reply.text, None, true)
+                message(Author::Agent(agent), reply.text, None, true, sources)
             }
-            TurnEnd::Finished(_) => message(Author::Agent(agent), reply.text, None, false),
+            TurnEnd::Finished(_) => message(Author::Agent(agent), reply.text, None, false, sources),
         };
         self.log.record(last).await?;
+        Ok(())
+    }
+
+    /// `agent` is `None` for a summary, which is for everyone.
+    pub(crate) async fn record_usage(
+        &mut self,
+        agent: Option<AgentId>,
+        model: String,
+        usage: Usage,
+    ) -> Result<(), StoreError> {
+        let usage = EventPayload::UsageRecorded {
+            agent,
+            model,
+            input_tokens: usage.input_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
+            stored_input_tokens: usage.stored_input_tokens,
+            output_tokens: usage.output_tokens,
+            cost_micros: usage.cost_micros,
+        };
+        self.log.record(usage).await?;
         Ok(())
     }
 
@@ -413,6 +477,8 @@ impl Actor {
                 if let Some(seat) = seats.find(|seat| !self.providers.contains_key(&seat.id)) {
                     return Err(Refused::NoProvider(seat.id));
                 }
+                self.room.forget_sizes();
+                self.choose_writer(&*self.connect.clone()).await?;
                 if self.log.progress.settings.cost_limit_micros.is_some() {
                     self.check_costs_are_known()?;
                 }
@@ -445,7 +511,7 @@ impl Actor {
         if let Some(agent) = to {
             self.check_can_speak(agent)?;
         }
-        let message = message(Author::User, text, to, false);
+        let message = message(Author::User, text, to, false, Vec::new());
         self.record_after_turn(message, in_turn).await
     }
 
@@ -527,10 +593,18 @@ impl Actor {
             let provider = self.providers.get(&agent.id);
             if provider.is_some_and(|provider| !provider.price_is_known(&agent.model)) {
                 return Err(Refused::PriceNotKnown {
-                    agent: agent.id,
+                    agent: Some(agent.id),
                     model: agent.model.clone(),
                 });
             }
+        }
+        if let Some((provider, model)) = &self.room.writer
+            && !provider.price_is_known(model)
+        {
+            return Err(Refused::PriceNotKnown {
+                agent: None,
+                model: model.clone(),
+            });
         }
         Ok(())
     }
@@ -634,13 +708,19 @@ impl Actor {
         }
     }
 
-    fn request(&self, agent: AgentId) -> ChatRequest {
+    fn request(&self, agent: AgentId, found: &[Place]) -> (ChatRequest, Vec<Source>) {
         let log = &self.log;
         let settings: &Settings = &log.progress.settings;
         let own = self.setup_of(agent).map(|agent| agent.thinking);
-        ChatRequest {
+        let budget = self.room.budget(agent);
+        let files = match self.files_for(budget) {
+            Files::Found(_) => Files::Found(found),
+            other => other,
+        };
+        let prompt = build_prompt(&log.setup, &log.session, &log.events, agent, budget, files);
+        let request = ChatRequest {
             model: self.model(agent),
-            messages: build_prompt(&log.setup, &log.session, &log.events, agent),
+            messages: prompt.messages,
             // Read again for each turn, so a change counts from the next one on (THK-05).
             thinking: match own.unwrap_or_default() {
                 _ if settings.thinking_off_all => hobha_llm::Thinking::Off,
@@ -653,27 +733,35 @@ impl Actor {
             // Thinking would count towards it, so a short limit could leave no answer. The prompt
             // asks for short turns instead.
             max_output_tokens: None,
-        }
+        };
+        (request, prompt.sources)
     }
 
-    fn model(&self, agent: AgentId) -> String {
+    pub(crate) fn model(&self, agent: AgentId) -> String {
         let setup = self.setup_of(agent);
         setup.map_or_else(String::new, |agent| agent.model.clone())
     }
 
-    fn setup_of(&self, agent: AgentId) -> Option<&NewAgent> {
+    pub(crate) fn setup_of(&self, agent: AgentId) -> Option<&NewAgent> {
         let mut agents = self.log.setup.agents.iter();
         agents.find(|other| other.id == agent)
     }
 }
 
-fn message(author: Author, text: String, to: Option<AgentId>, cut_off: bool) -> EventPayload {
+fn message(
+    author: Author,
+    text: String,
+    to: Option<AgentId>,
+    cut_off: bool,
+    sources: Vec<Source>,
+) -> EventPayload {
     EventPayload::MessageCommitted {
         author,
         text,
         to,
         replying_to: None,
         cut_off,
+        sources,
     }
 }
 

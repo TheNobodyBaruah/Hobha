@@ -21,7 +21,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
         // One reply can be several things here, such as its thinking and its message.
         match kept {
             Some(Value::Array(output)) => input.extend(output.iter().cloned()),
-            _ => input.push(json!({ "role": role, "content": message.text })),
+            _ => input.push(json!({ "role": role, "content": message.whole() })),
         }
     }
     let mut body = json!({

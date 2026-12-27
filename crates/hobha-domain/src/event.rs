@@ -67,6 +67,16 @@ pub enum Thought {
     ProviderData(Value),
 }
 
+/// A page of a file, or a whole file without pages, that an agent named as `[number]` (CTX-05). The number is
+/// the same for every agent and during the whole conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Source {
+    pub number: u32,
+    /// The name of the file.
+    pub name: String,
+    pub page: Option<u32>,
+}
+
 /// Why a turn ended without a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +136,9 @@ pub enum EventPayload {
         /// The last event the speaker had read, when agents talk over each other (RUN-03).
         replying_to: Option<Seq>,
         cut_off: bool,
+        /// The places in files that the text names. Empty in conversations from before M5.2.
+        #[serde(default)]
+        sources: Vec<Source>,
     },
     ThoughtRecorded {
         agent: AgentId,
@@ -153,6 +166,14 @@ pub enum EventPayload {
         /// The last event the summary covers.
         up_to: Seq,
         text: String,
+    },
+    /// No summary could be made, so this agent goes on without its oldest messages (CTX-04).
+    MessagesLeftOut {
+        agent: AgentId,
+        /// The last event that is left out.
+        up_to: Seq,
+        /// For the user.
+        why: String,
     },
     UsageRecorded {
         /// `None` for work done for nobody in particular, such as a summary.
@@ -214,6 +235,7 @@ impl EventPayload {
             | E::ToolCallRequested { .. }
             | E::ToolApprovalDecided { .. }
             | E::ToolCallFinished { .. }
+            | E::MessagesLeftOut { .. }
             | E::UsageRecorded { .. }
             | E::SpeakerPicked { .. }
             | E::SettingChanged(_) => Visibility::UserOnly,
@@ -231,6 +253,7 @@ impl EventPayload {
             | E::ToolCallRequested { agent, .. }
             | E::ToolApprovalDecided { agent, .. }
             | E::ToolCallFinished { agent, .. }
+            | E::MessagesLeftOut { agent, .. }
             | E::SpeakerPicked { agent }
             | E::MessageCommitted {
                 author: Author::Agent(agent),

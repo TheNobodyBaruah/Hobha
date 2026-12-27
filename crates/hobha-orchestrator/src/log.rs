@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SubsecRound, Utc};
 use hobha_domain::{Event, EventPayload, Progress, Seq, Session, SessionId, Visibility};
-use hobha_store::{EventStore, NewSession, StoreError};
+use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
 use tokio::sync::broadcast;
 
 use crate::{Clock, Live};
@@ -39,6 +39,10 @@ impl Log {
             session,
             progress,
         })
+    }
+
+    pub async fn app_settings(&self) -> Result<AppSettings, StoreError> {
+        self.store.app_settings().await
     }
 
     /// Saves what happened, and only then changes the state and tells the screen.

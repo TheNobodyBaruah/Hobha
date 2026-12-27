@@ -176,7 +176,7 @@ async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     ] {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
-            "room": room,
+            "room": room, "summary_model": null,
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
         let answer = request.send().await.unwrap();
@@ -201,6 +201,17 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
     assert_eq!(choices.user_name.as_deref(), Some("Asha"));
     assert!(!choices.confirm_stop);
+    assert_eq!(choices.summary_model, None);
+    // CTX-03.
+    let provider = uuid::Uuid::new_v4();
+    all["summary_model"] = json!({ "provider": provider, "model": " \"small\" " });
+    save(&all).await.unwrap();
+    let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
+    assert_eq!(choices.summary_model.unwrap().model, "small");
+    all["summary_model"]["model"] = json!(" ");
+    save(&all).await.unwrap();
+    let choices: AppChoices = api.get("/api/settings").await.json().await.unwrap();
+    assert_eq!(choices.summary_model, None);
     // Leaving one out would change it without anybody noticing.
     all["user_name"] = json!("Mina");
     for name in ["confirm_stop", "look", "quality", "movement", "room"] {

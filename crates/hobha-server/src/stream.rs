@@ -113,6 +113,12 @@ impl Follower {
                     self.ready.push_back(Update::WaitingForUser);
                 }
             }
+            // Only while that goes on. An event that comes later says that it is over.
+            Live::WritingSummary => {
+                if self.live.is_empty() {
+                    self.ready.push_back(Update::WritingSummary);
+                }
+            }
             Live::Halted { .. } => self.ready.push_back(Update::Halted), // the reason is technical
         }
         Ok(())

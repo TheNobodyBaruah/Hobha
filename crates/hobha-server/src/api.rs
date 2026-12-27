@@ -14,10 +14,10 @@ use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
 use hobha_domain::{
     AgentId, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting,
-    one_line,
+    model_name, one_line,
 };
 use hobha_orchestrator::{checked, create};
-use hobha_store::{Found, NewAgent, NewSession, Search, StoreError};
+use hobha_store::{Found, ModelChoice, NewAgent, NewSession, Search, StoreError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -91,6 +91,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         quality: settings.quality,
         movement: settings.movement,
         room: settings.room,
+        summary_model: settings.summary_model,
     }))
 }
 
@@ -103,6 +104,10 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     settings.quality = choices.quality;
     settings.movement = choices.movement;
     settings.room = choices.room;
+    settings.summary_model = choices.summary_model.and_then(|choice| {
+        let model = model_name(&choice.model);
+        (!model.is_empty()).then_some(ModelChoice { model, ..choice })
+    });
     rooms.store.save_app_settings(&settings).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -130,6 +135,7 @@ async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSess
         provider: agent.provider,
         model: agent.model,
         thinking: agent.thinking,
+        reads_at_most: agent.reads_at_most,
     });
     Ok(NewSession {
         id: SessionId(Uuid::new_v4()),

@@ -22,6 +22,7 @@ pub fn draft(speakers: usize) -> NewSession {
         provider: None,
         model: "mock".into(),
         thinking: Thinking::Usual,
+        reads_at_most: (n == 0).then_some(5_000),
     });
     NewSession {
         id: SessionId(Uuid::new_v4()),
@@ -61,5 +62,6 @@ pub fn message(author: Author, text: &str) -> EventPayload {
         to: None,
         replying_to: None,
         cut_off: false,
+        sources: Vec::new(),
     }
 }

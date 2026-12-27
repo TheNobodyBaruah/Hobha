@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use hobha_domain::*;
 use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
+use hobha_llm::ChatProvider;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
 use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError};
@@ -14,6 +15,7 @@ use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 pub const WINDOW: &str = "tauri://localhost";
 
@@ -36,6 +38,10 @@ impl Connect for Mocks {
             }
         }
         providers
+    }
+
+    async fn provider(&self, _: Uuid) -> Option<Arc<dyn ChatProvider>> {
+        None
     }
 }
 

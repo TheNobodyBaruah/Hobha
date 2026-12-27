@@ -36,7 +36,7 @@ pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Valu
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
         };
-        json!({ "role": role, "content": message.text })
+        json!({ "role": role, "content": message.whole() })
     });
     let mut body = json!({
         "model": request.model,

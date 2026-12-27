@@ -148,6 +148,7 @@ impl Progress {
             | EventPayload::ToolApprovalDecided { .. }
             | EventPayload::ToolCallFinished { .. }
             | EventPayload::SummaryCreated { .. }
+            | EventPayload::MessagesLeftOut { .. }
             | EventPayload::ShotFired { .. } => {}
         }
         self.last_event = Some(event.at);

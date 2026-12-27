@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use hobha_context::reading_limit;
 use hobha_domain::{Thinking, check_agent_name, model_name, one_line};
 use hobha_llm::{Provider, ProviderError, Thinking as Choice, base_address};
 use hobha_store::{SavedAgent, SavedProvider, Secrets, StoreError};
@@ -151,6 +152,7 @@ fn read_agent(id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Proble
         provider: request.provider,
         model: model_name(&request.model),
         thinking: request.thinking,
+        reads_at_most: request.reads_at_most.map(reading_limit),
     })
 }
 

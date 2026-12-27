@@ -38,6 +38,8 @@ pub enum TurnItem {
     /// Always the last item, as is `Failed`.
     Finished(StopReason),
     Failed(String),
+    /// The model cannot read this much. Also the last item.
+    TooLong(String),
 }
 
 /// Dropping the stream cancels the request, or the wait before the next one.
@@ -76,6 +78,10 @@ pub fn attempts(
                 }
             };
             drop(reply);
+            if let ProviderError::TooLong(_) = error {
+                yield TurnItem::TooLong(error.to_string());
+                return;
+            }
             if matches!(error, ProviderError::Silent(_)) {
                 silences += 1;
             }

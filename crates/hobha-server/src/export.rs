@@ -1,7 +1,7 @@
 //! A whole conversation as one file (HIST-07).
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use hobha_domain::{Author, CancelReason, Event, EventPayload, SessionId, Visibility};
+use hobha_domain::{Author, CancelReason, Event, EventPayload, SessionId, Source, Visibility};
 use hobha_store::StoreError;
 use serde::Serialize;
 use uuid::Uuid;
@@ -61,6 +61,8 @@ struct Message {
     to: Option<String>,
     text: String,
     cut_off: bool,
+    /// What `[1]` in the text means.
+    sources: Vec<Source>,
 }
 
 pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
@@ -72,6 +74,9 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
         if let EventPayload::TurnCancelled { reason, .. } = &mut event.payload
             && let Some(CancelReason::Failed(why)) = reason
         {
+            *why = "The model did not answer.".into();
+        }
+        if let EventPayload::MessagesLeftOut { why, .. } = &mut event.payload {
             *why = "The model did not answer.".into();
         }
     }
@@ -148,6 +153,7 @@ fn messages(conversation: &SessionView, events: &[Event]) -> Vec<Message> {
             text,
             to,
             cut_off,
+            sources,
             ..
         } => Some(Message {
             at: event.at,
@@ -155,6 +161,7 @@ fn messages(conversation: &SessionView, events: &[Event]) -> Vec<Message> {
             to: to.map(|agent| name(Author::Agent(agent))),
             text: text.clone(),
             cut_off: *cut_off,
+            sources: sources.clone(),
         }),
         _ => None,
     });

@@ -85,10 +85,15 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 to: None,
                 replying_to: Some(Seq(4)),
                 cut_off: true,
+                sources: vec![Source {
+                    number: 3,
+                    name: "tea.pdf".into(),
+                    page: Some(2),
+                }],
             },
             json!({ "kind": "MessageCommitted", "payload": {
                 "author": { "agent": id }, "text": "Hello", "to": null, "replying_to": 4,
-                "cut_off": true } }),
+                "cut_off": true, "sources": [{ "number": 3, "name": "tea.pdf", "page": 2 }] } }),
             Public,
         ),
         (
@@ -98,10 +103,11 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 to: Some(a),
                 replying_to: None,
                 cut_off: false,
+                sources: Vec::new(),
             },
             json!({ "kind": "MessageCommitted", "payload": {
                 "author": "user", "text": "Hello", "to": id, "replying_to": null,
-                "cut_off": false } }),
+                "cut_off": false, "sources": [] } }),
             Public,
         ),
         (
@@ -198,6 +204,16 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             UserOnly,
         ),
         (
+            E::MessagesLeftOut {
+                agent: a,
+                up_to: Seq(9),
+                why: "no answer".into(),
+            },
+            json!({ "kind": "MessagesLeftOut", "payload": {
+                "agent": id, "up_to": 9, "why": "no answer" } }),
+            UserOnly,
+        ),
+        (
             E::SpeakerPicked { agent: a },
             json!({ "kind": "SpeakerPicked", "payload": { "agent": id } }),
             UserOnly,
@@ -215,14 +231,14 @@ fn prd_5_3_events_are_stored_and_read_back_exactly() {
 }
 
 #[test]
-fn prd_5_3_the_test_above_covers_all_19_kinds() {
+fn prd_5_3_the_test_above_covers_all_20_kinds() {
     let mut kinds: Vec<String> = stored()
         .iter()
         .map(|(_, json, _)| json["kind"].as_str().unwrap().to_owned())
         .collect();
     kinds.sort();
     kinds.dedup();
-    assert_eq!(kinds.len(), 19);
+    assert_eq!(kinds.len(), 20);
 }
 
 #[test]
@@ -283,6 +299,7 @@ fn prd_5_3_the_event_names_its_agent() {
         to: Some(agent(1)),
         replying_to: None,
         cut_off: false,
+        sources: Vec::new(),
     };
     assert_eq!(from_user.agent(), None);
 }

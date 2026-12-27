@@ -15,7 +15,7 @@ mod status;
 
 pub use avatar::Avatar;
 pub use event::{
-    Author, CancelReason, EndReason, Event, EventPayload, Participant, Thought, Visibility,
+    Author, CancelReason, EndReason, Event, EventPayload, Participant, Source, Thought, Visibility,
 };
 pub use ids::{AgentId, Seq, SessionId};
 pub use progress::{FloorDecision, Progress, interruption};

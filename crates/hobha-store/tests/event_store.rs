@@ -58,6 +58,7 @@ on_both_stores! {
     conv_03_a_file_is_saved_once_and_goes_with_its_last_conversation
     conv_03_documents_that_nobody_uses_are_dropped
     conv_03_a_missing_document_is_refused
+    ctx_01_a_document_says_how_long_it_is_and_gives_its_whole_text
     ctx_01_pieces_are_read_by_the_model_once
     ctx_02_words_find_pieces_of_these_documents_only
     ctx_02_meaning_compares_pieces_of_one_model
@@ -358,6 +359,7 @@ fn stg_07_stg_08_stg_10_ui_07_older_settings_get_the_usual_stage() {
     assert_eq!(old.quality, Quality::High);
     assert_eq!(old.movement, Movement::System);
     assert_eq!(old.room, RoomTheme::Simple);
+    assert_eq!(old.summary_model, None);
 }
 
 async fn the_users_choices_are_kept(store: Store) {
@@ -370,6 +372,10 @@ async fn the_users_choices_are_kept(store: Store) {
             quality: Quality::Low,
             movement: Movement::Less,
             room: RoomTheme::Horror,
+            summary_model: Some(ModelChoice {
+                provider: uuid::Uuid::from_u128(5),
+                model: "small".into(),
+            }),
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);
@@ -563,6 +569,7 @@ fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
         provider,
         model: "some/model".into(),
         thinking: Thinking::Low,
+        reads_at_most: Some(9_000),
     }
 }
 
@@ -621,6 +628,7 @@ async fn prd_8_saved_agents_can_be_changed_and_deleted(store: Store) {
         provider: Some(ollama.id),
         model: "other".into(),
         thinking: Thinking::Usual,
+        reads_at_most: None,
     };
     store.change_agent(&sam).await.unwrap();
     assert_eq!(store.agents().await.unwrap(), [sam.clone(), riya.clone()]);
@@ -859,4 +867,40 @@ async fn a_server_that_never_answers_is_given_up_on() {
     let started = std::time::Instant::now();
     assert!(PgStore::open(&url).await.is_err());
     assert!(started.elapsed().as_secs() < 10);
+}
+
+async fn ctx_01_a_document_says_how_long_it_is_and_gives_its_whole_text(store: Store) {
+    let document = |name: &str, pages: &[Option<u32>], text: &str| NewDocument {
+        id: uuid::Uuid::new_v4(),
+        title: name.into(),
+        source: name.into(),
+        sha256: name.into(),
+        text: text.into(),
+        pieces: pages
+            .iter()
+            .map(|page| NewPiece {
+                page: *page,
+                text: "Tea.".into(),
+            })
+            .collect(),
+    };
+    let pages = document("a.pdf", &[Some(1), Some(3)], "One.\u{c}\u{c}Three.");
+    let none = document("b.txt", &[None], "চাহ");
+    store.add_document(&pages).await.unwrap();
+    store.add_document(&none).await.unwrap();
+    let missing = uuid::Uuid::new_v4();
+    let outlines = store.outlines(&[none.id, missing, pages.id]).await.unwrap();
+    let outline = |of: &NewDocument, last_page, size| Outline {
+        document: of.id,
+        title: of.title.clone(),
+        last_page,
+        size,
+    };
+    assert_eq!(
+        outlines,
+        [outline(&none, None, 9), outline(&pages, Some(3), 12)]
+    );
+    assert_eq!(store.whole_text(pages.id).await.unwrap(), pages.text);
+    let gone = store.whole_text(missing).await;
+    assert!(matches!(gone, Err(StoreError::NotFound)));
 }
