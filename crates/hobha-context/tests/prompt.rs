@@ -1,137 +1,11 @@
 //! What each agent is shown (LLM-03, AGT-05, THK-03, SEC-03).
 
-use chrono::DateTime;
-use hobha_context::build_prompt;
+mod common;
+
+use common::*;
 use hobha_domain::*;
 use hobha_llm::{ChatMessage, ChatRole};
-use hobha_store::{NewAgent, NewSession};
 use serde_json::json;
-use uuid::Uuid;
-
-const SAM: AgentId = AgentId(Uuid::from_u128(1));
-const RIYA: AgentId = AgentId(Uuid::from_u128(2));
-const TOM: AgentId = AgentId(Uuid::from_u128(3));
-
-/// How every prompt for Sam ends.
-const YOUR_TURN: &str = "[It is your turn, Sam. Two or three sentences.]";
-
-struct Table {
-    setup: NewSession,
-    session: Session,
-    events: Vec<Event>,
-}
-
-impl Table {
-    fn new() -> Table {
-        let agents = [
-            (SAM, "Sam", Avatar::Emberling),
-            (RIYA, "Riya", Avatar::Dewdrop),
-            (TOM, "Tom", Avatar::Starlet),
-        ];
-        let agents = agents.map(|(id, name, avatar)| NewAgent {
-            id,
-            role: Role::Speaker,
-            name: name.into(),
-            avatar,
-            system_prompt: format!("  You are {name}'s biggest fan.\n"),
-            provider: None,
-            model: "mock".into(),
-            thinking: Thinking::Usual,
-        });
-        let setup = NewSession {
-            id: SessionId(Uuid::from_u128(100)),
-            kind: SessionKind::Conversation,
-            parent: None,
-            topic: "Tea or coffee?".into(),
-            terms: "Be kind.".into(),
-            user_name: None,
-            settings: Settings::default(),
-            agents: agents.into(),
-            documents: Vec::new(),
-            at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
-        };
-        let events = vec![setup.first_event()];
-        let mut table = Table {
-            session: Session::replay(&events).unwrap(),
-            setup,
-            events,
-        };
-        table.add(EventPayload::SessionStarted {});
-        table
-    }
-
-    fn add(&mut self, payload: EventPayload) {
-        let event = Event {
-            session: self.setup.id,
-            seq: self.session.last_seq.next(),
-            at: self.setup.at,
-            payload,
-        };
-        self.session.apply(&event).unwrap();
-        self.events.push(event);
-    }
-
-    fn says(&mut self, author: Author, to: Option<AgentId>, text: &str) {
-        self.add(EventPayload::MessageCommitted {
-            author,
-            text: text.into(),
-            to,
-            replying_to: None,
-            cut_off: false,
-        });
-    }
-
-    fn prompt(&self, agent: AgentId) -> Vec<ChatMessage> {
-        build_prompt(&self.setup, &self.session, &self.events, agent)
-    }
-
-    /// Everything the agent is shown, as one text, and also what is sent back to its model.
-    fn all_text(&self, agent: AgentId) -> String {
-        let prompt = self.prompt(agent).into_iter();
-        let texts: Vec<_> = prompt
-            .map(|message| match message.reasoning {
-                Some(data) => format!("{}\n{data}", message.text),
-                None => message.text,
-            })
-            .collect();
-        texts.join("\n")
-    }
-
-    fn starts(&mut self, agent: AgentId) {
-        self.add(EventPayload::TurnStarted { agent });
-    }
-
-    fn changes(&mut self, setting: Setting) {
-        self.add(EventPayload::SettingChanged(setting));
-    }
-
-    fn thinks(&mut self, agent: AgentId, thought: Thought) {
-        let turn = self.session.last_seq;
-        self.add(EventPayload::ThoughtRecorded {
-            agent,
-            turn,
-            thought,
-        });
-    }
-
-    /// A turn of Sam's, with what happens while his model answers. Checks that whatever his model had been
-    /// sent stays as it was, with its answer after it.
-    fn sam_says(&mut self, text: &str, meanwhile: Vec<EventPayload>) {
-        self.starts(SAM);
-        let mut expected = self.prompt(SAM);
-        for payload in meanwhile {
-            self.add(payload);
-        }
-        let data = json!({ "signature": text });
-        self.thinks(SAM, Thought::ProviderData(data.clone()));
-        self.says(Author::Agent(SAM), None, text);
-        expected.push(ChatMessage {
-            reasoning: Some(data),
-            ..ChatMessage::new(ChatRole::Assistant, text)
-        });
-        assert_eq!(self.prompt(SAM)[..expected.len()], expected);
-    }
-}
 
 fn roles(prompt: &[ChatMessage]) -> Vec<ChatRole> {
     prompt.iter().map(|message| message.role).collect()
@@ -386,4 +260,21 @@ fn thk_04_a_failed_turn_leaves_nothing_in_the_prompt() {
     assert_eq!(text.matches(YOUR_TURN).count(), 2);
     table.sam_says("Still tea.", vec![]);
     assert!(!table.all_text(SAM).contains("LOST"));
+}
+
+/// Before each turn, the search looks for the topic and for what was said last (CTX-01).
+#[test]
+fn ctx_01_the_search_follows_the_talk() {
+    let mut table = Table::new();
+    let question = |table: &Table| hobha_context::search_question(&table.setup, &table.events);
+    assert_eq!(question(&table), "Tea or coffee?");
+    for text in ["One.", "Two.", "Three."] {
+        table.says(Author::Agent(RIYA), None, text);
+    }
+    table.says(Author::User, None, &"চা".repeat(900));
+    let long = "চা".repeat(250); // 500 letters, and never half of one
+    assert_eq!(
+        question(&table),
+        format!("Tea or coffee?\n{long}\nThree.\nTwo.")
+    );
 }

@@ -7,6 +7,7 @@ import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
+import type { Source } from './generated/Source'
 import type { Update } from './generated/Update'
 import { Replay } from './replay.svelte'
 import type { Kept } from './stage/view'
@@ -20,6 +21,10 @@ export interface Line {
   text: string
   to: AgentId | null
   cutOff: boolean
+  /** The places in files that it names (CTX-05). */
+  sources: Source[]
+  /** What can be opened below a small line, such as a summary (CTX-03). */
+  more: string
 }
 
 /** What an agent thought in one turn (THK-02). */
@@ -72,6 +77,8 @@ export class Talk {
   thoughts = $state<TurnThought[]>([])
   /** Nobody speaks until the user writes or picks someone. */
   waiting = $state(false)
+  /** A model writes a summary, and nobody speaks meanwhile (CTX-03). */
+  summing = $state(false)
   /** Pause was pressed, and the turn is still going on (RUN-05). */
   pausing = $state(false)
   stopping = $state(false)
@@ -310,6 +317,7 @@ export class Talk {
     this.turn = null
     this.thoughts = []
     this.waiting = false
+    this.summing = false
     this.later = []
     this.laterPicks = []
     this.tokens = 0
@@ -425,6 +433,10 @@ export class Talk {
         return
       case 'waiting_for_user':
         this.waiting = true
+        this.summing = false
+        return
+      case 'writing_summary':
+        this.summing = true
         return
       case 'halted':
         this.turn = null
@@ -438,8 +450,10 @@ export class Talk {
   }
 
   #happened(event: Event) {
-    const note = (text: string) =>
-      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false })
+    const note = (text: string, more = '') =>
+      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false, sources: [], more })
+    // The user can say or change something while the summary is being written.
+    if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning'].includes(event.kind)) this.summing = false
     switch (event.kind) {
       case 'TurnStarted':
         this.#turns += 1
@@ -462,20 +476,28 @@ export class Talk {
         return
       }
       case 'MessageCommitted': {
-        const { author, text, to, cut_off } = event.payload
+        const { author, text, to, cut_off, sources } = event.payload
         if (author === 'user') this.#saidAlready(text)
         else {
           this.#thought('not_available', '') // unless there is one
           this.turn = null
           this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
         }
-        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off })
+        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, more: '' })
         return
       }
       case 'TurnCancelled': {
         this.turn = null
         const { agent, reason } = event.payload
         if (typeof reason === 'object' && reason) note(`${this.name({ agent })} could not answer: ${reason.failed}`)
+        return
+      }
+      case 'SummaryCreated':
+        note('The messages before this were summed up, for agents that cannot read all of them.', event.payload.text)
+        return
+      case 'MessagesLeftOut': {
+        const { agent, why } = event.payload
+        note(`${this.name({ agent })} goes on without the oldest messages, because there is no summary: ${why}`)
         return
       }
       case 'SpeakerPicked':

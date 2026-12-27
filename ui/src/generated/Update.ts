@@ -10,4 +10,4 @@ export type Update = { "type": "event", event: Event, } | { "type": "text", agen
 /**
  * It only waits for its provider's rate limit, so nothing is wrong (RUN-11).
  */
-rate_limit: boolean, why: string, } | { "type": "waiting_for_user" } | { "type": "gap" } | { "type": "halted" };
+rate_limit: boolean, why: string, } | { "type": "waiting_for_user" } | { "type": "writing_summary" } | { "type": "gap" } | { "type": "halted" };

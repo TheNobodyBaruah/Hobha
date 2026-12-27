@@ -164,7 +164,8 @@ impl From<Refused> for Problem {
             Refused::Halted => Reason::Halted,
         };
         let agent = match refused {
-            Refused::NoProvider(agent) | Refused::PriceNotKnown { agent, .. } => Some(agent),
+            Refused::NoProvider(agent) => Some(agent),
+            Refused::PriceNotKnown { agent, .. } => agent,
             _ => None,
         };
         Problem {

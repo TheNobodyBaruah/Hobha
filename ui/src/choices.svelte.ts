@@ -18,6 +18,7 @@ export class Choices {
     quality: 'high',
     movement: 'system',
     room: 'simple',
+    summary_model: null,
   })
   /** The 3D room could not be opened. This is not saved, because it may work the next time. */
   broken = $state(false)

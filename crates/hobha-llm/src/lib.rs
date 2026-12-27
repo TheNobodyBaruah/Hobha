@@ -11,17 +11,20 @@ mod provider;
 mod reader;
 mod responses;
 mod service;
+mod sizes;
 mod sse;
 mod thinking;
 
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::Value;
 
 pub use key::ApiKey;
 pub use provider::{Provider, base_address};
 pub use service::Service;
+pub use sizes::Window;
 pub use thinking::{ModelAbilities, Thinking, ThinkingSupport};
 
 /// A service that runs chat models.
@@ -32,6 +35,13 @@ pub trait ChatProvider: Send + Sync {
 
     /// Will the cost of this model's replies be known (RUN-09)?
     fn price_is_known(&self, model: &str) -> bool;
+
+    /// What a reply costs that uses this much, in millionths of a US dollar. `None` if it is not known.
+    fn cost_of(&self, model: &str, usage: &Usage) -> Option<u64>;
+
+    /// How much the model can hold now. On this computer the model may have to be loaded for that, so it can
+    /// take as long as the start of a reply.
+    fn window<'a>(&'a self, model: &'a str) -> BoxFuture<'a, Window>;
 }
 
 pub type ReplyStream = BoxStream<'static, Result<StreamItem, ProviderError>>;
@@ -50,6 +60,9 @@ pub struct ChatRequest {
 pub struct ChatMessage {
     pub role: ChatRole,
     pub text: String,
+    /// More text, which comes after `text`. It is kept apart where later requests repeat only what is before
+    /// it, so that a service can reuse its work on that (CTX-06).
+    pub apart: Option<String>,
     /// What came with this message as `StreamItem::ReasoningData`, unchanged. It is then sent in place of
     /// `text`, but only to the model that it came from (THK-04).
     pub reasoning: Option<Value>,
@@ -61,7 +74,18 @@ impl ChatMessage {
         ChatMessage {
             role,
             text: text.into(),
+            apart: None,
             reasoning: None,
+        }
+    }
+
+    /// Everything it says.
+    #[must_use]
+    pub fn whole(&self) -> String {
+        match &self.apart {
+            None => self.text.clone(),
+            Some(apart) if self.text.is_empty() => apart.clone(),
+            Some(apart) => format!("{}\n\n{apart}", self.text),
         }
     }
 }
@@ -136,6 +160,9 @@ pub enum ProviderError {
     NotFound(String),
     #[error("the provider refused the request ({status}): {message}")]
     Refused { status: u16, message: String },
+    /// The model cannot read this much. A shorter request may work.
+    #[error("the conversation is too long for this model: {0}")]
+    TooLong(String),
     #[error("the provider cannot be reached: {0}")]
     Unavailable(String),
     #[error("the provider is too busy or has a problem ({0})")]
@@ -163,6 +190,7 @@ impl ProviderError {
             | ProviderError::KeyRefused
             | ProviderError::NoCredit(_)
             | ProviderError::NotFound(_)
+            | ProviderError::TooLong(_)
             | ProviderError::Refused { .. } => false,
         }
     }

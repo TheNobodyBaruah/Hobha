@@ -420,13 +420,14 @@ async fn agt_01_saved_agents_can_be_used_again() {
     let desk = Desk::new().await;
     let provider = desk.add("http://127.0.0.1:1/v1", None).await;
     let mut agent = json!({ "name": " Sam\n", "avatar": "voltkit", "system_prompt": "You are Sam.\n",
-        "provider": provider.id, "model": " \"some/model\" ", "thinking": "off" });
+        "provider": provider.id, "model": " \"some/model\" ", "thinking": "off", "reads_at_most": 5 });
     let response = desk.api.post("/api/agents", agent.clone()).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let saved: Value = response.json().await.unwrap();
     assert_eq!(saved["name"], "Sam");
     assert_eq!(saved["model"], "some/model");
     assert_eq!(saved["thinking"], "off");
+    assert_eq!(saved["reads_at_most"], 2_000, "CTX-04: less makes no sense");
     assert_eq!(
         saved["system_prompt"], "You are Sam.\n",
         "AGT-05: never rewritten"

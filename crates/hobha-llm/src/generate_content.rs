@@ -12,7 +12,7 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut contents = Vec::new();
     for (message, kept) in with_kept(request, Service::Gemini, plan) {
-        let own = json!([{ "text": message.text }]);
+        let own = json!([{ "text": message.whole() }]);
         let role = match message.role {
             ChatRole::System => {
                 system.push(json!({ "text": message.text }));

@@ -39,6 +39,9 @@ pub(crate) fn problem(kind: &str, error: &Value) -> ProviderError {
     if no_credit(error) {
         return ProviderError::NoCredit(message);
     }
+    if is_too_long(&error.to_string()) {
+        return ProviderError::TooLong(message);
+    }
     match kind {
         "rate_limit_error" | "rate_limit_exceeded" | "slow_down" | "RESOURCE_EXHAUSTED" => {
             ProviderError::RateLimited {
@@ -75,6 +78,21 @@ pub(crate) fn no_credit(error: &Value) -> bool {
         known.contains(&word) || word.ends_with("_spend_limit_exceeded")
     };
     error["code"] == 402 || words.any(is_about_money)
+}
+
+/// Does an error say that the model was given too much to read? Every service has its own words for it.
+pub(crate) fn is_too_long(error: &str) -> bool {
+    let error = error.to_lowercase();
+    let words = [
+        "context_length_exceeded",       // OpenAI
+        "prompt is too long",            // Anthropic
+        "input token count",             // Google
+        "maximum context length",        // DeepSeek, NVIDIA, OpenRouter and most others
+        "exceeds the context window",    // OpenAI in words
+        "exceeds the available context", // llama.cpp
+        "context window exceeds limit",  // MiniMax
+    ];
+    words.iter().any(|words| error.contains(words))
 }
 
 /// How long to wait, if the error itself says so. Google writes it like `"34.5s"`.

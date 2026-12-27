@@ -88,6 +88,7 @@ impl Rooms {
             self.store.clone(),
             self.clock.clone(),
             self.connect.clone(),
+            self.library.clone(),
             id,
         );
         let opened = opened.await?;
@@ -221,6 +222,10 @@ mod tests {
         async fn connect(&self, _: &NewSession) -> Providers {
             Providers::new()
         }
+
+        async fn provider(&self, _: Uuid) -> Option<Arc<dyn hobha_llm::ChatProvider>> {
+            None
+        }
     }
 
     /// Reading many old conversations must not fill the memory (HIST-03).
@@ -238,6 +243,7 @@ mod tests {
                 provider: None,
                 model: "mock".into(),
                 thinking: hobha_domain::Thinking::Usual,
+                reads_at_most: None,
             };
             let new = NewSession {
                 id: SessionId(Uuid::new_v4()),

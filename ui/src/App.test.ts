@@ -94,7 +94,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, ...more })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
 
 beforeEach(() => {
@@ -500,6 +500,43 @@ test('ui-03 the top bar says what the conversation cost, as far as that is known
   await see("at least $0.12 (Riya's price is not known)")
   send(used(6, 'a1', null))
   await see('at least $0.12 (2 prices are not known)')
+})
+
+test('ctx-05 a message shows which places it names, and only as text', async () => {
+  const { send } = talking()
+  const sources = [{ number: 3, name: '<b>tea</b>.pdf', page: 2 }, { number: 7, name: 'notes.txt', page: null }]
+  send(said(2, { agent: 'a1' }, 'See [3] and [7].', { sources }))
+  send(said(3, { agent: 'a2' }, 'I see.'))
+  await see('I see.')
+  const lists = [...document.querySelectorAll('[aria-label=Sources]')]
+  expect(lists).toHaveLength(1)
+  expect([...lists[0]!.children].map((one) => one.textContent)).toEqual(['[3] <b>tea</b>.pdf, page 2', '[7] notes.txt'])
+})
+
+test('ctx-03 ui-04 a summary is a small line, and its text can be read', async () => {
+  const { send, now } = talking()
+  now({ last_seq: 4 })
+  send({ type: 'writing_summary' })
+  await see('A model sums up the older messages…')
+  send(said(2, 'user', 'Hello.')) // which does not end it
+  await see('Hello.')
+  expect(shown()).toContain('A model sums up')
+  send(event(3, 'UsageRecorded', { agent: null, model: 'm', input_tokens: 9, output_tokens: 1, cost_micros: null }))
+  send(event(4, 'SummaryCreated', { up_to: 1, text: 'They like <i>tea</i>.' }))
+  await see('were summed up, for agents that cannot read all of them. Read the summary')
+  expect(shown()).not.toContain('A model sums up')
+  expect(document.querySelector('.small details p')!.textContent).toBe('They like <i>tea</i>.')
+  expect(document.querySelectorAll('.message')).toHaveLength(1)
+  send(used(5, 'a1', 20_000))
+  await see("at least $0.02 (The summary's price is not known)")
+})
+
+test('ctx-03 the user hears that an agent goes on without the oldest messages', async () => {
+  const { send } = talking()
+  send({ type: 'writing_summary' })
+  send(event(2, 'MessagesLeftOut', { agent: 'a2', up_to: 1, why: 'the provider is too busy' }))
+  await see('Riya goes on without the oldest messages, because there is no summary: the provider is too busy')
+  expect(shown()).not.toContain('A model sums up')
 })
 
 test('run-11 waiting for a rate limit does not look like an error', async () => {
@@ -959,6 +996,30 @@ test('ui-07 without a choice, the computer decides about movement', async () => 
   talking()
   await vi.waitFor(() => expect(room.shown).toHaveLength(1))
   expect(room.options!.calm()).toBe(true)
+})
+
+test('ctx-03 the user chooses who writes summaries, or leaves it to Hobha', async () => {
+  answers['GET /api/settings'] = () => chosen({ summary_model: { provider: 'gone', model: 'old' } })
+  open()
+  await see('Who speaks next')
+  press('Settings')
+  await see('Summaries')
+  const list = () => [...document.querySelectorAll('select')].find((one) => one.textContent!.includes('The cheapest'))!
+  const save = () => list().form!.requestSubmit()
+  await vi.waitFor(() => expect(list().options).toHaveLength(2))
+  expect(list().selectedIndex, 'a provider that was deleted is not chosen').toBe(0)
+  list().selectedIndex = 1
+  list().dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  type('Its model', ' small ')
+  save()
+  await see('Saved. It counts')
+  expect(saves().at(-1).summary_model).toEqual({ provider: 'p1', model: 'small' })
+  list().selectedIndex = 0
+  list().dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  save()
+  await vi.waitFor(() => expect(saves().at(-1).summary_model).toBeNull())
 })
 
 test('stg-07 a setting that cannot be saved goes back', async () => {

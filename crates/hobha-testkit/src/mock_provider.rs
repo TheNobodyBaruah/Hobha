@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_stream::stream;
-use futures::{StreamExt, future};
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt, future};
 use hobha_llm::{
-    ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage,
+    ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage, Window,
 };
 use serde_json::Value;
 
@@ -23,6 +24,8 @@ pub struct MockProvider {
     word_time: Duration,
     /// What each reply costs. Without it, its price is not known.
     cost_micros: Option<u64>,
+    /// How much it can hold.
+    window: Option<Window>,
 }
 
 /// Counts one request for as long as it exists, however it ends.
@@ -102,6 +105,13 @@ impl MockProvider {
         self
     }
 
+    /// The same model, but it can hold only this much. Usually it is a large one.
+    #[must_use]
+    pub fn with_window(mut self, tokens: u64) -> MockProvider {
+        self.window = Some(Window::known(tokens));
+        self
+    }
+
     /// Everything it has been asked so far, to check what an agent was shown.
     #[must_use]
     pub fn requests(&self) -> Vec<ChatRequest> {
@@ -130,7 +140,7 @@ impl ChatProvider for MockProvider {
         let mock = self.clone();
         let items = stream! {
             let _open = OpenRequest::new(mock.open.clone());
-            let input: usize = request.messages.iter().map(|m| words(&m.text).len()).sum();
+            let input: usize = request.messages.iter().map(|m| words(&m.whole()).len()).sum();
             let reply = mock.next_reply(request);
             let (thoughts, texts) = (words(&reply.thought), words(&reply.text));
             let output = thoughts.len() + texts.len();
@@ -169,6 +179,14 @@ impl ChatProvider for MockProvider {
 
     fn price_is_known(&self, _: &str) -> bool {
         self.cost_micros.is_some()
+    }
+
+    fn cost_of(&self, _: &str, _: &Usage) -> Option<u64> {
+        self.cost_micros
+    }
+
+    fn window<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Window> {
+        future::ready(self.window.unwrap_or(Window::known(200_000))).boxed()
     }
 }
 

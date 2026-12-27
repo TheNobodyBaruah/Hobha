@@ -4,13 +4,14 @@ mod common;
 
 use common::*;
 use hobha_domain::*;
-use hobha_llm::{ChatMessage, ChatRequest, ChatRole, ProviderError};
+use hobha_llm::{ChatMessage, ChatProvider, ChatRequest, ChatRole, ProviderError};
 use hobha_orchestrator::{Connect, Conversation, Live, Providers, Refused, checked, create};
 use hobha_store::{EventStore, NewSession};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
 
 fn turn_limit(turns: u32) -> Settings {
     Settings {
@@ -538,7 +539,7 @@ async fn run_09_a_cost_limit_needs_the_price_of_every_model() {
     let mocks = || vec![costing(300), MockProvider::new(always(&slowly("Tea")))];
     let table = Table::with_mocks(cost_limit(1000), mocks()).await;
     let refused = table.talk.start().await.unwrap_err();
-    assert!(matches!(&refused, Refused::PriceNotKnown { agent: a, .. } if *a == agent(1)));
+    assert!(matches!(&refused, Refused::PriceNotKnown { agent: a, .. } if *a == Some(agent(1))));
     assert!(refused.to_string().contains("mock"), "{refused}");
     assert_eq!(table.status().await, SessionStatus::Draft);
     table
@@ -791,5 +792,9 @@ struct Keys(std::sync::Mutex<Providers>);
 impl Connect for Keys {
     async fn connect(&self, _: &NewSession) -> Providers {
         self.0.lock().unwrap().clone()
+    }
+
+    async fn provider(&self, _: Uuid) -> Option<Arc<dyn ChatProvider>> {
+        None
     }
 }

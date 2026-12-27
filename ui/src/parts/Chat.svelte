@@ -14,6 +14,7 @@
   import type { AgentId } from '../generated/AgentId'
   import type { Author } from '../generated/Author'
   import { Follow } from '../follow.svelte'
+  import type { Source } from '../generated/Source'
   import type { Talk } from '../talk.svelte'
   import Creature from './Creature.svelte'
 
@@ -75,7 +76,7 @@
   }
 </script>
 
-{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; state?: string })}
+{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; state?: string })}
   {const agent = $derived(agentOf(author))}
   <!-- Its avatar is a button that does the same, for the keyboard. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -90,6 +91,13 @@
       <strong>{talk.name(author)}</strong>
       {#if more.to}<span class="soft">to {talk.name({ agent: more.to })}</span>{/if}
       {#if text}<p>{text}</p>{/if}
+      {#if more.sources?.length}
+        <ul class="soft" aria-label="Sources">
+          {#each more.sources as { number, name, page } (number)}
+            <li>[{number}] {name}{page === null ? '' : `, page ${page}`}</li>
+          {/each}
+        </ul>
+      {/if}
       {#if more.cutOff}<span class="soft">cut off</span>{/if}
       {#if more.state}<span class="soft">{more.state}</span>{/if}
     </div>
@@ -113,7 +121,10 @@
         {#if line.author}
           {@render message(line.author, line.text, line)}
         {:else}
-          <li class="small soft">{line.text}</li>
+          <li class="small soft">
+            {line.text}
+            {#if line.more}<details><summary>Read the summary</summary><p>{line.more}</p></details>{/if}
+          </li>
         {/if}
       {:else}
         {#if !talk.turn}<li class="small soft">Nobody has spoken yet.</li>{/if}
@@ -251,6 +262,19 @@
   .words p {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  ul {
+    margin: 0.35rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.88rem;
+    overflow-wrap: anywhere;
+  }
+
+  details p {
+    text-align: left;
+    white-space: pre-wrap;
   }
 
   .face {

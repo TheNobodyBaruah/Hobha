@@ -64,4 +64,7 @@ pub struct SavedAgent {
     pub provider: Option<Uuid>,
     pub model: String,
     pub thinking: Thinking,
+    /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+    #[serde(default)]
+    pub reads_at_most: Option<u32>,
 }

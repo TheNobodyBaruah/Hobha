@@ -9,4 +9,8 @@ export type AgentView = { id: AgentId, role: Role, name: string, avatar: Avatar,
 /**
  * Its own setting, which "off for all" does not change.
  */
-thinking: Thinking, state: AgentState, };
+thinking: Thinking, 
+/**
+ * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+ */
+reads_at_most: number | null, state: AgentState, };

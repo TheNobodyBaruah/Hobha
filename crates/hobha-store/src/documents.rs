@@ -45,6 +45,12 @@ pub trait Documents: Send + Sync {
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError>;
 
+    /// What there is to read, in this order. Missing documents are left out.
+    async fn outlines(&self, ids: &[Uuid]) -> Result<Vec<Outline>, StoreError>;
+
+    /// Everything in a document. If it has pages, `\u{c}` stands between them.
+    async fn whole_text(&self, id: Uuid) -> Result<String, StoreError>;
+
     /// These pieces, in this order. Missing ones are left out.
     async fn pieces(&self, ids: &[Uuid]) -> Result<Vec<Piece>, StoreError>;
 }
@@ -75,6 +81,17 @@ pub struct Document {
     pub pieces: u32,
     /// How many of them the search model has read.
     pub read: u32,
+}
+
+/// A document without its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    pub document: Uuid,
+    pub title: String,
+    /// `None` if it has no pages.
+    pub last_page: Option<u32>,
+    /// The length of its text in bytes.
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

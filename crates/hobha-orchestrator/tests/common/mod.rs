@@ -70,6 +70,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         provider: None,
         model: "mock".into(),
         thinking: Thinking::Usual,
+        reads_at_most: None,
     });
     NewSession {
         id: SessionId(Uuid::from_u128(1000 + number)),

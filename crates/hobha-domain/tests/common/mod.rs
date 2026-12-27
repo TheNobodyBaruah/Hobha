@@ -96,5 +96,6 @@ pub fn message(number: u128, text: &str) -> EventPayload {
         to: None,
         replying_to: None,
         cut_off: false,
+        sources: Vec::new(),
     }
 }

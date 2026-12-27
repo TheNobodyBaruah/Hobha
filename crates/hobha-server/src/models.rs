@@ -10,6 +10,7 @@ use hobha_orchestrator::{Connect, Providers};
 use hobha_store::{NewSession, ProviderKind, SavedItems, SavedProvider, Secrets};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
+use uuid::Uuid;
 
 /// Reads keys only while a conversation starts or resumes.
 pub struct SavedModels {
@@ -49,6 +50,19 @@ impl Connect for SavedModels {
             Some((agent.id, model.clone()))
         });
         agents.collect()
+    }
+
+    async fn provider(&self, id: Uuid) -> Option<Arc<dyn ChatProvider>> {
+        let saved = self.saved.providers().await.ok()?;
+        let provider = saved.iter().find(|provider| provider.id == id)?;
+        let deadline = Instant::now() + self.keychain_limit;
+        match self.reach(provider, deadline).await {
+            Ok(model) => Some(Arc::new(model)),
+            Err(why) => {
+                eprintln!("{} cannot write summaries: {why}", provider.label);
+                None
+            }
+        }
     }
 }
 

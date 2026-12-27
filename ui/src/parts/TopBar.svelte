@@ -66,11 +66,12 @@
       if (trouble) return `${talk.name({ agent })} is ${rateLimit ? '' : 'trying again: '}${trouble}`
       return `${talk.name({ agent })} is ${text ? 'speaking' : 'thinking'}…`
     }
+    if (talk.summing) return 'A model sums up the older messages…'
     return talk.waiting ? 'Waiting for you' : 'Running'
   })
 
   const cost = $derived.by(() => {
-    const unknown = talk.withoutPrice.map((agent) => talk.name(agent ? { agent } : null))
+    const unknown = talk.withoutPrice.map((agent) => (agent ? talk.name({ agent }) : 'The summary'))
     return costSoFar(talk.tokens, talk.cost, unknown, session?.settings.cost_limit_micros ?? null)
   })
 

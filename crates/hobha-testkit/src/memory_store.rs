@@ -7,8 +7,8 @@ use hobha_domain::{
     Event, EventPayload, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
-    AppSettings, Document, Documents, EventStore, Found, Meaning, NewDocument, NewSession, Piece,
-    SavedAgent, SavedItems, SavedProvider, Search, StoreError, Unread,
+    AppSettings, Document, Documents, EventStore, Found, Meaning, NewDocument, NewSession, Outline,
+    Piece, SavedAgent, SavedItems, SavedProvider, Search, StoreError, Unread,
 };
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ pub struct MemoryStore {
 
 #[derive(Debug)]
 struct SavedDocument {
+    text: String,
     title: String,
     sha256: String,
     id: Uuid,
@@ -282,6 +283,7 @@ impl Documents for MemoryStore {
             sha256: new.sha256.clone(),
             id: new.id,
             pieces: pieces.collect(),
+            text: new.text.clone(),
         });
         Ok(new.id)
     }
@@ -373,6 +375,30 @@ impl Documents for MemoryStore {
             Some((piece.piece.id, same / (length(numbers) * length(question))))
         });
         Ok(best(found, most))
+    }
+
+    async fn outlines(&self, ids: &[Uuid]) -> Result<Vec<Outline>, StoreError> {
+        let documents = self.documents.lock().unwrap();
+        let outline = |id: &Uuid| {
+            let found = documents.iter().find(|document| document.id == *id)?;
+            Some(Outline {
+                document: *id,
+                title: found.title.clone(),
+                last_page: found
+                    .pieces
+                    .iter()
+                    .filter_map(|piece| piece.piece.page)
+                    .max(),
+                size: found.text.len() as u64,
+            })
+        };
+        Ok(ids.iter().filter_map(outline).collect())
+    }
+
+    async fn whole_text(&self, id: Uuid) -> Result<String, StoreError> {
+        let documents = self.documents.lock().unwrap();
+        let found = documents.iter().find(|document| document.id == id);
+        Ok(found.ok_or(StoreError::NotFound)?.text.clone())
     }
 
     async fn pieces(&self, ids: &[Uuid]) -> Result<Vec<Piece>, StoreError> {

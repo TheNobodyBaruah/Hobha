@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_stream::try_stream;
-use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url};
@@ -12,8 +13,9 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::prices;
-use crate::reader::{End, Reader, asked_wait, keep, no_credit, take, with_kept};
+use crate::reader::{End, Reader, asked_wait, is_too_long, keep, no_credit, take, with_kept};
 use crate::service::Format;
+use crate::sizes::{self, Window};
 use crate::sse::SseReader;
 use crate::thinking::{Known, Plan, from_ollama, listed};
 use crate::{
@@ -113,13 +115,62 @@ impl Provider {
         if self.service != Service::Ollama {
             return listed(self.service, model).cloned();
         }
-        let mut url = self.address.clone();
-        url.path_segments_mut().ok()?.pop().extend(["api", "show"]);
+        let url = self.ollama("show");
         let ask = async {
             let answer = self.send(url, &json!({ "model": model })).await.ok()?;
             from_ollama(&answer.json().await.ok()?)
         };
         timeout(ABOUT_TIMEOUT, ask).await.ok()?
+    }
+
+    async fn size(&self, model: &str) -> Window {
+        let guess = if is_this_computer(&self.address) {
+            Window::ON_THIS_COMPUTER
+        } else {
+            Window::UNKNOWN
+        };
+        if self.service != Service::Ollama {
+            return sizes::listed(self.service, model).unwrap_or(guess);
+        }
+        if model.ends_with("cloud") {
+            return Window::UNKNOWN; // it does not run on this computer
+        }
+        if let Some(size) = self.loaded_size(model).await {
+            return size;
+        }
+        // Only a loaded model says how much it really holds. The reply would load it anyway.
+        let load = json!({ "model": model });
+        if let Ok(answer) = self.send(self.ollama("generate"), &load).await {
+            let _ = answer.bytes().await; // it is there when this has arrived
+        }
+        self.loaded_size(model).await.unwrap_or(guess)
+    }
+
+    /// What Ollama says about a model that is in memory. What it says about the others is what they could
+    /// hold on a better computer.
+    async fn loaded_size(&self, model: &str) -> Option<Window> {
+        let ask = async {
+            let answer = self.client.get(self.ollama("ps")).send().await.ok()?;
+            answer.json::<Value>().await.ok()
+        };
+        let loaded = timeout(ABOUT_TIMEOUT, ask).await.ok()??;
+        let name = |entry: &Value| {
+            let name = entry["name"].as_str().unwrap_or_default().to_lowercase();
+            let model = model.to_lowercase();
+            name == model || name.strip_suffix(":latest") == Some(&*model)
+        };
+        let mut entries = loaded["models"].as_array()?.iter();
+        let size = entries.find(|entry| name(entry))?["context_length"].as_u64()?;
+        (size > 0).then_some(Window::known(size))
+    }
+
+    /// Ollama has questions of its own beside those that are the same everywhere.
+    fn ollama(&self, question: &str) -> Url {
+        let mut url = self.address.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().pop().extend(["api", question]);
+        }
+        url
     }
 
     async fn plan(&self, request: &ChatRequest) -> Plan {
@@ -225,6 +276,7 @@ impl Provider {
                     StatusCode::NOT_FOUND => ProviderError::NotFound(text),
                     // Google answers a wrong key as it answers any other mistake.
                     _ if text.contains("API_KEY_INVALID") => ProviderError::KeyRefused,
+                    _ if is_too_long(&text) => ProviderError::TooLong(text),
                     _ => ProviderError::Refused {
                         status: status.as_u16(),
                         message: text,
@@ -259,6 +311,7 @@ impl Provider {
                 status,
                 message: tidy(message),
             },
+            ProviderError::TooLong(text) => ProviderError::TooLong(tidy(text)),
             ProviderError::Unavailable(text) => ProviderError::Unavailable(tidy(text)),
             ProviderError::Busy(text) => ProviderError::Busy(tidy(text)),
             ProviderError::Broken(text) => ProviderError::Broken(tidy(text)),
@@ -351,6 +404,14 @@ impl ChatProvider for Provider {
 
     fn price_is_known(&self, model: &str) -> bool {
         prices::is_known(self.service, model)
+    }
+
+    fn cost_of(&self, model: &str, usage: &Usage) -> Option<u64> {
+        prices::cost(self.service, model, usage)
+    }
+
+    fn window<'a>(&'a self, model: &'a str) -> BoxFuture<'a, Window> {
+        self.size(model).boxed()
     }
 }
 

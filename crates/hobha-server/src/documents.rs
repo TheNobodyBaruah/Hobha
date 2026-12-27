@@ -6,15 +6,17 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::Json;
 use axum::body::to_bytes;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
-use hobha_context::{Embedder, ModelProblem, SearchModel, merge};
-use hobha_domain::one_line;
+use hobha_context::{Embedder, ModelProblem, Place, SearchModel, merge};
+use hobha_domain::{Source, one_line};
 use hobha_ingest::{Format, MOST_FILE, Page, ReadFile, Unreadable, same_signs, split};
-use hobha_store::{Documents, Meaning, NewDocument, NewPiece, StoreError};
+use hobha_orchestrator::Files;
+use hobha_store::{Documents, Meaning, NewDocument, NewPiece, Outline, Piece, StoreError};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore, watch};
@@ -36,6 +38,12 @@ const FETCH: u32 = 64;
 /// How many pieces each of the two searches finds, and how many are shown.
 const EACH_FINDS: u32 = 30;
 const SHOWN: usize = 8;
+/// How many an agent gets, if it has room for them.
+const MOST_PLACES: usize = 24;
+/// How long the search model may take to understand a question.
+const MEANING: Duration = Duration::from_secs(5);
+/// No text has more than this in one token on average, so a longer one certainly does not fit.
+const BYTES_IN_A_TOKEN: u64 = 8;
 /// Longer names and questions are cut off.
 const LONGEST: usize = 200;
 const LONGEST_QUESTION: usize = 2000;
@@ -200,21 +208,25 @@ impl Library {
         })
     }
 
-    /// The pieces that fit best, by words and by meaning (CTX-02).
-    async fn search(&self, documents: &[Uuid], question: &str) -> Result<SearchView, StoreError> {
+    /// The pieces that fit best, by words and by meaning (CTX-02), and whether the meaning counted.
+    async fn best(
+        &self,
+        documents: &[Uuid],
+        question: &str,
+        most: usize,
+    ) -> Result<(Vec<Piece>, bool), StoreError> {
         let question = same_signs(&cut(question, LONGEST_QUESTION)).replace('\0', " ");
         if question.trim().is_empty() {
-            return Ok(SearchView {
-                pieces: Vec::new(),
-                by_meaning: false,
-            });
+            return Ok((Vec::new(), false));
         }
         let words = self
             .documents
             .find_by_words(documents, &question, EACH_FINDS);
         let mut rankings = vec![words.await?];
         if self.model.is_here()
-            && let Ok(numbers) = self.ask(move |model| model.question(&question)).await
+            // The model may be busy with a new file. Nobody should wait for that.
+            && let Ok(Ok(numbers)) =
+                timeout(MEANING, self.ask(move |model| model.question(&question))).await
         {
             let name = self.model.name();
             let near = self
@@ -224,11 +236,17 @@ impl Library {
             self.work.notify_one(); // counts again until the model is closed
         }
         let mut best = merge(&rankings);
-        best.truncate(SHOWN);
-        let pieces = self.documents.pieces(&best).await?.into_iter();
+        best.truncate(most);
+        let pieces = self.documents.pieces(&best).await?;
+        Ok((pieces, rankings.len() > 1))
+    }
+
+    async fn search(&self, documents: &[Uuid], question: &str) -> Result<SearchView, StoreError> {
+        let (pieces, by_meaning) = self.best(documents, question, SHOWN).await?;
         Ok(SearchView {
-            by_meaning: rankings.len() > 1,
+            by_meaning,
             pieces: pieces
+                .into_iter()
                 .map(|piece| FoundPiece {
                     document: piece.document,
                     name: piece.title,
@@ -237,6 +255,44 @@ impl Library {
                 })
                 .collect(),
         })
+    }
+
+    async fn whole_files(
+        &self,
+        documents: &[Uuid],
+        most: u64,
+    ) -> Result<Option<Vec<Place>>, StoreError> {
+        let outlines = self.documents.outlines(documents).await?;
+        let size: u64 = outlines.iter().map(|outline| outline.size).sum();
+        if size > most * BYTES_IN_A_TOKEN {
+            return Ok(None);
+        }
+        let mut places = Vec::new();
+        for (first, outline) in numbered(&outlines) {
+            let text = self.documents.whole_text(outline.document).await?;
+            if outline.last_page.is_none() {
+                places.push(place(first, outline, None, text));
+                continue;
+            }
+            for (page, text) in (1..).zip(text.split('\u{c}')) {
+                if !text.trim().is_empty() {
+                    places.push(place(first, outline, Some(page), text.to_owned()));
+                }
+            }
+        }
+        Ok(Some(places))
+    }
+
+    async fn places(&self, documents: &[Uuid], question: &str) -> Result<Vec<Place>, StoreError> {
+        let outlines = self.documents.outlines(documents).await?;
+        let (pieces, _) = self.best(documents, question, MOST_PLACES).await?;
+        let numbered = numbered(&outlines);
+        let places = pieces.into_iter().filter_map(|piece| {
+            let mut all = numbered.iter();
+            let (first, outline) = all.find(|(_, one)| one.document == piece.document)?;
+            Some(place(*first, outline, piece.page, piece.text))
+        });
+        Ok(places.collect())
     }
 
     async fn download(self: Arc<Self>, closing: watch::Receiver<bool>) {
@@ -249,6 +305,52 @@ impl Library {
         status.so_far = None;
         status.problem = result.err();
         self.work.notify_one();
+    }
+}
+
+/// If the files cannot be read now, the agents go on without them. They are told that nothing was found.
+#[async_trait]
+impl Files for Library {
+    async fn whole(&self, documents: &[Uuid], most: u64) -> Option<Vec<Place>> {
+        self.whole_files(documents, most)
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("The files of a conversation cannot be read: {error}");
+                None
+            })
+    }
+
+    async fn find(&self, documents: &[Uuid], question: &str) -> Vec<Place> {
+        self.places(documents, question)
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("The files of a conversation cannot be searched: {error}");
+                Vec::new()
+            })
+    }
+}
+
+/// Each document with the number of its first page. A page keeps its number during the whole conversation,
+/// because the files of a conversation never change.
+fn numbered(outlines: &[Outline]) -> Vec<(u32, &Outline)> {
+    let mut next = 1;
+    let number = |outline: &'_ Outline| {
+        let first = next;
+        next += outline.last_page.unwrap_or(1).max(1);
+        first
+    };
+    let first: Vec<u32> = outlines.iter().map(number).collect();
+    first.into_iter().zip(outlines).collect()
+}
+
+fn place(first: u32, outline: &Outline, page: Option<u32>, text: String) -> Place {
+    Place {
+        source: Source {
+            number: first + page.map_or(0, |page| page.saturating_sub(1)),
+            name: outline.title.clone(),
+            page,
+        },
+        text,
     }
 }
 

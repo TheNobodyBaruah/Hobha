@@ -67,6 +67,7 @@ impl Run {
             to: to.map(agent),
             replying_to: None,
             cut_off: false,
+            sources: Vec::new(),
         });
     }
 
@@ -186,6 +187,7 @@ fn message_from_user() -> EventPayload {
         to: None,
         replying_to: None,
         cut_off: false,
+        sources: Vec::new(),
     }
 }
 

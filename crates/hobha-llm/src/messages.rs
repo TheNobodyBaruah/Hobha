@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use crate::reader::{End, Reader, parse, problem, take, with_kept};
 use crate::thinking::{Plan, Setting};
-use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
+use crate::{
+    ChatMessage, ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage,
+};
 
 /// The version of the format that this file was written for.
 pub(crate) const VERSION: &str = "2026-10-21";
@@ -17,6 +19,11 @@ const USUAL_LIMIT: u32 = 32_000;
 pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
     let mut system = Vec::new();
     let mut messages = Vec::new();
+    let last_part_changes = request
+        .messages
+        .last()
+        .is_some_and(|last| last.apart.is_some());
+    let mark = json!({ "type": "ephemeral" });
     for (message, kept) in with_kept(request, Service::Anthropic, plan) {
         let role = match message.role {
             ChatRole::System => {
@@ -28,19 +35,25 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
         };
         let content = match kept {
             Some(blocks) => blocks.clone(),
-            None => json!(message.text),
+            None => content(message),
         };
         messages.push(json!({ "role": role, "content": content }));
+    }
+    // Without a mark Claude would read the whole conversation anew in every turn, at the full price. It keeps
+    // everything up to there for 5 minutes. What changes in every turn must come after the mark, because
+    // keeping costs more than reading.
+    if last_part_changes {
+        mark_what_stays(&mut messages, &mark);
     }
     let mut body = json!({
         "model": request.model,
         "max_tokens": request.max_output_tokens.unwrap_or(USUAL_LIMIT),
         "messages": messages,
         "stream": true,
-        // Without this Claude would read the whole conversation anew in every turn, at the full price. It
-        // keeps it for 5 minutes.
-        "cache_control": { "type": "ephemeral" },
     });
+    if !last_part_changes {
+        body["cache_control"] = mark;
+    }
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
     }
@@ -54,6 +67,33 @@ pub(crate) fn body(request: &ChatRequest, plan: &Plan) -> Value {
         Some(Setting::EnableThinking(_)) | None => {}
     }
     body
+}
+
+/// Two blocks, if a part is kept apart. Claude compares whole blocks with what it still has.
+fn content(message: &ChatMessage) -> Value {
+    let Some(apart) = &message.apart else {
+        return json!(message.text);
+    };
+    let texts = [&message.text, apart].into_iter();
+    let blocks = texts.filter(|text| !text.is_empty()); // an empty one is refused
+    blocks
+        .map(|text| json!({ "type": "text", "text": text }))
+        .collect()
+}
+
+/// Puts the mark on the last block before the part that changes.
+fn mark_what_stays(messages: &mut [Value], mark: &Value) {
+    let Some((last, earlier)) = messages.split_last_mut() else {
+        return;
+    };
+    let last = last["content"].as_array_mut();
+    if let Some([stays, _]) = last.map(Vec::as_mut_slice) {
+        stays["cache_control"] = mark.clone();
+    } else if let Some(before) = earlier.last_mut()
+        && let Some(text) = before["content"].as_str()
+    {
+        before["content"] = json!([{ "type": "text", "text": text, "cache_control": mark }]);
+    }
 }
 
 #[derive(Default)]

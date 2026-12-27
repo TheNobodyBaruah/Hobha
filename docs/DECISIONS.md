@@ -2,6 +2,63 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: What agents read, and summaries (M5.2)
+
+**The owner's decisions**
+
+- **An agent reads at most 32,000 tokens in one turn** (about 50 pages), or less if its model cannot read that much. The
+  user can change the number for each agent. Without a limit, a long conversation costs more with every turn.
+- **Files go in whole if they take at most a quarter of that limit.** The PRD said a quarter of what the model can
+  read. For a model that reads a million tokens, that would be 250,000 in every turn.
+- **The user can choose the model that writes summaries.** Without a choice, it is the cheapest one that is in the
+  conversation already, so nothing is sent to a new service. Its cost counts towards the cost limit (RUN-09).
+- **Agents name their sources from now on** (CTX-05). They write `[3]`, and the chat shows "report.pdf, page 3".
+- **If there is no summary, the conversation goes on.** That agent does not get the oldest messages, and the chat says so.
+
+**How many tokens a text has**
+
+- **It is an estimate, on the high side.** Each service counts in its own way, and most do not say how. The estimate was
+  compared with real counts for 13 texts in many scripts, and for code. It was never lower: 1.02 times the real count
+  for German, and 2.03 times for Russian. So an agent may get less than would fit, but not more.
+- **If a service still says "too long", Hobha halves the prompt once** and asks again. If that fails too, the turn fails.
+- **`model_sizes.toml` says how much each model reads.** The numbers are from the services' own pages and, for OpenAI and
+  Google, from OpenRouter's list. For any other model, Hobha assumes 8,000 tokens. If the user sets a number for such an
+  agent, that number counts.
+- **Ollama is asked.** Its page for a model says what the model could read, such as 131,072 tokens. But Ollama often
+  loads it with only 4,096, and then cuts off the beginning of a longer prompt without a word. Only the list of loaded
+  models has the true number, so Hobha has the model loaded first.
+
+**What the prompt looks like**
+
+- **The parts that stay the same come first** (CTX-06): who the agent is, the terms, whole files, then the thread. Places
+  found for this turn, and "it is your turn", come last. For Claude, the mark for the cache stands right before
+  them, because everything after a change has to be paid for again.
+- **Text from files is always marked as quoted** (SEC-03), with `>` before every line, like the words of other agents.
+- **Hobha searches with the topic and the three newest messages.** If the search model does not answer within 5 seconds,
+  it looks only for the same words.
+- **Every page has one number for the whole conversation.** So `[3]` means the same for every agent. A number that a model
+  made up is not shown as a source.
+- **The instruction about sources has no example.** It said "such as [3]", and Llama 3.2 then wrote `[3]` in a talk about
+  a single file. Without the example, seven of eight answers of two local models named the right source.
+- **When it gets tight, old thinking goes first.** The data that a model gets back about its own earlier thinking is large.
+  Next come summaries. An agent only gets one if the whole thread does not fit into its own limit.
+- **The newest messages always stay,** also when a summary is made.
+- **One summary serves everyone.** The next agent may have one message more than the one it was made for. It still takes that
+  summary, as long as a fifth of its room stays free. At first Hobha asked for more free room, and a test showed that
+  three agents then caused a new summary before every turn.
+- **A summary never loses what is new.** Models write the old part first. In a trial, an answer was too long, Hobha cut its
+  end, and the second summary was the same as the first. Now the first sentences go instead. A summary that adds
+  nothing counts as failed, and then the chat says so. How many words Hobha asks for depends on the language, because
+  a Hindi or Russian word has more tokens than an English one.
+
+**Smaller things**
+
+- **`0004_reading_limits.sql`** adds the limit to saved agents and to the agents of a conversation.
+- **The orchestrator now uses `uuid`** outside its tests as well, for the names of providers and files. It is not a new
+  dependency for the project.
+- **`hobha-context` is optimised in test builds too.** Its tests count hundreds of long prompts.
+- **A summary may take three minutes, and is tried twice.** Meanwhile the user can write, pause or stop as always.
+
 ## 2026-12-27: Documents and the search in them (M5.1)
 
 **The owner's decisions**

@@ -5,7 +5,7 @@ use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, Progress, Role, Seq, Session, SessionId,
     SessionKind, SessionStatus, Settings, Thinking,
 };
-use hobha_store::{Movement, NewSession, ProviderKind, Quality, RoomTheme, StageLook};
+use hobha_store::{ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme, StageLook};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -81,6 +81,8 @@ pub struct NewAgentRequest {
     pub provider: Option<Uuid>,
     pub model: String,
     pub thinking: Thinking,
+    /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+    pub reads_at_most: Option<u32>,
 }
 
 /// What an agent's model is told before anything else (AGT-05).
@@ -141,6 +143,8 @@ pub struct SavedAgentRequest {
     pub provider: Option<Uuid>,
     pub model: String,
     pub thinking: Thinking,
+    /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+    pub reads_at_most: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -169,6 +173,8 @@ pub struct AppChoices {
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,
+    /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
+    pub summary_model: Option<ModelChoice>,
 }
 
 /// A conversation as it is now. Its messages come from the event stream.
@@ -207,6 +213,8 @@ pub struct AgentView {
     pub model: String,
     /// Its own setting, which "off for all" does not change.
     pub thinking: Thinking,
+    /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+    pub reads_at_most: Option<u32>,
     pub state: AgentState,
 }
 
@@ -229,6 +237,7 @@ impl SessionView {
             system_prompt: agent.system_prompt,
             model: agent.model,
             thinking: agent.thinking,
+            reads_at_most: agent.reads_at_most,
         });
         SessionView {
             id: setup.id,
@@ -302,6 +311,9 @@ pub enum Update {
     /// Nobody speaks until the user picks an agent or writes to one. If only one agent is left, any
     /// message will do. True until the next event.
     WaitingForUser,
+    /// The conversation has become long, and a model writes a summary of its older part (CTX-03). True until
+    /// the next event.
+    WritingSummary,
     /// Some words of the turn going on now were missed. The whole text still follows in an event.
     Gap,
     /// Something could not be saved, so the conversation stopped working. It can be resumed once the

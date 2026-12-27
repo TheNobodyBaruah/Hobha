@@ -91,8 +91,8 @@ impl EventStore for PgStore {
             sqlx::query(
                 "INSERT INTO session_agents
                    (id, session_id, seat, role, name, avatar_id, system_prompt, provider_id, model,
-                    thinking)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                    thinking, reads_at_most)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(agent.id.0)
             .bind(new.id.0)
@@ -104,6 +104,7 @@ impl EventStore for PgStore {
             .bind(agent.provider)
             .bind(&agent.model)
             .bind(to_text(&agent.thinking)?)
+            .bind(agent.reads_at_most.map(to_int))
             .execute(&mut *tx)
             .await
             .map_err(no_provider)?;
@@ -218,7 +219,8 @@ impl EventStore for PgStore {
 
         let mut agents = Vec::new();
         let rows = sqlx::query(
-            "SELECT id, role, name, avatar_id, system_prompt, provider_id, model, thinking
+            "SELECT id, role, name, avatar_id, system_prompt, provider_id, model, thinking,
+                    reads_at_most
              FROM session_agents WHERE session_id = $1 ORDER BY seat",
         )
         .bind(id.0)
@@ -234,6 +236,7 @@ impl EventStore for PgStore {
                 provider: agent.try_get("provider_id")?,
                 model: agent.try_get("model")?,
                 thinking: from_text(agent.try_get("thinking")?)?,
+                reads_at_most: to_number(agent.try_get("reads_at_most")?),
             });
         }
         let documents = sqlx::query_scalar(
@@ -403,7 +406,8 @@ impl SavedItems for PgStore {
 
     async fn agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, name, avatar_id, system_prompt, provider_id, model, thinking
+            "SELECT id, name, avatar_id, system_prompt, provider_id, model, thinking,
+                    reads_at_most
              FROM agents ORDER BY lower(name), id",
         )
         .fetch_all(&self.pool)
@@ -418,6 +422,7 @@ impl SavedItems for PgStore {
                 provider: row.try_get("provider_id")?,
                 model: row.try_get("model")?,
                 thinking: from_text(row.try_get("thinking")?)?,
+                reads_at_most: to_number(row.try_get("reads_at_most")?),
             });
         }
         Ok(agents)
@@ -425,8 +430,9 @@ impl SavedItems for PgStore {
 
     async fn add_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model, thinking)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model, thinking,
+                                 reads_at_most)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(agent.id)
         .bind(&agent.name)
@@ -435,6 +441,7 @@ impl SavedItems for PgStore {
         .bind(agent.provider)
         .bind(&agent.model)
         .bind(to_text(&agent.thinking)?)
+        .bind(agent.reads_at_most.map(to_int))
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -444,7 +451,7 @@ impl SavedItems for PgStore {
     async fn change_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         let result = sqlx::query(
             "UPDATE agents SET name = $2, avatar_id = $3, system_prompt = $4, provider_id = $5,
-               model = $6, thinking = $7, updated_at = now()
+               model = $6, thinking = $7, reads_at_most = $8, updated_at = now()
              WHERE id = $1",
         )
         .bind(agent.id)
@@ -454,6 +461,7 @@ impl SavedItems for PgStore {
         .bind(agent.provider)
         .bind(&agent.model)
         .bind(to_text(&agent.thinking)?)
+        .bind(agent.reads_at_most.map(to_int))
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -464,6 +472,15 @@ impl SavedItems for PgStore {
         let delete = sqlx::query("DELETE FROM agents WHERE id = $1").bind(id);
         found(&delete.execute(&self.pool).await?)
     }
+}
+
+/// Postgres has no numbers without a sign.
+fn to_int(number: u32) -> i32 {
+    i32::try_from(number).unwrap_or(i32::MAX)
+}
+
+fn to_number(saved: Option<i32>) -> Option<u32> {
+    saved.map(i32::cast_unsigned)
 }
 
 fn found(result: &PgQueryResult) -> Result<(), StoreError> {

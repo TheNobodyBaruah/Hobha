@@ -7,4 +7,8 @@ export type NewAgentRequest = { role: Role, name: string, avatar: Avatar, system
 /**
  * One of the saved ones. Without it the conversation can be saved, but not started.
  */
-provider: string | null, model: string, thinking: Thinking, };
+provider: string | null, model: string, thinking: Thinking, 
+/**
+ * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
+ */
+reads_at_most: number | null, };
