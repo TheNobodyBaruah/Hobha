@@ -34,6 +34,8 @@ Newest first. Each entry says what was decided and why.
   public first and to the user's router a moment later.
 - **No proxy is used,** because it would look up the names itself, unchecked. Where only a proxy leads to the internet,
   `fetch_page` does not work.
+- **Only the main part of a page is read,** if it says which one that is (`<main>`), and never its menus (`<nav>`). In a
+  trial, the menus of Wikipedia took all the room that a small model had. This also counts for the user's HTML files.
 - **Programs in pages do not run.** Pages that need them look empty, and the agent is told so.
 - **A web link is called by its address** and not by the title of the page, which the website could change into anything.
 - **`[3]` in a page becomes `(3)`,** so that it does not look like one of the user's files.
