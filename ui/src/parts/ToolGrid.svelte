@@ -14,7 +14,7 @@
 <script lang="ts">
   import type { GrantMode } from '../generated/GrantMode'
   import type { ToolView } from '../generated/ToolView'
-  import { MODES, couldTell, riskOf, toolDoes, toolName } from '../tools'
+  import { MODES, couldTell, risksOf, toolDoes, toolName, whyNot } from '../tools'
 
   interface Props {
     rows: GridRow[]
@@ -39,7 +39,7 @@
       <tr>
         <th scope="col">Agent</th>
         {#each tools as tool (tool.name)}
-          <th scope="col">{toolName(tool.name)}<span class="soft">{toolDoes(tool.name)}</span></th>
+          <th scope="col">{toolName(tool.name)}<span class="soft">{toolDoes(tool)}</span></th>
         {/each}
       </tr>
     </thead>
@@ -63,17 +63,17 @@
     </tbody>
   </table>
 </div>
-{#each risky as tool (tool.name)}
-  <p class="problem" role="status">{riskOf(tool.name)}</p>
+{#each risksOf(risky) as risk (risk)}
+  <p class="problem" role="status">{risk}</p>
 {/each}
 {#if telling.length > 0}
   <p class="problem" role="status">
-    {telling.join(', ')} can send words to websites without asking you. A page could mislead an agent into sending
-    something from your files. With “Ask me first”, you see every search and every address before.
+    {telling.join(', ')} can send words to others without asking you. What an agent reads could mislead it into sending
+    something from your files. With “Ask me first”, you see everything that it would send before.
   </p>
 {/if}
 {#each waiting as tool (tool.name)}
-  <p class="soft">“{toolName(tool.name)}” does not work yet. Choose a search service in Settings first.</p>
+  <p class="soft">{whyNot(tool)}</p>
 {/each}
 
 <style>

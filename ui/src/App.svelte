@@ -12,11 +12,12 @@
   import Library, { type Search } from './screens/Library.svelte'
   import NewConversation from './screens/NewConversation.svelte'
   import Settings from './screens/Settings.svelte'
+  import Tools from './screens/Tools.svelte'
   import { Talk } from './talk.svelte'
   import { connect } from './tauri'
 
   type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api; choices: Choices } | { is: 'failed'; problem: OpenProblem }
-  type Screen = 'new' | 'library' | 'agents' | 'settings' | 'talk'
+  type Screen = 'new' | 'library' | 'agents' | 'tools' | 'settings' | 'talk'
 
   let status = $state<Status>({ is: 'starting', slow: false })
   let screen = $state<Screen>('new')
@@ -35,6 +36,7 @@
     ['new', 'New conversation'],
     ['library', 'Library'],
     ['agents', 'Agents'],
+    ['tools', 'Tools'],
     ['settings', 'Settings'],
   ])
 
@@ -137,6 +139,8 @@
       <Settings api={status.api} choices={status.choices} onname={() => (draft.saved = null)} />
     {:else if screen === 'agents'}
       <Agents api={status.api} />
+    {:else if screen === 'tools'}
+      <Tools api={status.api} />
     {:else if screen === 'library' && reading}
       {#key reading}
         <Conversation
