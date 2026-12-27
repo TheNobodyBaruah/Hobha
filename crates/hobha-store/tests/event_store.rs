@@ -63,10 +63,12 @@ on_both_stores! {
     ctx_02_words_find_pieces_of_these_documents_only
     ctx_02_meaning_compares_pieces_of_one_model
     tool_02_grants_come_back_and_need_a_tool_that_exists
+    tool_07_servers_and_their_tools_can_be_changed_and_deleted
+    tool_08_added_tools_never_take_the_name_of_another
 }
 
-trait Both: EventStore + SavedItems + Documents {}
-impl<T: EventStore + SavedItems + Documents> Both for T {}
+trait Both: EventStore + SavedItems + Documents + AddedTools {}
+impl<T: EventStore + SavedItems + Documents + AddedTools> Both for T {}
 type Store = Arc<dyn Both>;
 
 async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
@@ -961,6 +963,123 @@ async fn tool_02_grants_come_back_and_need_a_tool_that_exists(store: Store) {
     store.save_tools(&tool_rows()).await.unwrap();
     store.create(&new).await.unwrap();
     assert_eq!(store.setup(new.id).await.unwrap(), new);
+}
+
+fn server(label: &str, way: ServerWay) -> McpServer {
+    McpServer {
+        id: uuid::Uuid::new_v4(),
+        label: label.into(),
+        way,
+        confirmed: false,
+    }
+}
+
+fn mcp_tool(name: &str, server: uuid::Uuid) -> AddedTool {
+    AddedTool {
+        name: name.into(),
+        description: "Makes tea 🍵.".into(),
+        input: serde_json::json!({ "type": "object" }),
+        enabled: true,
+        from: ToolFrom::Mcp {
+            server,
+            their_name: format!("the.{name}/ß"),
+            mark: "abc".into(),
+        },
+    }
+}
+
+fn http_tool(name: &str) -> AddedTool {
+    AddedTool {
+        from: ToolFrom::Http(HttpSettings {
+            method: HttpMethod::Post,
+            address: "https://tea.example/{kind}".into(),
+            parameters: vec![HttpParameter {
+                name: "kind".into(),
+                description: "Green or black.".into(),
+                shape: ParameterShape::Text,
+                required: true,
+            }],
+            header: Some("X-Key".into()),
+        }),
+        ..mcp_tool(name, uuid::Uuid::nil())
+    }
+}
+
+async fn tool_07_servers_and_their_tools_can_be_changed_and_deleted(store: Store) {
+    let mut local = server(
+        "Tea",
+        ServerWay::Local {
+            program: "npx".into(),
+            arguments: vec!["-y".into(), "a b".into(), String::new()],
+            variables: vec!["TEA_KEY".into()],
+        },
+    );
+    let remote = server(
+        "Far",
+        ServerWay::Remote {
+            address: "https://tea.example/mcp".into(),
+            has_token: true,
+        },
+    );
+    let lonely = store.add_tool(&mcp_tool("tea_make", local.id)).await;
+    assert!(matches!(lonely, Err(StoreError::NotFound)));
+    store.add_mcp_server(&local).await.unwrap();
+    store.add_mcp_server(&remote).await.unwrap();
+    local.confirmed = true;
+    local.label = "Tea house".into();
+    store.change_mcp_server(&local).await.unwrap();
+    let servers = store.mcp_servers().await.unwrap();
+    assert_eq!(servers, [local.clone(), remote.clone()]);
+
+    let mut make = mcp_tool("tea_make", local.id);
+    let far = mcp_tool("far_make", remote.id);
+    let weather = http_tool("weather");
+    for tool in [&make, &far, &weather] {
+        store.add_tool(tool).await.unwrap();
+    }
+    make.enabled = false;
+    make.description = "Other words.".into();
+    store.change_tool(&make).await.unwrap();
+    let tools = store.added_tools().await.unwrap();
+    assert_eq!(tools, [make.clone(), far.clone(), weather.clone()]);
+
+    // A conversation can use them, and stays when they are gone.
+    let mut new = draft(2);
+    new.agents[0].grants = [("tea_make".to_owned(), GrantMode::Ask)].into();
+    store.create(&new).await.unwrap();
+    store.delete_mcp_server(local.id).await.unwrap();
+    assert_eq!(store.mcp_servers().await.unwrap(), [remote]);
+    assert_eq!(store.added_tools().await.unwrap(), [far, weather]);
+    assert!(store.setup(new.id).await.is_ok());
+    let mut other = draft(2);
+    other.agents[0].grants = [("tea_make".to_owned(), GrantMode::Ask)].into();
+    let refused = store.create(&other).await;
+    assert!(matches!(refused, Err(StoreError::UnknownTool)));
+    let gone = [
+        store.change_mcp_server(&local).await,
+        store.delete_mcp_server(local.id).await,
+        store.change_tool(&make).await,
+        store.delete_tool("tea_make").await,
+    ];
+    assert!(gone.iter().all(|r| matches!(r, Err(StoreError::NotFound))));
+}
+
+async fn tool_08_added_tools_never_take_the_name_of_another(store: Store) {
+    store.save_tools(&tool_rows()).await.unwrap();
+    store.add_tool(&http_tool("weather")).await.unwrap();
+    for name in ["bash", "weather"] {
+        let taken = store.add_tool(&http_tool(name)).await;
+        assert!(matches!(taken, Err(StoreError::NameTaken)), "{name}");
+    }
+    // Hobha's own tools are neither changed nor deleted in this way.
+    for refused in [
+        store.change_tool(&http_tool("bash")).await,
+        store.delete_tool("bash").await,
+    ] {
+        assert!(matches!(refused, Err(StoreError::NotFound)));
+    }
+    store.delete_tool("weather").await.unwrap();
+    store.add_tool(&http_tool("weather")).await.unwrap();
 }
 
 /// TOOL-09: the log stays when the conversation is deleted, so it must not say what was looked for or found.
