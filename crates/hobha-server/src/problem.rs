@@ -51,6 +51,10 @@ pub enum Reason {
     NotEncrypted,
     BadKey,
     UnknownProvider,
+    /// Hobha cannot read this file. The message says why.
+    Unreadable,
+    TooLarge,
+    UnknownDocument,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.
@@ -81,6 +85,7 @@ impl Problem {
             Reason::WrongOrigin => StatusCode::FORBIDDEN,
             Reason::NotFound => StatusCode::NOT_FOUND,
             Reason::InvalidRequest => StatusCode::BAD_REQUEST,
+            Reason::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Reason::Failed | Reason::Keychain => StatusCode::INTERNAL_SERVER_ERROR,
             Reason::Closing => StatusCode::SERVICE_UNAVAILABLE,
             // Every rule of a conversation (PRD section 10).
@@ -108,6 +113,12 @@ impl From<StoreError> for Problem {
                 return Problem::new(
                     Reason::UnknownProvider,
                     "The provider of one of the agents was deleted. Choose another one.",
+                );
+            }
+            StoreError::UnknownDocument => {
+                return Problem::new(
+                    Reason::UnknownDocument,
+                    "One of the files is not in Hobha any more. Add it again.",
                 );
             }
             StoreError::StillRunning => {

@@ -11,6 +11,7 @@ async-stream.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 futures.workspace = true
+hobha-context.workspace = true
 hobha-domain.workspace = true
 hobha-llm.workspace = true
 hobha-orchestrator.workspace = true

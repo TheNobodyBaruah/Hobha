@@ -1,5 +1,6 @@
 //! Storage traits, Postgres queries and migrations.
 
+mod documents;
 mod managed;
 mod postgres;
 mod saved;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+pub use documents::{Document, Documents, Meaning, NewDocument, NewPiece, Piece, Unread};
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
 pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
@@ -46,8 +48,8 @@ pub trait EventStore: Send + Sync {
     /// Conversations and after-talks, newest first (HIST-02).
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError>;
 
-    /// Deletes a conversation with everything that belongs to it, also its after-talks (HIST-08). One
-    /// that is running is refused.
+    /// Deletes a conversation with everything that belongs to it, also its after-talks and the documents
+    /// that no other one uses (HIST-08). One that is running is refused.
     async fn delete(&self, id: SessionId) -> Result<(), StoreError>;
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError>;
@@ -170,6 +172,8 @@ pub struct NewSession {
     pub settings: Settings,
     /// In seat order.
     pub agents: Vec<NewAgent>,
+    /// The documents it uses, which are saved already.
+    pub documents: Vec<Uuid>,
     pub at: DateTime<Utc>,
 }
 
@@ -218,6 +222,8 @@ pub enum StoreError {
     Refused(ReplayError),
     #[error("the agent's provider does not exist")]
     UnknownProvider,
+    #[error("one of the documents does not exist")]
+    UnknownDocument,
     /// HIST-05.
     #[error("another conversation is already running")]
     AnotherIsRunning,

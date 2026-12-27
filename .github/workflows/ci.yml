@@ -58,6 +58,7 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     env:
       HOBHA_POSTGRES_DIR: ${{ github.workspace }}/target/postgres
+      HOBHA_ONNXRUNTIME_DIR: ${{ github.workspace }}/target/onnxruntime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,10 +72,18 @@ jobs:
       - name: Prepare Postgres with pgvector
         if: steps.postgres.outputs.cache-hit != 'true'
         run: python3 scripts/get_postgres.py target
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: onnxruntime
+        with:
+          path: target/onnxruntime
+          key: onnxruntime-${{ matrix.os }}-${{ hashFiles('scripts/get_onnxruntime.py') }}
+      - name: Prepare ONNX Runtime
+        if: steps.onnxruntime.outputs.cache-hit != 'true'
+        run: python3 scripts/get_onnxruntime.py target
       # Without the examples, because Windows cannot replace the one that is running.
       - run: >-
           cargo run -p hobha-store --example with_postgres --locked --
-          cargo test -p hobha-app -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
+          cargo test -p hobha-app -p hobha-embed -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
           --lib --bins --tests --locked -- --include-ignored
 
   # And here it uses a server that somebody else started, as in development.

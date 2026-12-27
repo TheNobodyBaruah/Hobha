@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::documents::{add_document, drop_document, get_model, read_document, read_model, search};
 use crate::guard::{self, Guard};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
@@ -49,6 +50,13 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/providers/{id}/thinking", get(thinking))
         .route("/api/agents", get(list_agents).post(add_agent))
         .route("/api/agents/{id}", patch(change_agent).delete(delete_agent))
+        .route("/api/documents", post(add_document))
+        .route("/api/documents/search", post(search))
+        .route(
+            "/api/documents/{id}",
+            get(read_document).delete(drop_document),
+        )
+        .route("/api/search-model", get(read_model).post(get_model))
         .route("/api/prompt-preview", post(preview))
         .route("/api/sessions", get(list_sessions).post(create_session))
         .route(
@@ -132,6 +140,7 @@ async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSess
         user_name,
         settings: request.settings,
         agents: agents.collect(),
+        documents: request.documents,
         at: rooms.clock().now(),
     })
 }

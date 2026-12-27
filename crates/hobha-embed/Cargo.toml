@@ -1,0 +1,24 @@
+[package]
+name = "hobha-embed"
+description = "The search model that runs on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+fastembed.workspace = true
+futures.workspace = true
+hobha-context.workspace = true
+ort.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

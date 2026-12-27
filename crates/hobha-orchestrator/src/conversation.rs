@@ -60,6 +60,8 @@ fn cleaned(new: &NewSession) -> NewSession {
     new.user_name = user_name.filter(|name| !name.is_empty());
     new.topic = one_line(&new.topic);
     new.terms = new.terms.replace('\0', "");
+    let mut seen = HashSet::new();
+    new.documents.retain(|document| seen.insert(*document));
     for agent in &mut new.agents {
         agent.name = one_line(&agent.name);
         agent.model = model_name(&agent.model);
@@ -68,12 +70,18 @@ fn cleaned(new: &NewSession) -> NewSession {
     new
 }
 
+/// The most files for one conversation (CONV-03).
+const MAX_DOCUMENTS: usize = 20;
+
 fn check_details(new: &NewSession) -> Result<(), SetupRefused> {
     if matches!(new.settings.time_limit, Some(TimeLimit::Until(end)) if end <= new.at) {
         return Err(SetupRefused::TimeHasPassed);
     }
     if new.topic.is_empty() {
         return Err(SetupRefused::NoTopic);
+    }
+    if new.documents.len() > MAX_DOCUMENTS {
+        return Err(SetupRefused::TooManyDocuments);
     }
     let mut names: HashSet<String> = new.user_name.iter().map(|n| n.to_lowercase()).collect();
     let mut avatars = HashSet::new();

@@ -148,6 +148,7 @@ impl Plan {
                 thinking_off_all: self.thinking_off_all,
             },
             agents: agents.collect(),
+            documents: Vec::new(),
             at: SystemClock.now(),
         }
     }

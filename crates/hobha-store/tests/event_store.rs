@@ -55,10 +55,16 @@ on_both_stores! {
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
+    conv_03_a_file_is_saved_once_and_goes_with_its_last_conversation
+    conv_03_documents_that_nobody_uses_are_dropped
+    conv_03_a_missing_document_is_refused
+    ctx_01_pieces_are_read_by_the_model_once
+    ctx_02_words_find_pieces_of_these_documents_only
+    ctx_02_meaning_compares_pieces_of_one_model
 }
 
-trait Both: EventStore + SavedItems {}
-impl<T: EventStore + SavedItems> Both for T {}
+trait Both: EventStore + SavedItems + Documents {}
+impl<T: EventStore + SavedItems + Documents> Both for T {}
 type Store = Arc<dyn Both>;
 
 async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
@@ -645,6 +651,204 @@ async fn prd_8_an_agent_needs_a_provider_that_exists(store: Store) {
     }
     let nothing = store.session(conversation.id).await;
     assert!(matches!(nothing, Err(StoreError::NotFound)));
+}
+
+/// A document with one piece for each text. `content` is what the file holds.
+fn document(content: &str, pieces: &[&str]) -> NewDocument {
+    let pages = (1..).zip(pieces).map(|(page, text)| NewPiece {
+        page: Some(page),
+        text: (*text).into(),
+    });
+    NewDocument {
+        id: uuid::Uuid::new_v4(),
+        title: format!("{content}.pdf"),
+        source: format!("{content}.pdf"),
+        sha256: content.into(),
+        text: pieces.join("\u{c}"),
+        pieces: pages.collect(),
+    }
+}
+
+async fn end(store: &Store, id: SessionId) {
+    let reason = EndReason::UserStopped;
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::SessionEnding { reason },
+        EventPayload::SessionEnded {},
+    ] {
+        add(&**store, id, payload).await.unwrap();
+    }
+}
+
+async fn conv_03_a_file_is_saved_once_and_goes_with_its_last_conversation(store: Store) {
+    let tea = document("tea", &["Tea.", "More."]);
+    let map = document("map", &["Here."]);
+    assert_eq!(store.add_document(&tea).await.unwrap(), tea.id);
+    assert_eq!(store.add_document(&map).await.unwrap(), map.id);
+    let again = document("tea", &["Tea.", "More."]);
+    assert_eq!(store.add_document(&again).await.unwrap(), tea.id);
+
+    let mut first = draft(2);
+    first.documents = vec![map.id, tea.id];
+    let mut second = draft(2);
+    second.documents = vec![tea.id];
+    store.create(&first).await.unwrap();
+    store.create(&second).await.unwrap();
+    assert_eq!(store.setup(first.id).await.unwrap(), first); // also the order
+
+    // A conversation uses it, so it stays.
+    store.drop_document(tea.id).await.unwrap();
+    end(&store, first.id).await;
+    store.delete(first.id).await.unwrap();
+    assert_eq!(store.document(tea.id, "m").await.unwrap().pieces, 2);
+    let gone = store.document(map.id, "m").await;
+    assert!(matches!(gone, Err(StoreError::NotFound)), "{gone:?}");
+
+    store.delete(second.id).await.unwrap(); // a draft
+    let gone = store.document(tea.id, "m").await;
+    assert!(matches!(gone, Err(StoreError::NotFound)), "{gone:?}");
+    assert!(store.unread_pieces("m", 9).await.unwrap().is_empty());
+}
+
+async fn conv_03_documents_that_nobody_uses_are_dropped(store: Store) {
+    let [used, one, other] = ["used", "one", "other"].map(|name| document(name, &["Text."]));
+    for document in [&used, &one, &other] {
+        store.add_document(document).await.unwrap();
+    }
+    let mut new = draft(2);
+    new.documents = vec![used.id];
+    store.create(&new).await.unwrap();
+
+    store.drop_document(one.id).await.unwrap();
+    assert!(store.document(one.id, "m").await.is_err());
+    assert!(store.document(other.id, "m").await.is_ok());
+    store.drop_unused_documents().await.unwrap();
+    assert!(store.document(other.id, "m").await.is_err());
+    assert!(store.document(used.id, "m").await.is_ok());
+}
+
+async fn conv_03_a_missing_document_is_refused(store: Store) {
+    let mut new = draft(2);
+    new.documents = vec![uuid::Uuid::new_v4()];
+    let refused = store.create(&new).await;
+    assert!(
+        matches!(refused, Err(StoreError::UnknownDocument)),
+        "{refused:?}"
+    );
+    let found = store.session(new.id).await;
+    assert!(
+        matches!(found, Err(StoreError::NotFound)),
+        "nothing was saved"
+    );
+}
+
+/// Numbers that point into one direction.
+fn towards(direction: usize) -> Vec<f32> {
+    let mut numbers = vec![0.1; 384];
+    numbers[direction] = 5.0;
+    numbers
+}
+
+async fn ctx_01_pieces_are_read_by_the_model_once(store: Store) {
+    let tea = document("tea", &["One.", "Two.", "Three."]);
+    store.add_document(&tea).await.unwrap();
+    let unread = store.unread_pieces("small", 2).await.unwrap();
+    assert_eq!(unread.len(), 2);
+    assert_eq!(unread[0].text, "One.");
+
+    let gone = Meaning {
+        piece: uuid::Uuid::new_v4(),
+        numbers: towards(0),
+    };
+    let mut read: Vec<Meaning> = unread
+        .iter()
+        .map(|unread| Meaning {
+            piece: unread.piece,
+            numbers: towards(1),
+        })
+        .collect();
+    read.push(gone); // it was deleted meanwhile
+    store.save_meanings("small", &read).await.unwrap();
+    let found = store.document(tea.id, "small").await.unwrap();
+    assert_eq!((found.pieces, found.read), (3, 2));
+    assert_eq!(
+        store.unread_pieces("small", 9).await.unwrap()[0].text,
+        "Three."
+    );
+    // Another model has to read everything itself.
+    assert_eq!(store.document(tea.id, "large").await.unwrap().read, 0);
+    assert_eq!(store.unread_pieces("large", 9).await.unwrap().len(), 3);
+}
+
+/// The texts of the best pieces.
+async fn texts(store: &Store, found: Result<Vec<uuid::Uuid>, StoreError>) -> Vec<String> {
+    let pieces = store.pieces(&found.unwrap()).await.unwrap();
+    pieces.into_iter().map(|piece| piece.text).collect()
+}
+
+async fn ctx_02_words_find_pieces_of_these_documents_only(store: Store) {
+    let tea = document(
+        "tea",
+        &["The kettle whistles.", "Assam is a tea.", "Milk is white."],
+    );
+    let other = document("other", &["Another kettle."]);
+    let many = document(
+        "many",
+        &["চাহ বাগিচা অসমত আছে।", "Ärzte raten zu Tee.", "चाय गरम है।"],
+    );
+    for document in [&tea, &other, &many] {
+        store.add_document(document).await.unwrap();
+    }
+    let ask = async |documents: &[uuid::Uuid], question| {
+        texts(&store, store.find_by_words(documents, question, 5).await).await
+    };
+    let found = ask(
+        &[tea.id],
+        "Why does a KETTLE whistle, and what's that: \"tea\" & 'milk'?",
+    )
+    .await;
+    assert_eq!(found.len(), 3);
+    assert_eq!(ask(&[tea.id], "kettle").await, ["The kettle whistles."]);
+    assert_eq!(ask(&[tea.id, other.id], "kettle").await.len(), 2);
+    assert!(ask(&[tea.id], "coffee").await.is_empty());
+    assert!(ask(&[tea.id], "  ?! ").await.is_empty());
+    assert!(ask(&[], "kettle").await.is_empty());
+    // Other scripts, and capital letters that are not English.
+    assert_eq!(ask(&[many.id], "চাহ").await, ["চাহ বাগিচা অসমত আছে।"]);
+    assert_eq!(ask(&[many.id], "ärzte").await, ["Ärzte raten zu Tee."]);
+    assert_eq!(ask(&[many.id], "चाय").await, ["चाय गरम है।"]);
+
+    let piece = store.find_by_words(&[tea.id], "Assam", 1).await.unwrap();
+    let piece = &store.pieces(&piece).await.unwrap()[0];
+    assert_eq!((piece.document, piece.page), (tea.id, Some(2)));
+    assert_eq!(piece.title, "tea.pdf");
+}
+
+async fn ctx_02_meaning_compares_pieces_of_one_model(store: Store) {
+    let tea = document("tea", &["One.", "Two.", "Three."]);
+    let other = document("other", &["Other."]);
+    store.add_document(&tea).await.unwrap();
+    store.add_document(&other).await.unwrap();
+    for unread in store.unread_pieces("small", 9).await.unwrap() {
+        let direction = match unread.text.as_str() {
+            "One." => 1,
+            "Two." | "Other." => 2,
+            _ => continue, // nobody has read the third one yet
+        };
+        let read = Meaning {
+            piece: unread.piece,
+            numbers: towards(direction),
+        };
+        store.save_meanings("small", &[read]).await.unwrap();
+    }
+    let near = store
+        .find_by_meaning(&[tea.id], "small", &towards(2), 5)
+        .await;
+    assert_eq!(texts(&store, near).await, ["Two.", "One."]);
+    let wrong = store
+        .find_by_meaning(&[tea.id], "large", &towards(2), 5)
+        .await;
+    assert!(wrong.unwrap().is_empty());
 }
 
 #[tokio::test]

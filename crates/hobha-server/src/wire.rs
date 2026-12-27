@@ -20,6 +20,54 @@ pub struct NewSessionRequest {
     pub settings: Settings,
     /// In the order they sit.
     pub agents: Vec<NewAgentRequest>,
+    /// Files that were added before, at most 20 (CONV-03).
+    pub documents: Vec<Uuid>,
+}
+
+/// A file that Hobha has read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DocumentView {
+    pub id: Uuid,
+    pub name: String,
+    /// The search looks for pieces of the text.
+    pub pieces: u32,
+    /// How many of them can already be found by their meaning.
+    pub read: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SearchRequest {
+    pub documents: Vec<Uuid>,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SearchView {
+    /// The best first.
+    pub pieces: Vec<FoundPiece>,
+    /// Or only by words, because the search model is missing.
+    pub by_meaning: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FoundPiece {
+    pub document: Uuid,
+    pub name: String,
+    pub page: Option<u32>,
+    pub text: String,
+}
+
+/// The model on this computer that finds text by its meaning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SearchModelView {
+    pub is_here: bool,
+    /// How many bytes the download has.
+    pub size: u64,
+    /// How many of them have come, while it is downloaded.
+    pub so_far: Option<u64>,
+    /// Why it does not work, for people to read.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

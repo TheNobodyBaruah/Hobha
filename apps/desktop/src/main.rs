@@ -8,7 +8,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hobha_app::{App, Connection, ConversationId, Database, Keychain, OpenProblem, Setup};
+use hobha_app::{
+    App, Connection, ConversationId, Database, DocumentTools, Keychain, OpenProblem, Setup,
+};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
@@ -63,6 +65,10 @@ async fn export_conversation(
 }
 
 fn main() {
+    // First of all, because this one never opens a window.
+    if hobha_app::read_document() {
+        return;
+    }
     let app = tauri::Builder::default()
         // First, so that a second Hobha ends before it does anything else.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -90,10 +96,7 @@ fn setup(app: &AppHandle) -> tauri::Result<Setup> {
     let database = match env::var("HOBHA_DATABASE_URL") {
         Ok(address) => Database::External(address),
         Err(_) => Database::Managed {
-            programs: match env::var_os("HOBHA_POSTGRES_DIR") {
-                Some(folder) => PathBuf::from(folder),
-                None => app.path().resource_dir()?.join("postgres"),
-            },
+            programs: beside(app, "HOBHA_POSTGRES_DIR", "postgres")?,
             // The "local" folder, because Windows may copy the other one to other computers.
             home: app.path().app_local_data_dir()?.join("database"),
         },
@@ -102,7 +105,20 @@ fn setup(app: &AppHandle) -> tauri::Result<Setup> {
         database,
         secrets: Arc::new(Keychain),
         allowed_origins: vec![ORIGIN.to_owned()],
+        documents: DocumentTools {
+            program: env::current_exe()?,
+            runtime: beside(app, "HOBHA_ONNXRUNTIME_DIR", "onnxruntime")?,
+            model: app.path().app_local_data_dir()?.join("search-model"),
+        },
     })
+}
+
+/// A folder that comes with Hobha. For development, a variable can point to another one.
+fn beside(app: &AppHandle, variable: &str, folder: &str) -> tauri::Result<PathBuf> {
+    match env::var_os(variable) {
+        Some(other) => Ok(other.into()),
+        None => Ok(app.path().resource_dir()?.join(folder)),
+    }
 }
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {

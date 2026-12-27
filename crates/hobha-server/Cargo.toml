@@ -14,11 +14,13 @@ futures.workspace = true
 getrandom.workspace = true
 hobha-context.workspace = true
 hobha-domain.workspace = true
+hobha-ingest.workspace = true
 hobha-llm.workspace = true
 hobha-orchestrator.workspace = true
 hobha-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
@@ -27,7 +29,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 hobha-testkit.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["query"] }
 
 [lints]
 workspace = true
