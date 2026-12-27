@@ -52,6 +52,8 @@ pub(crate) struct Reply {
     /// What the model needs back with this reply (THK-04).
     pub data: Option<Value>,
     pub calls: Vec<ToolCall>,
+    /// The agent had to answer, for this reason, and its model asked for the `calls` all the same.
+    too_late: Option<&'static str>,
     usage: Vec<Usage>,
 }
 
@@ -182,8 +184,8 @@ impl Actor {
 
     /// Asks the model once, and listens until it is done.
     async fn ask_model(&mut self, turn: &Turn<'_>) -> Result<(Reply, ReplyEnd), Halt> {
-        let (request, given) = self.request(turn);
-        let may_call = request.may_call;
+        let has_to_answer = self.has_to_answer(turn);
+        let (request, given) = self.request(turn, has_to_answer.is_none());
         // Starting and resuming made sure that every agent has a provider.
         let mut items = attempts(self.providers[&turn.agent].clone(), request);
         let mut reply = Reply {
@@ -200,13 +202,14 @@ impl Actor {
                 Some(TurnItem::Finished(reason)) if reply.calls.is_empty() => {
                     break ReplyEnd::Finished(reason);
                 }
-                Some(TurnItem::Finished(StopReason::UsesTools)) if may_call => {
+                Some(TurnItem::Finished(StopReason::UsesTools)) if has_to_answer.is_none() => {
                     break ReplyEnd::UsesTools;
                 }
-                // It asked for a tool although it had to answer. Nobody will answer that, so the model must
-                // not be shown it again either.
+                // It asked for a tool although it had to answer, or was cut off while it asked. The model gets
+                // no answer to that, so it must not be shown it again either.
                 Some(TurnItem::Finished(_)) => {
                     reply.data = None;
+                    reply.too_late = has_to_answer;
                     break if reply.text.trim().is_empty() {
                         ReplyEnd::Failed("the model asked for a tool instead of answering".into())
                     } else {
@@ -277,6 +280,10 @@ impl Actor {
             reply.data = None;
         }
         let mut events = self.what_it_took(turn, &mut reply);
+        if let Some(why) = reply.too_late {
+            let calls = std::mem::take(&mut reply.calls);
+            events.extend(self.calls_too_late(turn, calls, why, events.len()));
+        }
         let nothing_said = reply.text.trim().is_empty();
         let sources = named_sources(&reply.text, &reply.given, &self.log.events, agent);
         let cancelled = |reason| EventPayload::TurnCancelled {
@@ -340,7 +347,7 @@ impl Actor {
         Ok(())
     }
 
-    fn request(&self, turn: &Turn) -> (ChatRequest, Vec<Source>) {
+    fn request(&self, turn: &Turn, may_call: bool) -> (ChatRequest, Vec<Source>) {
         let log = &self.log;
         let agent = turn.agent;
         let budget = self.room.budget(agent);
@@ -369,7 +376,7 @@ impl Actor {
             // asks for short turns instead.
             max_output_tokens: None,
             tools: turn.tools.clone(),
-            may_call: self.has_to_answer(turn).is_none(),
+            may_call,
         };
         (request, prompt.sources)
     }

@@ -26,8 +26,9 @@ Newest first. Each entry says what was decided and why.
   are private, it cannot be copied, and running the tool uses it up. So code that skips the check does not compile.
 - **The check comes right before the tool runs.** A new "Deny" counts at once and stops a tool that is running. A tool
   that is newly allowed comes with the next turn, because the services want the beginning of a request to stay the same.
-- **A tool name that a model made up is refused,** and the call is in the events and in the log. The exception is an agent
-  without any tools: if its model asks for one all the same, nothing runs, and the turn fails with that reason.
+- **A tool name that a model made up is refused,** and the call is in the events and in the log. So is a call that comes
+  when the model has to answer: without any tools, after 8 calls, or when time, money or room has run out. The turn
+  is over by then, so the model never gets an answer to such a call, and later prompts leave it out.
 - **No address runs a tool.** The page can only change grants and answer an open question.
 
 **How a turn works now**

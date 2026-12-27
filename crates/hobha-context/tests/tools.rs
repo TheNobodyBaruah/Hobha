@@ -23,6 +23,7 @@ fn step(table: &mut Table, step: u32, said: &str, data: Option<Value>, outputs: 
             id: format!("c{step}{n}"),
             step,
             said: if n == 0 { said.into() } else { String::new() },
+            too_late: false,
         });
         calls.push(table.session.last_seq);
     }
@@ -143,6 +144,7 @@ fn tool_04_an_agent_is_told_why_a_tool_was_refused() {
         id: "c".into(),
         step: 0,
         said: String::new(),
+        too_late: false,
     });
     let call = table.session.last_seq;
     table.add(EventPayload::ToolCallFinished {

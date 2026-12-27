@@ -96,6 +96,7 @@ impl Actor {
                 id: call.id.clone(),
                 step: turn.step,
                 said: std::mem::take(&mut reply.text), // only the first one has it
+                too_late: false,
             });
         }
         self.log.record_together(events).await?;
@@ -118,10 +119,7 @@ impl Actor {
     ) -> Result<Called, Halt> {
         let has_to_answer = self.has_to_answer(turn);
         turn.calls += 1;
-        if !turn.tools.iter().any(|tool| tool.name == call.name) {
-            return Ok(Called::Refused("You have no tool with this name."));
-        }
-        if let Some(why) = has_to_answer {
+        if let Some(why) = why_not(turn, call, has_to_answer) {
             return Ok(Called::Refused(why));
         }
         let answer = self
@@ -154,6 +152,42 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// For the log: what a model asked for although it had to answer (TOOL-09). Nothing of this is done.
+    pub(crate) fn calls_too_late(
+        &self,
+        turn: &Turn,
+        calls: Vec<ToolCall>,
+        why: &'static str,
+        before: usize,
+    ) -> Vec<EventPayload> {
+        let mut seq = Seq(self.log.session.last_seq.0 + before as u64);
+        let mut events = Vec::new();
+        for call in calls {
+            seq = seq.next();
+            let output = why_not(turn, &call, Some(why)).unwrap_or(why).into();
+            events.push(EventPayload::ToolCallRequested {
+                agent: turn.agent,
+                turn: turn.began,
+                tool: call.name,
+                input: call.input,
+                id: call.id,
+                step: turn.step,
+                said: String::new(),
+                too_late: true,
+            });
+            events.push(EventPayload::ToolCallFinished {
+                agent: turn.agent,
+                call: seq,
+                output,
+                failed: true,
+                refused: true,
+                sources: Vec::new(),
+            });
+            seq = seq.next();
+        }
+        events
     }
 
     /// Asks the user whether this call may run (TOOL-02).
@@ -332,5 +366,18 @@ impl Actor {
             }
             _ => None,
         }
+    }
+}
+
+/// What speaks against a call before its grant is even looked at.
+fn why_not(
+    turn: &Turn,
+    call: &ToolCall,
+    has_to_answer: Option<&'static str>,
+) -> Option<&'static str> {
+    if turn.tools.iter().any(|tool| tool.name == call.name) {
+        has_to_answer
+    } else {
+        Some("You have no tool with this name.")
     }
 }

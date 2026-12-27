@@ -969,6 +969,7 @@ async fn tool_09_the_log_outlives_the_conversation_and_keeps_nothing_private() {
             id: "SECRET id".into(),
             step: 0,
             said: "SECRET words".into(),
+            too_late: false,
         };
         let gives = |call| EventPayload::ToolCallFinished {
             agent,

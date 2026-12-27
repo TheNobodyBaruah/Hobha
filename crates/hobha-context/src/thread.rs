@@ -254,8 +254,12 @@ impl Thread {
                         id,
                         step,
                         said,
+                        too_late,
                         ..
                     } => {
+                        if *too_late {
+                            continue; // and so its result has no place either
+                        }
                         let call = ToolCall {
                             id: id.clone(),
                             name: tool.clone(),

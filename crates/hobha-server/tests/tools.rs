@@ -232,20 +232,26 @@ async fn sec_03_hand_made_requests_give_no_permission() {
         problem(api.post(address, json!({})).await, StatusCode::NOT_FOUND).await;
     }
 
-    // It was never granted, so the model is not told about it. Asking all the same only costs it its turn.
+    // It was never granted, so the model is not told about it, and is refused when it asks all the same.
     let mut stream = api.watch(id, 0).await;
     api.done(&path(id, "/start"), Value::Null).await;
-    let mut failed = false;
+    let (mut refused, mut failed) = (0, false);
     while let Some(event) = stream.event().await {
-        assert!(!matches!(
-            event.payload,
-            EventPayload::ToolCallRequested { .. } | EventPayload::ToolCallFinished { .. }
-        ));
+        if let EventPayload::ToolCallFinished {
+            refused: true,
+            output,
+            ..
+        } = &event.payload
+        {
+            assert!(!output.contains("tea.txt"));
+            refused += 1;
+        }
         failed |= matches!(&event.payload,
             EventPayload::TurnCancelled { reason: Some(CancelReason::Failed(why)), .. }
                 if why == "the model asked for a tool instead of answering");
     }
     assert!(failed);
+    assert_eq!(refused, 1);
     assert!(mock.requests()[0].tools.is_empty());
 }
 

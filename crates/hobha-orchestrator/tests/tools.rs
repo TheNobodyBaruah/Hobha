@@ -13,7 +13,7 @@ use hobha_llm::ProviderError;
 use hobha_orchestrator::{Conversation, Refused};
 use hobha_testkit::{MockProvider, MockReply};
 use hobha_tools::ToolError;
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn one_turn() -> Settings {
     turns(1)
@@ -80,45 +80,110 @@ fn text(mock: &MockProvider) -> String {
     format!("{:?}", mock.requests())
 }
 
-/// The owner's example: "I can give you access to run web search, but not write a file."
+/// The owner's example: "I can give you access to run web search, but not write a file." Sam may only search, and
+/// Riya may only write.
 #[tokio::test(start_paused = true)]
 async fn tool_02_owner_example() {
     let tools = vec![
         PretendTool::new("web_search").gives("Tea is older than coffee."),
-        PretendTool::new("write_file"),
+        PretendTool::new("write_file").gives("It is written."),
     ];
     let used: Vec<_> = tools.iter().map(|tool| tool.used.clone()).collect();
+    let write = |text: &str| asks_for("write_file", json!({ "path": "tea.txt", "text": text }));
+    // Neither was told about the second tool, and both ask for it all the same.
     let sam = vec![
-        search("tea"),
-        // It was never told about this one, and asks for it all the same.
-        asks_for("write_file", json!({ "path": "/tmp/x", "text": "tea" })),
+        search("Sam"),
+        write("Sam"),
         MockReply::says("Tea is older."),
     ];
-    let grants = [(0, "web_search", Allow), (0, "write_file", Deny)];
-    let table = Table::with_tools(one_turn(), vec![sam, vec![]], tools, &grants).await;
+    let riya = vec![
+        write("Riya"),
+        search("Riya"),
+        MockReply::says("I wrote it down."),
+    ];
+    let grants = [
+        (0, "web_search", Allow),
+        (0, "write_file", Deny),
+        (1, "web_search", Deny),
+        (1, "write_file", Allow),
+    ];
+    let table = Table::with_tools(turns(2), vec![sam, riya], tools, &grants).await;
     table.talk.start().await.unwrap();
     table.ended().await;
 
-    // Neither its prompt nor its list of tools has the denied one.
-    let requests = table.mocks[0].requests();
-    assert_eq!(requests.len(), 3);
-    for request in &requests {
-        let names: Vec<_> = request.tools.iter().map(|tool| &tool.name).collect();
-        assert_eq!(names, ["web_search"]);
+    // Neither the prompt nor the list of tools has the one that is denied.
+    for (seat, own, denied) in [
+        (0, "web_search", "write_file"),
+        (1, "write_file", "web_search"),
+    ] {
+        let requests = table.mocks[seat].requests();
+        assert_eq!(requests.len(), 3);
+        for request in &requests {
+            let names: Vec<_> = request.tools.iter().map(|tool| &tool.name).collect();
+            assert_eq!(names, [own]);
+        }
+        // Later it stands there, because the model itself has named it.
+        for request in &requests[..2] {
+            assert!(!format!("{:?}", request.messages).contains(denied));
+        }
     }
-    assert!(!format!("{:?}", requests[0].messages).contains("write_file"));
 
-    // The call ran only for the tool that is allowed.
-    assert_eq!(*used[0].lock().unwrap(), [json!({ "query": "tea" })]);
-    assert_eq!(*used[1].lock().unwrap(), Vec::<Value>::new());
+    // Each tool ran once, for the one who may use it.
+    assert_eq!(*used[0].lock().unwrap(), [json!({ "query": "Sam" })]);
+    assert_eq!(
+        *used[1].lock().unwrap(),
+        [json!({ "path": "tea.txt", "text": "Riya" })]
+    );
+    // Both refusals are in the log.
     assert_eq!(
         results(&table.events().await),
         [
             "web_search: Tea is older than coffee.",
             "refused write_file: You have no tool with this name.",
+            "write_file: It is written.",
+            "refused web_search: You have no tool with this name.",
         ]
     );
-    assert_eq!(table.thread().await, ["Sam: Tea is older."]);
+    assert_eq!(
+        table.thread().await,
+        ["Sam: Tea is older.", "Riya: I wrote it down."]
+    );
+}
+
+/// TOOL-09: the log has every call, also of a model that has no tools at all and asks for one. The model is not
+/// shown such a call again.
+#[tokio::test(start_paused = true)]
+async fn tool_09_a_call_without_any_tools_is_refused_and_logged() {
+    let tools = vec![PretendTool::new("bash")];
+    let used = tools[0].used.clone();
+    let bash = asks_for("bash", json!({ "command": "rm" }));
+    let sam = vec![
+        MockReply {
+            text: "Tea.".into(),
+            ..bash.clone()
+        },
+        bash,
+    ];
+    let table = Table::with_tools(turns(3), vec![sam, vec![]], tools, &[]).await;
+    table.talk.start().await.unwrap();
+    table.ended().await;
+    assert!(used.lock().unwrap().is_empty());
+    let refused = "refused bash: You have no tool with this name.";
+    let events = table.events().await;
+    assert_eq!(results(&events), [refused, refused]);
+    assert_eq!(table.thread().await[0], "Sam: Tea.");
+    assert!(!text(&table.mocks[0]).contains("bash"));
+    assert_eq!(table.mocks[0].requests().len(), 2);
+    let failed = events.iter().filter(|event| {
+        matches!(
+            event.payload,
+            EventPayload::TurnCancelled {
+                reason: Some(CancelReason::Failed(_)),
+                ..
+            }
+        )
+    });
+    assert_eq!(failed.count(), 1, "the second turn has no answer");
 }
 
 /// SEC-03: nothing that a file, a page or another agent says can give a permission.
@@ -341,11 +406,8 @@ async fn tool_09_a_turn_has_at_most_eight_calls() {
     assert_eq!(used.lock().unwrap().len(), 8);
     let events = table.events().await;
     let got = results(&events);
-    assert_eq!(got.len(), 9);
-    assert_eq!(
-        got[8],
-        "refused web_search: No more tools in this turn. Answer now."
-    );
+    let refused = "refused web_search: No more tools in this turn. Answer now.";
+    assert_eq!(got[8..], [refused, refused]); // the second one came with the answer
     let may: Vec<bool> = table.mocks[0]
         .requests()
         .iter()

@@ -183,6 +183,8 @@ pub enum EventPayload {
         step: u32,
         /// What the agent said before it asked. Only in the first call of a step.
         said: String,
+        /// It had to answer, so this was refused without another word. The model is not shown it again.
+        too_late: bool,
     },
     /// The user has to decide about this call.
     ToolApprovalAsked {

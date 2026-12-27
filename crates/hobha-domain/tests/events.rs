@@ -142,10 +142,12 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 id: "c1".into(),
                 step: 1,
                 said: "Let me look.".into(),
+                too_late: false,
             },
             json!({ "kind": "ToolCallRequested", "payload": {
                 "agent": id, "turn": 5, "tool": "web_search", "input": { "query": "tea" },
-                "id": "c1", "step": 1, "said": "Let me look." } }),
+                "id": "c1", "step": 1, "said": "Let me look.",
+                "too_late": false } }),
             UserOnly,
         ),
         (

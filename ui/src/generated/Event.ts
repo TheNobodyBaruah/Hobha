@@ -63,7 +63,11 @@ step: number,
 /**
  * What the agent said before it asked. Only in the first call of a step.
  */
-said: string, } } | { "kind": "ToolApprovalAsked", "payload": { agent: AgentId, call: Seq, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, by: DecidedBy, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, 
+said: string, 
+/**
+ * It had to answer, so this was refused without another word. The model is not shown it again.
+ */
+too_late: boolean, } } | { "kind": "ToolApprovalAsked", "payload": { agent: AgentId, call: Seq, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, by: DecidedBy, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, 
 /**
  * What the agent reads. It can be shorter than what the tool gave.
  */
