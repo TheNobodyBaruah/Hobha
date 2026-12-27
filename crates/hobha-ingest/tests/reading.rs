@@ -149,7 +149,7 @@ fn conv_03_html_becomes_what_a_reader_sees() {
 
 /// A small model has no room for the menus of a website.
 #[test]
-fn conv_03_only_the_main_part_of_a_page_is_read() {
+fn conv_03_only_the_main_part_of_a_web_page_is_read() {
     for (page, expected) in [
         (
             "Menu<main><nav>Contents</nav><h1>Tea</h1>Old.</main>Donate",
@@ -162,8 +162,11 @@ fn conv_03_only_the_main_part_of_a_page_is_read() {
         ("Tea<main><script>show()</script></main>", "Tea"),
         ("<nav>Tea</nav>", "Tea"),
     ] {
-        assert_eq!(whole(Format::Html, page.as_bytes()), expected, "{page}");
+        assert_eq!(whole(Format::WebPage, page.as_bytes()), expected, "{page}");
     }
+    // CTX-01: nothing of the user's own file is left out.
+    let file = b"<nav>Contents</nav><main>Tea</main><footer>Note 1</footer>";
+    assert_eq!(whole(Format::Html, file), "Contents\nTea\nNote 1");
 }
 
 #[test]

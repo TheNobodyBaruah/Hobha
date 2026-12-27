@@ -29,6 +29,8 @@ pub enum Format {
     Html,
     Markdown,
     Text,
+    /// HTML from a website, with menus around its main part. A file of the user is always read whole.
+    WebPage,
 }
 
 impl Format {
@@ -84,6 +86,7 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Vec<Page>, Unreadable> {
         Format::Pdf => pdf::read(bytes)?,
         Format::Docx => vec![whole(docx::read(bytes)?)],
         Format::Html => vec![whole(html::read(&text::decode(bytes, true)?))],
+        Format::WebPage => vec![whole(html::read_main(&text::decode(bytes, true)?))],
         Format::Markdown | Format::Text => vec![whole(text::decode(bytes, false)?)],
     };
     let mut length = 0;

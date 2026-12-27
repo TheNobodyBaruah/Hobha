@@ -41,8 +41,12 @@ const LINES: [&str; 30] = [
     "ul",
 ]; // `table` needs no place here, because its rows have one
 
-/// Around its main part, a website has menus and other things that are on all of its pages.
 pub fn read(html: &str) -> String {
+    text_of(*Html::parse_document(html).root_element(), false)
+}
+
+/// Around its main part, a website has menus and other things that are on all of its pages.
+pub fn read_main(html: &str) -> String {
     let page = Html::parse_document(html);
     let whole = *page.root_element();
     let main = Selector::parse("main, [role=main]").expect("this is right");

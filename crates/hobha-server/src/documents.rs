@@ -177,7 +177,7 @@ impl Library {
         let bytes = to_bytes(request.into_body(), MOST_FILE).await;
         let bytes = bytes.map_err(|_| Unreadable::TooLarge)?.to_vec();
         let sha256 = hash(format, &bytes);
-        let pages = self.reader.read(&name, bytes).await?;
+        let pages = self.reader.read(format, bytes).await?;
         self.keep(name.clone(), name, sha256, &pages).await
     }
 
@@ -188,7 +188,7 @@ impl Library {
         page: Download,
         text: &[Page],
     ) -> Result<DocumentView, Problem> {
-        let sha256 = hash(format(page.kind).0, &page.bytes);
+        let sha256 = hash(format(page.kind), &page.bytes);
         let name = cut(&name, LONGEST);
         self.keep(name, page.address, sha256, text).await
     }
@@ -196,7 +196,7 @@ impl Library {
     /// The text of a web page. The error is for the user, or for a model.
     pub async fn read_page(&self, kind: Kind, bytes: Vec<u8>) -> Result<Vec<Page>, String> {
         let _others_wait = self.reading.acquire().await;
-        let pages = self.reader.read(format(kind).1, bytes).await;
+        let pages = self.reader.read(format(kind), bytes).await;
         pages.map_err(|why| match (kind, why) {
             (Kind::Html, Unreadable::NoText) => {
                 "This page has no text of its own. Some pages show it only in a browser.".into()
@@ -509,12 +509,11 @@ fn hash(format: Format, bytes: &[u8]) -> String {
     numbers.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// What a web page is, and a name from which the reader can tell.
-fn format(kind: Kind) -> (Format, &'static str) {
+fn format(kind: Kind) -> Format {
     match kind {
-        Kind::Html => (Format::Html, "page.html"),
-        Kind::Pdf => (Format::Pdf, "page.pdf"),
-        Kind::Text => (Format::Text, "page.txt"),
+        Kind::Html => Format::WebPage,
+        Kind::Pdf => Format::Pdf,
+        Kind::Text => Format::Text,
     }
 }
 

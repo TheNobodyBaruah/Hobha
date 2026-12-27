@@ -62,7 +62,12 @@ struct Input {
 
 impl ReadDocument {
     #[must_use]
-    pub fn new(files: Vec<FileInfo>, shelf: Arc<dyn Shelf>, workspace: Workspace) -> ReadDocument {
+    pub fn new(
+        mut files: Vec<FileInfo>,
+        shelf: Arc<dyn Shelf>,
+        workspace: Workspace,
+    ) -> ReadDocument {
+        name_apart(&mut files);
         ReadDocument {
             about: ReadDocument::about_files(&files),
             files,
@@ -254,6 +259,20 @@ impl FileInfo {
             Some(1) => format!("\"{}\", 1 page", self.name),
             Some(pages) => format!("\"{}\", {pages} pages", self.name),
             None => format!("\"{}\", no pages", self.name),
+        }
+    }
+}
+
+/// Two links or files can have the same name. The second one then ends with "(2)", so that both can be opened.
+fn name_apart(files: &mut [FileInfo]) {
+    for place in 1..files.len() {
+        let (before, rest) = files.split_at_mut(place);
+        let there = |name: &str| before.iter().any(|file| file.name == name);
+        let name = rest[0].name.clone();
+        let mut number = 1;
+        while there(&rest[0].name) {
+            number += 1;
+            rest[0].name = format!("{name} ({number})");
         }
     }
 }

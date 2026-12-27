@@ -172,6 +172,14 @@ async fn conv_03_a_link_becomes_a_document() {
         api.post("/api/documents/link", json!({ "address": address }))
             .await
     };
+    let secret = add("https://tea.example/oolong?key=abc#top").await;
+    let secret: DocumentView = secret.json().await.unwrap();
+    assert_eq!(secret.name, "tea.example/oolong");
+    // The same page as a file is a document of its own, because files are read whole.
+    let file = api.request(Method::POST, "/api/documents?name=shop.html");
+    let file = file.body("<title>Shop</title><nav>Menu</nav><main>Oolong is half green.[1]</main>");
+    let file: DocumentView = file.send().await.unwrap().json().await.unwrap();
+    assert_ne!(file.id, secret.id);
     let added = add("https://tea.example/oolong").await;
     assert_eq!(added.status(), StatusCode::CREATED);
     let added: DocumentView = added.json().await.unwrap();

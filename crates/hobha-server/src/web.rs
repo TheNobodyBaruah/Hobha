@@ -89,11 +89,13 @@ pub async fn add_link(
     let unreadable = |why: String| Problem::new(Reason::Unreadable, &why);
     let got = rooms.web.get(&address).await;
     let got = got.map_err(|why| unreadable(why.to_string()))?;
-    // What the user wrote, and not the title, which the website could change into anything (SEC-03).
+    // What the user wrote, and not the title, which the website could change into anything (SEC-03). What
+    // comes after `?` may have a key in it, and every agent's provider is sent the name.
     let name = one_line(&address.replace('\0', ""));
     let name = name
         .split_once("://")
         .map_or(name.as_str(), |(_, rest)| rest);
+    let name = name.split(['?', '#']).next().unwrap_or_default();
     let name = name.trim_end_matches('/').to_owned();
     let pages = rooms.library.read_page(got.kind, got.bytes.clone()).await;
     let pages = pages.map_err(unreadable)?;

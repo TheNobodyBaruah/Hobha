@@ -28,6 +28,11 @@ Newest first. Each entry says what was decided and why.
 - **Deleting first renames the folder.** If a file is open in another program, that fails, and nothing is deleted. Folders
   that belong to no conversation are left alone, because they could belong to another database.
 
+- **An agent is shown only the start and the end of a long file that it wrote,** or of anything else long that it asks a
+  tool for (CTX-04). A file can be longer than all that a small model may read. The tool, the events and the chat have
+  all of it. Room for this is kept free, at most 1,000 tokens. Only the data that some services
+  want back unchanged is never shortened. If a service then says "too long", the results go, as before.
+
 **Web pages (SEC-04)**
 
 - **The address is checked when the connection is made,** and again after each redirect. So a name cannot lead somewhere
@@ -35,9 +40,10 @@ Newest first. Each entry says what was decided and why.
 - **No proxy is used,** because it would look up the names itself, unchecked. Where only a proxy leads to the internet,
   `fetch_page` does not work.
 - **Only the main part of a page is read,** if it says which one that is (`<main>`), and never its menus (`<nav>`). In a
-  trial, the menus of Wikipedia took all the room that a small model had. This also counts for the user's HTML files.
+  trial, the menus of Wikipedia took all the room that a small model had. The user's own HTML files are read whole.
 - **Programs in pages do not run.** Pages that need them look empty, and the agent is told so.
 - **A web link is called by its address** and not by the title of the page, which the website could change into anything.
+  What comes after `?` is left out, because it may have a key in it, and providers are sent the name.
 - **`[3]` in a page becomes `(3)`,** so that it does not look like one of the user's files.
 
 **Searching the web (TOOL-10)**
