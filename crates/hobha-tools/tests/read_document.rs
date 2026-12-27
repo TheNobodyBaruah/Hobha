@@ -58,6 +58,27 @@ async fn call(input: Value) -> Result<Output, ToolError> {
     tool.call(granted(READ_DOCUMENT, input)).await
 }
 
+/// Two links of one website can have the same name, because what comes after `?` is not in it.
+#[tokio::test]
+async fn tool_01_files_with_the_same_name_can_both_be_read() {
+    let file = || FileInfo {
+        name: "Tea report.pdf".into(),
+        pages: None,
+    };
+    let files = vec![file(), file(), file()];
+    let tool = ReadDocument::new(files, Arc::new(Pretend), nothing_written());
+    let about = &tool.about().description;
+    assert!(about.contains("\"Tea report.pdf (2)\"") && about.contains("\"Tea report.pdf (3)\""));
+    for (name, text) in [
+        ("Tea report.pdf", "Tea is old."),
+        ("Tea report.pdf (2)", "Buy milk."),
+    ] {
+        let input = json!({ "file": name });
+        let output = tool.call(granted(READ_DOCUMENT, input)).await.unwrap();
+        assert!(output.text.contains(text), "{}", output.text);
+    }
+}
+
 #[tokio::test]
 async fn tool_01_read_document_reads_a_page() {
     let output = call(json!({ "file": "Tea report.pdf", "page": 3 }))

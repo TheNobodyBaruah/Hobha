@@ -41,6 +41,7 @@ Newest first. Each entry says what was decided and why.
   `fetch_page` does not work.
 - **Only the main part of a page is read,** if it says which one that is (`<main>`), and never its menus (`<nav>`). In a
   trial, the menus of Wikipedia took all the room that a small model had. The user's own HTML files are read whole.
+  Such a model still sees only the start and the end of a long page.
 - **Programs in pages do not run.** Pages that need them look empty, and the agent is told so.
 - **A web link is called by its address** and not by the title of the page, which the website could change into anything.
   What comes after `?` is left out, because it may have a key in it, and providers are sent the name.
