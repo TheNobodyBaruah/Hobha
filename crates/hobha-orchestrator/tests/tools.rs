@@ -765,6 +765,34 @@ async fn ctx_04_long_files_that_an_agent_writes_are_shortened_only_for_the_agent
     );
 }
 
+/// Some models need their thinking back, together with the whole call. That does not fit if the call is a long file.
+#[tokio::test(start_paused = true)]
+async fn ctx_04_thinking_with_a_long_file_is_left_out() {
+    let long = "Tea is green. ".repeat(20_000);
+    let write = |text: &str| MockReply {
+        reasoning: Some(json!({ "signature": "sign", "text": text })),
+        ..asks_for("write_file", json!({ "file": "tea.md", "text": text }))
+    };
+    let sam = vec![write(&long), write("Tea."), MockReply::says("Saved.")];
+    let tools = vec![PretendTool::new("write_file")];
+    let grants = [(0, "write_file", Allow)];
+    let table = Table::with_tools(one_turn(), vec![sam, vec![]], tools, &grants).await;
+    table.talk.start().await.unwrap();
+    table.ended().await;
+    assert_eq!(table.thread().await, ["Sam: Saved."]);
+    let requests = table.mocks[0].requests();
+    for request in &requests {
+        assert!(size(&request.messages) <= u64::from(USUAL_LIMIT));
+    }
+    let kept = |n: usize| -> Vec<bool> {
+        let messages = requests[n].messages.iter();
+        let asked = messages.filter(|message| !message.calls.is_empty());
+        asked.map(|message| message.reasoning.is_some()).collect()
+    };
+    assert_eq!(kept(1), [false]);
+    assert_eq!(kept(2), [false, true]);
+}
+
 /// If the service counts more than Hobha does, less is sent, and in the end what the tools gave goes.
 #[tokio::test(start_paused = true)]
 async fn ctx_04_a_turn_with_tools_that_is_too_long_still_ends() {

@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: MCP servers and HTTP tools (M5.5)
+
+**Thinking and the reading limit (CTX-04, THK-04)**
+
+- **Thinking goes back to its model only if it leaves enough room for what tools give:** at most half of what is left.
+  OpenAI, Claude and Gemini want it back together with the whole call, and a call can hold a file that is longer than all
+  that the model may read. Without it, the agent is shown the short form of its call, and the model loses that one thought.
+- **This is decided once for each step, before it is first sent,** and only from the steps before it. Claude refuses
+  thinking if an earlier piece was taken away later, but not if it was never there. Google has a placeholder for a missing
+  one. The plan was to leave out the whole step. This way the agent still sees what it did.
+
 ## 2026-12-27: Searching, web pages and written files (M5.4)
 
 **The owner's decisions**

@@ -190,14 +190,15 @@ fn run_06_a_cancelled_turn_leaves_nothing_of_its_tools() {
     assert!(!text(&table.prompt(SAM)).contains("Secret"));
 }
 
-/// In the open turn nothing of a step may be missing: Google and Anthropic would refuse the request.
+/// In the open turn the model goes on from its own thinking, also where later turns do without it. Too much of it is
+/// left out as a whole, which every service accepts (CTX-04).
 #[test]
-fn thk_04_the_open_turn_always_keeps_its_data() {
+fn thk_04_the_open_turn_keeps_its_data() {
     let mut table = with_tools();
     table.budget = Budget::new(None, Window::known(4_096));
     table.has_files(&[("tea.pdf", None, "Tea.")], true);
     table.starts(SAM);
-    let long = json!({ "signature": "word ".repeat(700) });
+    let long = json!({ "signature": "word ".repeat(100) });
     step(&mut table, 0, "", Some(long.clone()), &["Tea."]);
     let prompt = build_prompt(
         &table.setup,
@@ -326,7 +327,8 @@ fn ctx_04_the_limit_holds_with_tools() {
             let most = room_for_result(table.budget, used).unwrap();
             let output = shorten_result(&"Tea leaves are green. ".repeat(20_000), most);
             step(&mut table, n, "", None, &[&output]);
-            used += asking_size(table.budget, "", &[call("c", 0)]) + result_size(&output);
+            used +=
+                asking_size(table.budget, used, "", &[call("c", 0)], None) + result_size(&output);
             table.prompt(SAM); // it checks the size
         }
     }
@@ -372,7 +374,7 @@ fn ctx_04_the_limit_holds_when_an_agent_writes_long_files() {
                     input,
                     ..call("c", 0)
                 };
-                used += asking_size(table.budget, &said, &[call]);
+                used += asking_size(table.budget, used, &said, &[call], None);
                 let most = room_for_result(table.budget, used).unwrap();
                 let output = shorten_result(&"Saved. ".repeat(20_000), most);
                 used += result_size(&output);
@@ -388,6 +390,72 @@ fn ctx_04_the_limit_holds_when_an_agent_writes_long_files() {
                 assert!(prompt.contains("tea.md") && prompt.contains("only for you"));
                 assert!(prompt.contains(&format!("Start {n}.")), "{tokens_in_all}");
                 assert!(prompt.contains(&format!("End {n}.")), "{tokens_in_all}");
+            }
+            table.says(Author::Agent(SAM), None, "It is saved.");
+        }
+    }
+}
+
+/// A service wants its thinking back together with the whole call. If that is too long, neither is sent, and the
+/// agent is shown the short call. Shorter thinking still goes back exactly as it came (THK-04).
+#[test]
+fn ctx_04_thinking_with_a_long_call_does_not_break_the_limit() {
+    let kept = |n: usize, long: usize| {
+        let file = "Tea \"leaves\"\n".repeat(long);
+        json!([{ "type": "thinking", "signature": format!("sign{n}") },
+            { "type": "tool_use", "input": { "text": file } }])
+    };
+    for tokens_in_all in [4_096, 8_192, 200_000] {
+        let mut table = with_tools();
+        table.budget = Budget::new(None, Window::known(tokens_in_all));
+        let mut before = Vec::new();
+        for turn in 0..3 {
+            table.starts(SAM);
+            let mut used = 0;
+            let first = table.prompt(SAM);
+            if tokens_in_all == 200_000 {
+                assert_eq!(first[..before.len()], before);
+            }
+            before = first;
+            // The first and the third call are short.
+            for (n, long) in [1, 5_000, 1].into_iter().enumerate() {
+                let data = kept(n, long);
+                let calls = [ToolCall {
+                    input: json!({ "text": "Tea \"leaves\"\n".repeat(long) }),
+                    ..call(&format!("c{turn}{n}"), 0)
+                }];
+                assert!(may_ask(table.budget, used), "{tokens_in_all}");
+                used += asking_size(table.budget, used, "", &calls, Some(&data));
+                let most = room_for_result(table.budget, used).unwrap();
+                let output = shorten_result("Saved.", most);
+                used += result_size(&output);
+                table.thinks(SAM, Thought::ProviderData(data.clone()));
+                table.add(EventPayload::ToolCallRequested {
+                    agent: SAM,
+                    turn: Seq(1),
+                    tool: "find".into(),
+                    input: calls[0].input.clone(),
+                    id: calls[0].id.clone(),
+                    step: n as u32,
+                    said: String::new(),
+                    too_late: false,
+                });
+                table.add(EventPayload::ToolCallFinished {
+                    agent: SAM,
+                    call: table.session.last_seq,
+                    output,
+                    failed: false,
+                    refused: false,
+                    sources: Vec::new(),
+                });
+                let prompt = table.prompt(SAM); // it checks the size
+                // Whatever was sent once stays, or Claude would refuse the thinking after it.
+                assert_eq!(prompt[..before.len()], before);
+                let asked = &prompt[prompt.len() - 2];
+                assert_eq!(asked.reasoning, (long == 1).then_some(data));
+                let shortened = text(std::slice::from_ref(asked)).contains("only for you");
+                assert_eq!(shortened, long > 1);
+                before = prompt;
             }
             table.says(Author::Agent(SAM), None, "It is saved.");
         }

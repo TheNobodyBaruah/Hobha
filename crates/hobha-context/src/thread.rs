@@ -8,7 +8,9 @@ use hobha_llm::{ChatMessage, ChatRole, ToolCall, ToolResult};
 use hobha_store::NewSession;
 use serde_json::Value;
 
-use crate::budget::{Budget, shorten, shorten_step, size, tokens};
+use crate::budget::{
+    Budget, asking_size, result_size, sends_data, shorten, shorten_step, size, tokens,
+};
 use crate::prompt::{name, quote, user_label};
 
 /// One thing that somebody said, or that happened.
@@ -53,6 +55,8 @@ pub(crate) struct Step {
     /// Each with the event in which it was asked for.
     calls: Vec<(Seq, ToolCall)>,
     results: Vec<(Seq, ToolResult)>,
+    /// How much room the results take.
+    took: u64,
 }
 
 impl Step {
@@ -78,9 +82,14 @@ impl Step {
         result.map(|(_, result)| result)
     }
 
-    /// A long file that the agent wrote must not push everything else out (CTX-04).
-    fn shortened(mut self, budget: Budget) -> Step {
+    /// A long file that the agent wrote must not push everything else out (CTX-04). `used` is the room that the
+    /// steps of this turn have taken so far.
+    fn shortened(mut self, budget: Budget, used: &mut u64) -> Step {
         let calls: Vec<ToolCall> = self.calls.iter().map(|(_, call)| call.clone()).collect();
+        self.data = self
+            .data
+            .filter(|data| sends_data(budget, *used, &self.said, &calls, data));
+        *used += asking_size(budget, *used, &self.said, &calls, self.data.as_ref()) + self.took;
         let (said, calls) = shorten_step(budget, &self.said, &calls);
         self.said = said;
         for (whole, short) in self.calls.iter_mut().zip(calls) {
@@ -213,7 +222,10 @@ impl Thread {
     ) -> Thread {
         let shown = |steps: Vec<Step>| -> Vec<Step> {
             let complete = steps.into_iter().filter(Step::is_complete);
-            complete.map(|step| step.shortened(budget)).collect()
+            let mut used = 0;
+            complete
+                .map(|step| step.shortened(budget, &mut used))
+                .collect()
         };
         let asking = size(&[ChatMessage::new(ChatRole::User, your_turn)]) + 1;
         let mut thread = Thread::default();
@@ -432,6 +444,7 @@ impl Turn {
             text,
             failed,
         };
+        step.took += result_size(output);
         step.results.push((call, result));
     }
 }
