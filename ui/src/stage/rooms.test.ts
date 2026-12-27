@@ -1,8 +1,9 @@
-import { Box3, BufferGeometry, Color, Group, Mesh, Vector3 } from 'three'
-import { expect, test } from 'vitest'
+import { Box3, BufferGeometry, Color, Group, Mesh, MeshBasicMaterial, Texture, Vector3 } from 'three'
+import { expect, test, vi } from 'vitest'
 import type { RoomTheme } from '../generated/RoomTheme'
 import { CAST, type Who } from './cast'
 import { Furniture, inTheWay } from './furniture'
+import { loadSketch, sketch } from './pictures'
 import { seats, USER_PLACE } from './seats'
 import { SIMPLE, THEMES } from './theme'
 import { closeUp, isInside, MARGIN, ROOM, wholeTable } from './view'
@@ -130,4 +131,24 @@ test('stg-10 the light on the table is as strong in every room, and almost white
     expect([sky.strength, sun.strength], name).toEqual([SIMPLE.sky.strength, SIMPLE.sun.strength])
     for (const colour of [sky.above, sun.colour]) expect(apart(colour, 0xffffff), name).toBeLessThan(0.05)
   }
+})
+
+test('stg-10 the drawing hangs in the living room, and a room without its file still opens', async () => {
+  const hanging = () => {
+    let found = 0
+    furnish('living_room').group.traverse((one) => {
+      if (one instanceof Mesh && one.material instanceof MeshBasicMaterial && one.material.map) found++
+    })
+    return found
+  }
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await loadSketch(async () => Promise.reject(new Error('no such file')))
+  expect(quiet).toHaveBeenCalledOnce()
+  quiet.mockRestore()
+  expect([sketch(), hanging()]).toEqual([null, 0])
+
+  const drawing = new Texture()
+  await loadSketch(async () => drawing) // the next try works
+  expect(sketch()).toBe(drawing)
+  expect(hanging()).toBe(1)
 })

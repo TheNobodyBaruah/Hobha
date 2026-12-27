@@ -3,7 +3,7 @@
 import { CircleGeometry, PlaneGeometry } from 'three'
 import { ball, cone, horn, plate, post, ring, type Point } from '../clay'
 import { bead, type Furniture, type Spot } from '../furniture'
-import { host, PORTRAIT } from './portraits'
+import { SKETCH, sketch } from '../pictures'
 
 const OAK = 0xa9713f
 const DARK_OAK = 0x6e4429
@@ -119,8 +119,9 @@ export function livingRoom(room: Furniture): void {
   for (const [i, colour] of [0x5a6b93, 0xe0a63f, 0xb5483c].entries()) {
     back.shine(colour, [-10.15 + i * 0.3, 3.1 + i * 0.08, 0.17], [0.2, 0.55 + i * 0.16, 0.01])
   }
-  picture(back, 7.4, 3.25, ...PORTRAIT, 0xf4e6cc)
-  host(back, [7.4, 3.25])
+  const drawing = sketch()
+  picture(back, 7.4, 3.4, 2.3 * SKETCH, 2.3, 0xf4e6cc)
+  if (drawing) back.hang(drawing, [7.4, 3.4, 0.17], [2.3 * SKETCH, 2.3])
 
   // Books up to the top.
   const left = room.wall('left')

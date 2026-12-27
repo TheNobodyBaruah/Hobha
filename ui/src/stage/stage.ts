@@ -23,6 +23,7 @@ import { Creature } from './creature'
 import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
+import { loadSketch, sketch } from './pictures'
 import type { Mood } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
@@ -106,10 +107,10 @@ export class Stage {
   private untouched = true
   private pressed: { x: number; y: number } | null = null
 
-  /** Reads the models first, so that nobody changes their shape while the user looks. Fails if this computer cannot
+  /** Reads the files first, so that nothing changes its shape while the user looks. Fails if this computer cannot
    * show 3D. */
   static async open(canvas: HTMLCanvasElement, options: Options): Promise<Stage> {
-    await loadModels()
+    await Promise.all([loadModels(), options.theme === 'living_room' && loadSketch()])
     return new Stage(canvas, options)
   }
 
@@ -217,6 +218,7 @@ export class Stage {
     this.canvas.removeEventListener('keydown', this.key)
     this.canvas.removeEventListener('webglcontextrestored', this.draw)
     this.empty()
+    sketch()?.dispose() // only its copy on the graphics card: the next stage makes a new one
     this.renderer.dispose()
     this.renderer.forceContextLoss() // a window can have only a few of them
   }

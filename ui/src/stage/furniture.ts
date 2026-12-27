@@ -1,10 +1,22 @@
 // What stands and hangs in a room (STG-10). A theme only says what there is, and this puts it together.
 
-import { Box3, BoxGeometry, type BufferGeometry, Group, Ray, SphereGeometry, Vector3 } from 'three'
+import {
+  Box3,
+  BoxGeometry,
+  type BufferGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  Ray,
+  SphereGeometry,
+  type Texture,
+  Vector3,
+} from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { Clay, type Point } from './clay'
 import { seats, USER_PLACE } from './seats'
-import { bright, painted } from './toon'
+import { bright, painted, withoutOutline } from './toon'
 import { ROOM } from './view'
 
 export type Side = 'back' | 'front' | 'left' | 'right'
@@ -53,6 +65,14 @@ export class Spot {
   /** The same, but it shines. */
   shine(colour: number, at: Point, size: Point, turn?: Point): this {
     return this.light(new BoxGeometry(...size), colour, at, 1, turn)
+  }
+
+  /** A flat picture from a file. It cannot be put together with the painted shapes, so it is a piece of its own. */
+  hang(picture: Texture, at: Point, [wide, high]: [number, number]): this {
+    const mesh = new Mesh(new PlaneGeometry(wide, high), withoutOutline(new MeshBasicMaterial({ map: picture })))
+    mesh.position.set(...at)
+    this.group.add(mesh)
+    return this
   }
 }
 

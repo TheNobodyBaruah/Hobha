@@ -1,7 +1,6 @@
-// Portraits for the walls, cut out of flat shapes like paper. No picture files are loaded for them.
+// A portrait for the wall, cut out of flat shapes like paper. No picture file is loaded for it.
 
 import { type BufferGeometry, CircleGeometry, PlaneGeometry, RingGeometry, Shape, ShapeGeometry, Vector2 } from 'three'
-import { frame } from '../clay'
 import type { Spot } from '../furniture'
 
 type Flat = [number, number]
@@ -31,40 +30,6 @@ function collage(spot: Spot, [x, y]: Flat, tilt: number) {
 /** Half of the paper of a portrait: to the side, and up. */
 const [SIDE, UP] = [0.85, 1]
 export const PORTRAIT: Flat = [SIDE * 2, UP * 2]
-
-/** The one who lives here, as a sunny poster: the same person as the user's figure at the table. */
-export function host(spot: Spot, at: Flat): void {
-  const lay = collage(spot, at, 0)
-  const [skin, shade, hair, green] = [0xd9a27a, 0xc48a63, 0x231e22, 0x4f7360]
-  lay(strip(), 0xe3a94f, [0, 0], [SIDE * 2, UP * 2])
-  lay(circle(), 0xf5d592, [0, 0.12], [0.74, 0.74])
-  // An open jacket over a jumper.
-  lay(cut([[-SIDE, -UP], [-SIDE, -0.68], [-0.55, -0.47], [-0.2, -0.36], [0.2, -0.36], [0.55, -0.47], [SIDE, -0.68], [SIDE, -UP]], false), 0x8b8e93) // prettier-ignore
-  lay(cut([[-0.42, -UP], [-0.4, -0.72], [-0.24, -0.38], [0.24, -0.38], [0.4, -0.72], [0.42, -UP]], false), 0x3f4570)
-  lay(new RingGeometry(0.3, 0.37, 24, 1, 0.9, Math.PI - 1.8), 0x5a72b8, [0, -1.1])
-  lay(circle(), 0x2d3154, [0, -0.38], [0.22, 0.13])
-  lay(strip(), shade, [0, -0.32], [0.26, 0.22])
-  lay(circle(), shade, [0, -0.42], [0.15, 0.08])
-  for (const side of [-1, 1]) lay(circle(), shade, [side * 0.4, 0.06], [0.065, 0.1])
-  lay(cut([[0, 0.55], [-0.3, 0.45], [-0.4, 0.15], [-0.34, -0.12], [-0.18, -0.32], [0, -0.38], [0.18, -0.32], [0.34, -0.12], [0.4, 0.15], [0.3, 0.45]]), skin) // prettier-ignore
-  // A short beard along the chin.
-  lay(cut([[-0.33, -0.1], [-0.2, -0.32], [0, -0.41], [0.2, -0.32], [0.33, -0.1], [0.18, -0.23], [0, -0.27], [-0.18, -0.23]]), 0x3b2d2b) // prettier-ignore
-  lay(cut([[-0.135, -0.13], [0, -0.155], [0.135, -0.13], [0.07, -0.195], [0, -0.212], [-0.07, -0.195]]), 0xb9695f)
-  lay(cut([[-0.21, -0.105], [-0.12, -0.065], [0, -0.05], [0.12, -0.065], [0.21, -0.105], [0.1, -0.125], [0, -0.115], [-0.1, -0.125]]), 0x3b2d2b) // prettier-ignore
-  lay(circle(), shade, [0, 0.005], [0.06, 0.036])
-  for (const side of [-1, 1]) {
-    lay(circle(), 0xfff8ec, [side * 0.185, 0.13], [0.085, 0.055])
-    lay(circle(), hair, [side * 0.185, 0.13], [0.042, 0.048])
-    lay(strip(), hair, [side * 0.19, 0.32], [0.2, 0.036], side * 0.06)
-    lay(frame(0.155, 0.05, 0.032, 0.001), green, [side * 0.185, 0.13], [1.06, 0.86])
-    lay(strip(), green, [side * 0.375, 0.17], [0.06, 0.035])
-  }
-  lay(strip(), green, [0, 0.17], [0.07, 0.035])
-  // Dark waves, with one lock over the forehead.
-  lay(cut([[-0.42, 0.12], [-0.47, 0.42], [-0.34, 0.68], [-0.05, 0.79], [0.28, 0.73], [0.46, 0.46], [0.42, 0.12], [0.35, 0.36], [0.18, 0.47], [-0.1, 0.46], [-0.34, 0.36]]), hair) // prettier-ignore
-  lay(cut([[-0.1, 0.56], [-0.3, 0.52], [-0.33, 0.42], [-0.26, 0.345], [-0.18, 0.37], [-0.19, 0.43], [-0.06, 0.45]]), hair)
-  lay(cut([[-0.22, 0.66], [0.02, 0.71], [0.24, 0.64], [0.02, 0.665]]), 0x4a4048)
-}
 
 /** A lady who still walks through the house at night. She is made up. */
 export function ghostLady(spot: Spot, at: Flat, tilt: number): void {

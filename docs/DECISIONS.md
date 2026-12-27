@@ -26,9 +26,13 @@ Newest first. Each entry says what was decided and why.
   would make the creatures look different in each room.
 - **One moon and one sun** (owner's decision): only one window in Horror shows the moon, and only one in the living room
   the evening sun.
-- **Two portraits, cut out of flat shapes in code** (`rooms/portraits.ts`), as the owner wished. In the living room hangs the
-  person of the user's figure, as a sunny poster. In Horror hangs a ghostly lady with long hair and glasses, who is made
-  up: the repository is public, so it shows no real person without their consent. No photo is in the repository.
+- **The owner's own drawing hangs in the living room** (`assets/pictures/sketch.jpg`, read by `pictures.ts`), as they
+  wished. It is the only picture file on the stage. The file is a smaller copy of the scan, in which a name and the marks
+  of four brands are painted over (STG-15). The stage reads it before it opens, and only for this room. If it cannot be
+  read, the frame holds an empty paper.
+- **In Horror hangs a ghostly lady** with long hair and glasses, cut out of flat shapes in code (`rooms/portraits.ts`).
+  She is made up: the repository is public, so it shows no real person without their consent. No photo is in the
+  repository.
 - **Nothing in the rooms moves.** So nothing has to be drawn during a pause, and "less movement" stays true.
 - **Furniture throws no shadow,** because shadows are drawn only around the table.
 - **The choice is on the Settings page,** and is saved with the others (`room`), so there is no migration. Older settings
