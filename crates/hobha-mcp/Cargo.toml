@@ -6,5 +6,25 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+async-trait.workspace = true
+hobha-tools.workspace = true
+reqwest.workspace = true
+rmcp.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+url.workspace = true
+
+[dev-dependencies]
+hobha-testkit.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+# It starts itself as a pretend MCP server, so it needs a `main` of its own.
+[[test]]
+name = "local"
+harness = false
+
 [lints]
 workspace = true

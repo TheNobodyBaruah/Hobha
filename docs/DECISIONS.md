@@ -4,6 +4,40 @@ Newest first. Each entry says what was decided and why.
 
 ## 2026-12-27: MCP servers and HTTP tools (M5.5)
 
+**The owner's decisions**
+
+- **An MCP server may be on this computer or in the home network,** if the user typed the address and confirmed it. HTTP
+  tools can only reach the internet (SEC-04).
+- **Added tools are allowed anew in each conversation,** as `write_file` is. Hobha cannot know what they do.
+- **A remote server is signed in to with a token,** which is in the keychain. Signing in through the browser comes later.
+- **HTTP tools can use GET and POST,** with one secret header.
+- **Only text reaches the agents.** If a server also sent a picture, the agent is told that it is missing.
+
+**MCP servers (TOOL-07)**
+
+- **`rmcp` is the new dependency,** the official package for MCP in Rust. It knows the newest protocol and the older ones,
+  and ends a program together with all that the program started. Only its client is used.
+- **A local server is a normal program with the rights of the user.** Hobha cannot lock it in, and says so. It is not given
+  Hobha's own environment, only the usual variables and those that the user entered for it.
+- **Approved is what the user saw:** the name, the description and the input of a tool. A mark (SHA-256) stands for them.
+  It is compared before a call, with a list that is at most a minute old. If it is another one, the tool stops until the
+  user has approved it again. A server could otherwise change the words later, and agents read them as instructions.
+- **Keys are replaced by `•••`** in everything that a server or a service says, in case it repeats them. Values shorter
+  than 6 letters are not, because they would stand in many other words.
+- **No redirects,** because a token could go along to another place.
+- **A server is started when it is needed, and ended after 10 minutes without a call.**
+
+**HTTP tools (TOOL-08)**
+
+- **An agent only fills in the parameters.** In the address they can stand in the path and after the `?`, never in the
+  host, and whatever they contain is written so that it has no meaning there (`/` becomes `%2F`). `..` is refused.
+- **A key needs an encrypted address.**
+
+**What is saved**
+
+- **A tool that is switched off stays in the database,** because conversations point to it. A deleted one goes, and the
+  conversations stay.
+
 **Thinking and the reading limit (CTX-04, THK-04)**
 
 - **Thinking goes back to its model only if it leaves enough room for what tools give:** at most half of what is left.
