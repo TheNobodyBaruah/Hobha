@@ -349,7 +349,7 @@ What each provider allows (check again when building the adapter):
 - TOOL-03 (P0) `write_file` and `bash` are **Deny** for everyone until the user turns them on, and the UI explains the risk when they do. New user-added tools also start at Deny.
 - TOOL-04 (P0) The backend checks the grant on every call. A tool an agent does not have is not even mentioned to its model.
 - TOOL-05 (P0) `write_file` works only inside the conversation's workspace folder. The folder is in Hobha's own app data, and a button in the conversation opens it. Agents may replace files there. At most 100 files of 1 MB, only text (`txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `toml`, `tex`, `log`), and no folders inside. `read_document` reads them too.
-- TOOL-06 (P0) `bash` runs only inside a container (Docker or Podman) with no network, memory and time limits, and only the workspace mounted. If no container runtime is found, `bash` is unavailable. It never runs directly on the user's computer.
+- TOOL-06 (P0) `bash` runs only inside a container (Docker or Podman) with no network, and with limits: 60 seconds, 512 MB of memory, one processor and 128 processes. Nothing of the computer is mounted. The container gets a copy of the workspace's files, and new or changed files are saved by the rules of `write_file` (TOOL-05). The user's documents are not in it. The user downloads its system (bash and Python) with a button in Settings. If no container runtime is found, `bash` is unavailable, and Settings say why. It never runs directly on the user's computer.
 - TOOL-07 (P0) The user can add **MCP servers** (local command or HTTP address) and choose which of their tools to enable. Adding a local one shows the exact command and asks for confirmation, because it runs a program on their computer. If a tool's description changes later, it must be approved again. The user sees how many tokens each tool takes. All are off at first.
 - TOOL-08 (P1) The user can add a simple HTTP tool with a form: name, description, address, parameters, GET or POST, and one header with a key. It can only reach the internet (SEC-04), and an agent cannot change where it goes.
 - TOOL-09 (P0) At most 8 tool calls per turn, a timeout on each, and a log of every call and decision.
@@ -801,6 +801,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/mcp-servers/{id}/look` | Starts the server and asks which tools it has |
 | `PUT /api/mcp-servers/{id}/tools` | Which of its tools are on, each with the mark of the words that the user approved |
 | `GET/POST/PATCH/DELETE /api/http-tools` | Manage HTTP tools (TOOL-08). Keys can be set, never read |
+| `GET /api/sandbox` · `POST /api/sandbox/image` | Can commands be run (TOOL-06), and what is missing · download the system for them |
 | `GET/PUT /api/web-search` | Who searches the web for the agents (TOOL-10). A key can be set, never read |
 | `POST /api/sessions` · `GET /api/sessions?query=&state=` | Create a draft · list and search |
 | `POST /api/prompt-preview` | What each agent of a new conversation would be told. Saves nothing |

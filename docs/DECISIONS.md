@@ -2,6 +2,51 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Commands in a container (M5.6)
+
+**The owner's decisions**
+
+- **The system for commands is the official image `python:3.14-slim-trixie`:** bash and Python, about 45 MB. Without a
+  network nobody can install anything later, so it has to be in there. It is downloaded only with a button in Settings.
+- **A command cannot write into the workspace itself.** It could fill the disk, or leave programs and links there. Hobha
+  looks at what it made, and saves it by the rules of `write_file`. This changed TOOL-06.
+- **The user's documents are not in the container.** Agents read them with `read_document`.
+- **The limits:** 60 seconds, 512 MB of memory, one processor, 128 processes.
+- **Docker is not started by Hobha.** Settings and the grid say that it does not run.
+
+**The container (TOOL-06, SEC-05)**
+
+- **Nothing is mounted, not even the workspace for reading.** Its files go in as a copy, in one archive through the input
+  of the program, and come back in the same way. So there is no door to the computer that could be left open, and it
+  does not matter which folders Docker or Podman may see.
+- **The archive that comes back is only read,** and never unpacked to the disk. Links, folders and names with a path in
+  them are left out. Files that did not change are not saved again, and a file that was deleted there stays.
+- **A new container for each call,** which is deleted at the end. Nothing is left of one command for the next but files.
+- **No network, no rights, a system that cannot be changed, and an ordinary user** without a name. The two folders where
+  it can write are in memory: 200 MB and 64 MB.
+- **The image is named by its content** (`sha256`), not only by its name. So it is the one that was tested. A newer one
+  comes with a new version of Hobha.
+- **`docker rm` ends a command,** because ending the program `docker` does not. If Hobha crashes, the container ends by
+  itself after at most 150 seconds.
+- **The settings for a proxy are emptied.** Docker adds them from the user's own settings, maybe with a password.
+- **Of a long output, the first and the last 20,000 bytes are kept.**
+- **An error code is a result and not a failure,** so that the agent sees what its command complained about.
+
+**Around it**
+
+- **Hobha uses the programs `docker` and `podman`,** in this order, and not their network interface. They are the same on
+  every system. Podman is built in but has not been tried.
+- **Whether commands can run is remembered,** because looking takes a second or more. Hobha looks again when it did not
+  work the last time, and when Settings are opened.
+- **The question before a command shows letters that nobody can see,** as in M5.5. They could make a command look like
+  another one.
+- **The tests with real containers run on GitHub on Linux only,** as with the database.
+
+**New dependency**
+
+- **`tar`** reads and writes the archive. Files from a place where a model does what it likes should not be read by code
+  of our own.
+
 ## 2026-12-27: MCP servers and HTTP tools (M5.5)
 
 **The owner's decisions**

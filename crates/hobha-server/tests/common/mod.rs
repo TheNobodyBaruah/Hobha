@@ -10,6 +10,7 @@ use hobha_domain::*;
 use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_llm::ChatProvider;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
+use hobha_sandbox::Container;
 use hobha_server::*;
 use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel};
@@ -150,6 +151,7 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
         reader: Arc::new(ReadsHere),
         model: Arc::new(PretendModel::default()),
         web: Arc::new(PretendWeb),
+        sandbox: Arc::new(Container::with(&[])),
         workspaces: env::temp_dir().join(format!("hobha-server-{}", process::id())),
         allowed_origins: vec![WINDOW.into()],
     }

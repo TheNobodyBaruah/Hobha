@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::commands::{get_image, read_sandbox};
 use crate::documents::{add_document, drop_document, get_model, read_document, read_model, search};
 use crate::guard::{self, Guard};
 use crate::problem::{Problem, Reason};
@@ -62,6 +63,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         )
         .route("/api/search-model", get(read_model).post(get_model))
         .route("/api/tools", get(list_tools))
+        .route("/api/sandbox", get(read_sandbox))
+        .route("/api/sandbox/image", post(get_image))
         .route("/api/mcp-servers", get(mcp::list).post(mcp::add))
         .route(
             "/api/mcp-servers/{id}",

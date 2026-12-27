@@ -16,6 +16,7 @@ hobha-context.workspace = true
 hobha-domain.workspace = true
 hobha-llm.workspace = true
 hobha-orchestrator.workspace = true
+hobha-sandbox.workspace = true
 hobha-store.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

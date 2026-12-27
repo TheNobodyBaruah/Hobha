@@ -11,6 +11,7 @@
   import type { RoomTheme } from '../generated/RoomTheme'
   import type { SearchService } from '../generated/SearchService'
   import type { Reason } from '../generated/Reason'
+  import CommandsCard from '../parts/CommandsCard.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
   interface Props {
@@ -300,6 +301,8 @@
       </span>
     </div>
   </form>
+
+  <CommandsCard {api} />
 
   <section class="card">
     <h2>Conversations</h2>

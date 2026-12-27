@@ -23,6 +23,7 @@ import type { Reason } from './generated/Reason'
 import type { SavedAgent } from './generated/SavedAgent'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { SayRequest } from './generated/SayRequest'
+import type { SandboxView } from './generated/SandboxView'
 import type { SearchModelView } from './generated/SearchModelView'
 import type { SearchRequest } from './generated/SearchRequest'
 import type { SearchView } from './generated/SearchView'
@@ -115,6 +116,10 @@ export class Api {
   document = (id: string): Promise<DocumentView> => this.#ask('GET', `/api/documents/${id}`)
   dropDocument = (id: string): Promise<void> => this.#ask('DELETE', `/api/documents/${id}`)
   searchDocuments = (asked: SearchRequest): Promise<SearchView> => this.#ask('POST', '/api/documents/search', asked)
+  /** Where commands of agents run, and whether they can (TOOL-06). It looks anew, which takes a moment. */
+  sandbox = (): Promise<SandboxView> => this.#ask('GET', '/api/sandbox')
+  /** The user agreed to download the system for them. */
+  getSandboxImage = (): Promise<void> => this.#ask('POST', '/api/sandbox/image')
   searchModel = (): Promise<SearchModelView> => this.#ask('GET', '/api/search-model')
   /** Downloads it. Ask the user first. */
   getSearchModel = (): Promise<void> => this.#ask('POST', '/api/search-model')
