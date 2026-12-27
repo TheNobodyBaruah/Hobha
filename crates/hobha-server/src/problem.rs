@@ -61,6 +61,8 @@ pub enum Reason {
     Unreadable,
     TooLarge,
     UnknownDocument,
+    /// Another program holds a file that should be deleted.
+    FilesInUse,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.

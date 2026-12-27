@@ -29,6 +29,7 @@ async fn main() {
             runtime: folder("HOBHA_ONNXRUNTIME_DIR"),
             model: home.join("search-model"),
         },
+        workspaces: home.join("workspaces"),
     });
     match app.connection().await {
         Ok(connection) => println!("{} {}", connection.address, connection.token),

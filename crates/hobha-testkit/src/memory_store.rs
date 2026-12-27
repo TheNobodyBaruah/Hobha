@@ -4,11 +4,12 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use hobha_domain::{
-    Event, EventPayload, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
+    Event, EventPayload, Seq, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
-    AppSettings, Document, Documents, EventStore, Found, Meaning, NewDocument, NewSession, Outline,
-    Piece, SavedAgent, SavedItems, SavedProvider, Search, StoreError, ToolRow, Unread,
+    AppSettings, Document, Documents, EventStore, Found, Meaning, MessagePiece, NewDocument,
+    NewSession, Outline, Piece, SavedAgent, SavedItems, SavedProvider, Search, SearchIn,
+    StoreError, ToolRow, Unread,
 };
 use uuid::Uuid;
 
@@ -23,6 +24,8 @@ pub struct MemoryStore {
     tools: Mutex<HashSet<String>>,
     /// Oldest first.
     documents: Mutex<Vec<SavedDocument>>,
+    /// Pieces of messages. In `piece`, the title is empty.
+    messages: Mutex<Vec<(SessionId, Seq, SavedPiece)>>,
 }
 
 #[derive(Debug)]
@@ -328,21 +331,30 @@ impl Documents for MemoryStore {
     }
 
     async fn unread_pieces(&self, model: &str, most: u32) -> Result<Vec<Unread>, StoreError> {
-        let unread = self.in_documents(None, |piece| {
+        let take = |piece: &SavedPiece| {
             (!piece.is_read(model)).then(|| Unread {
                 piece: piece.piece.id,
                 text: piece.piece.text.clone(),
             })
-        });
+        };
+        let mut unread: Vec<Unread> = {
+            let messages = self.messages.lock().unwrap();
+            messages
+                .iter()
+                .filter_map(|(_, _, piece)| take(piece))
+                .collect()
+        };
+        unread.extend(self.in_documents(None, take));
         Ok(unread.into_iter().take(most as usize).collect())
     }
 
     async fn save_meanings(&self, model: &str, read: &[Meaning]) -> Result<(), StoreError> {
         let mut documents = self.documents.lock().unwrap();
+        let mut messages = self.messages.lock().unwrap();
         let pieces = documents
             .iter_mut()
             .flat_map(|document| &mut document.pieces);
-        for piece in pieces {
+        for piece in pieces.chain(messages.iter_mut().map(|(_, _, piece)| piece)) {
             if let Some(new) = read.iter().find(|new| new.piece == piece.piece.id) {
                 piece.meaning = Some((model.to_owned(), new.numbers.clone()));
             }
@@ -350,10 +362,51 @@ impl Documents for MemoryStore {
         Ok(())
     }
 
+    async fn last_remembered(&self, session: SessionId) -> Result<Option<Seq>, StoreError> {
+        let messages = self.messages.lock().unwrap();
+        let own = messages.iter().filter(|(id, _, _)| *id == session);
+        Ok(own.map(|(_, seq, _)| *seq).max())
+    }
+
+    async fn remember(
+        &self,
+        session: SessionId,
+        messages: &[(Seq, Vec<String>)],
+    ) -> Result<(), StoreError> {
+        let mut saved = self.messages.lock().unwrap();
+        for (seq, pieces) in messages {
+            let pieces = pieces.iter().map(|text| SavedPiece {
+                piece: Piece {
+                    id: Uuid::new_v4(),
+                    document: Uuid::nil(),
+                    title: String::new(),
+                    page: None,
+                    text: text.clone(),
+                },
+                meaning: None,
+            });
+            saved.extend(pieces.map(|piece| (session, *seq, piece)));
+        }
+        Ok(())
+    }
+
+    async fn message_pieces(&self, ids: &[Uuid]) -> Result<Vec<MessagePiece>, StoreError> {
+        let messages = self.messages.lock().unwrap();
+        let wanted = |id: &Uuid| {
+            let mut all = messages.iter();
+            let (_, seq, piece) = all.find(|(_, _, piece)| piece.piece.id == *id)?;
+            Some(MessagePiece {
+                message: *seq,
+                text: piece.piece.text.clone(),
+            })
+        };
+        Ok(ids.iter().filter_map(wanted).collect())
+    }
+
     /// Counts only how many of the words are in a piece, which is simpler than the real one.
     async fn find_by_words(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         question: &str,
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError> {
@@ -366,7 +419,7 @@ impl Documents for MemoryStore {
                 .collect()
         };
         let asked = words(question);
-        let found = self.in_documents(Some(documents), |piece| {
+        let found = self.within(within, |piece| {
             let shared = words(&piece.piece.text).intersection(&asked).count();
             (shared > 0).then_some((piece.piece.id, shared as f32))
         });
@@ -375,13 +428,13 @@ impl Documents for MemoryStore {
 
     async fn find_by_meaning(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         model: &str,
         question: &[f32],
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError> {
         let length = |numbers: &[f32]| numbers.iter().map(|n| n * n).sum::<f32>().sqrt();
-        let found = self.in_documents(Some(documents), |piece| {
+        let found = self.within(within, |piece| {
             let (_, numbers) = piece.meaning.as_ref().filter(|(by, _)| by == model)?;
             let same: f32 = numbers.iter().zip(question).map(|(a, b)| a * b).sum();
             Some((piece.piece.id, same / (length(numbers) * length(question))))
@@ -443,6 +496,20 @@ fn is_used(saved: &HashMap<SessionId, Saved>, document: Uuid) -> bool {
 }
 
 impl MemoryStore {
+    /// What `take` makes of the pieces that may be searched.
+    fn within<T>(&self, within: SearchIn<'_>, take: impl Fn(&SavedPiece) -> Option<T>) -> Vec<T> {
+        match within {
+            SearchIn::Documents(documents) => self.in_documents(Some(documents), take),
+            SearchIn::Messages(session, seqs) => {
+                let messages = self.messages.lock().unwrap();
+                let these = messages
+                    .iter()
+                    .filter(|(id, seq, _)| *id == session && seqs.contains(seq));
+                these.filter_map(|(_, _, piece)| take(piece)).collect()
+            }
+        }
+    }
+
     /// What `take` makes of the pieces of these documents, or of all of them.
     fn in_documents<T>(
         &self,

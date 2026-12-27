@@ -28,6 +28,8 @@ async-stream = "0.3.6"
 async-trait = "0.1.92"
 # A limit for the memory of the process that reads files.
 cap = "0.1.2"
+# Opens files only inside of one folder, whatever their names or links say.
+cap-std = "3.4.6"
 chrono = { version = "0.4.46", default-features = false, features = ["serde"] }
 dotenvy = "0.15.7"
 # The tree that scraper uses. It must be the same version.
@@ -58,6 +60,7 @@ subtle = "2.6.1"
 tauri = { version = "2.13.1", features = ["custom-protocol"] }
 tauri-build = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
 thiserror = "2.0.24"
 toml = "1.2.3"
@@ -65,6 +68,8 @@ tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "
 ts-rs = { version = "12.0.1", features = ["chrono-impl", "serde-json-impl", "uuid-impl"] }
 # Makes "ö" always the same sign.
 unicode-normalization = "0.1.26"
+# The version that reqwest uses, so that both read an address in the same way.
+url = "2.5.9"
 uuid = { version = "1.30.0", features = ["serde"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 

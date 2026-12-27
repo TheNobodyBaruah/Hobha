@@ -14,6 +14,7 @@ use hobha_ingest::{READ_DOCUMENT, Reader};
 use hobha_orchestrator::SystemClock;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
+use hobha_tools::Web;
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -46,6 +47,8 @@ pub struct Setup {
     pub secrets: Arc<dyn Secrets>,
     pub allowed_origins: Vec<String>,
     pub documents: DocumentTools,
+    /// Where the files go that agents write.
+    pub workspaces: PathBuf,
 }
 
 /// What reading and searching documents needs.
@@ -194,6 +197,17 @@ impl App {
         }
     }
 
+    /// The folder with the files that agents wrote in a conversation, for the user to look at.
+    pub async fn folder(&self, id: SessionId) -> Result<PathBuf, OpenProblem> {
+        match &*self.state.lock().await {
+            State::Open(open) => open.server.folder(id).await.ok_or_else(|| OpenProblem {
+                message: "There are no files in this conversation.".into(),
+                details: None,
+            }),
+            State::Closed | State::Closing => Err(Failure::Closing.into()),
+        }
+    }
+
     /// Saves and closes everything. If Postgres is just starting, that finishes first, because stopping
     /// halfway would leave it running. Calling this twice does no harm.
     pub async fn close(&self) {
@@ -257,6 +271,8 @@ impl App {
                 tools.model.clone(),
             )),
             secrets: self.setup.secrets.clone(),
+            web: Arc::new(Web::new().expect("the parts for secure connections are built in")),
+            workspaces: self.setup.workspaces.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };
         match Server::start(options).await {

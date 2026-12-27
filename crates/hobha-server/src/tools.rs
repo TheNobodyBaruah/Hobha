@@ -8,45 +8,109 @@ use async_trait::async_trait;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use hobha_domain::{GrantMode, Grants, Seq, SessionId};
+use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
 use hobha_orchestrator::Tools;
-use hobha_store::ToolRow;
-use hobha_tools::{About, Mode, Passage, ReadDocument, Shelf, Toolbox};
+use hobha_store::{EventStore, NewSession, Secrets, ToolRow};
+use hobha_tools::{
+    About, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument, SearchTheWeb, Shelf,
+    Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
+};
 use uuid::Uuid;
 
 use crate::api::{App, Body, Done, Id};
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
+use crate::recall::{RECALL, Recall, something_is_gone};
+use crate::web::{ChosenSearch, PageReader};
 use crate::wire::{ApprovalRequest, GrantRequest, ToolView};
+use crate::workspaces::Workspaces;
 
 /// Everything an agent may get, whatever the conversation is about.
 pub struct BuiltIn {
+    pub store: Arc<dyn EventStore>,
     pub library: Arc<Library>,
+    pub workspaces: Workspaces,
+    pub web: Arc<dyn GetPage>,
+    pub secrets: Arc<dyn Secrets>,
+}
+
+/// Has the user chosen a search service?
+async fn can_search(store: &dyn EventStore) -> bool {
+    let settings = store.app_settings().await;
+    settings.is_ok_and(|settings| settings.web_search.is_some())
 }
 
 #[async_trait]
 impl Tools for BuiltIn {
     fn known(&self) -> Vec<About> {
-        vec![ReadDocument::about_files(&[])]
+        vec![
+            ReadDocument::about_files(&[]),
+            Recall::describe(),
+            SearchTheWeb::describe(),
+            FetchPage::describe(),
+            WriteFile::describe(),
+        ]
     }
 
-    async fn toolbox(&self, documents: &[Uuid]) -> Toolbox {
-        if documents.is_empty() {
-            return Toolbox::default();
-        }
-        let files = match self.library.files(documents).await {
-            Ok(files) => files,
-            Err(error) => {
-                eprintln!("The files of a conversation cannot be read: {error}");
-                return Toolbox::default();
-            }
-        };
+    async fn toolbox(&self, setup: &NewSession, agent: AgentId) -> Toolbox {
+        let files = self.library.files(&setup.documents).await;
+        let files = files.unwrap_or_else(|error| {
+            eprintln!("The files of a conversation cannot be read: {error}");
+            Vec::new()
+        });
+        let names = files.iter().map(|file| file.name.clone()).collect();
         let shelf = OpenFiles {
             library: self.library.clone(),
-            documents: documents.to_vec(),
+            documents: setup.documents.clone(),
         };
-        Toolbox::new(vec![Arc::new(ReadDocument::new(files, Arc::new(shelf)))])
+        let workspace = self.workspaces.of(setup.id);
+        let mut tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(ReadDocument::new(files, Arc::new(shelf), workspace.clone())),
+            Arc::new(Recall::new(
+                self.store.clone(),
+                self.library.clone(),
+                setup,
+                agent,
+            )),
+            Arc::new(WriteFile::new(workspace, names)),
+            Arc::new(FetchPage::new(
+                self.web.clone(),
+                Arc::new(PageReader(self.library.clone())),
+            )),
+        ];
+        if can_search(&*self.store).await {
+            let service = ChosenSearch {
+                store: self.store.clone(),
+                secrets: self.secrets.clone(),
+            };
+            tools.push(Arc::new(SearchTheWeb::new(Arc::new(service))));
+        }
+        Toolbox::new(tools)
     }
+
+    fn has_a_use(&self, tool: &str, setup: &NewSession, events: &[Event]) -> bool {
+        match tool {
+            READ_DOCUMENT => !setup.documents.is_empty() || something_was_written(events),
+            RECALL => something_is_gone(events),
+            _ => true,
+        }
+    }
+}
+
+fn something_was_written(events: &[Event]) -> bool {
+    let mut writing = Vec::new();
+    events.iter().any(|event| {
+        match &event.payload {
+            EventPayload::ToolCallRequested { tool, .. } if tool == WRITE_FILE => {
+                writing.push(event.seq);
+            }
+            EventPayload::ToolCallFinished { call, failed, .. } => {
+                return !failed && writing.contains(call);
+            }
+            _ => {}
+        }
+        false
+    })
 }
 
 /// The files of one conversation. An agent cannot reach any others, whatever it asks for.
@@ -108,7 +172,9 @@ pub fn check_saved(grants: &Grants, known: &[About]) -> Result<(), Problem> {
 }
 
 pub async fn list_tools(State(rooms): App) -> Json<Vec<ToolView>> {
+    let can_search = can_search(&*rooms.store).await;
     let known = rooms.tools.known().into_iter().map(|tool| ToolView {
+        works: tool.name != WEB_SEARCH || can_search,
         name: tool.name,
         dangerous: tool.dangerous,
         usual: match tool.usual {

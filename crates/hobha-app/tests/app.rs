@@ -52,6 +52,7 @@ fn app(database: Database, secrets: &Arc<Notebook>) -> App {
             runtime: PathBuf::new(),
             model: PathBuf::new(),
         },
+        workspaces: "there-is-no-such-folder".into(),
     })
 }
 

@@ -1,11 +1,13 @@
 //! The first real tool. Written before the code.
 
+mod common;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use common::{Folder, granted};
 use hobha_tools::{
-    Answer, FileInfo, GrantPolicy, Mode, Output, Passage, READ_DOCUMENT, ReadDocument, Shelf, Tool,
-    ToolError,
+    FileInfo, Output, Passage, READ_DOCUMENT, ReadDocument, Shelf, Tool, ToolError, Workspace,
 };
 use serde_json::{Value, json};
 
@@ -33,27 +35,27 @@ impl Shelf for Pretend {
     }
 
     async fn search(&self, words: &str) -> Result<Vec<Passage>, String> {
-        assert_eq!(words, "green");
-        Ok(vec![passage(3, "Tea report.pdf", Some(3), "Tea is green.")])
+        let found = passage(3, "Tea report.pdf", Some(3), "Tea is green.");
+        Ok((words == "green").then_some(found).into_iter().collect())
     }
 }
 
-fn tool() -> ReadDocument {
+fn tool(workspace: Workspace) -> ReadDocument {
     let file = |name: &str, pages| FileInfo {
         name: name.into(),
         pages,
     };
     let files = vec![file("Tea report.pdf", Some(3)), file("notes.txt", None)];
-    ReadDocument::new(files, Arc::new(Pretend))
+    ReadDocument::new(files, Arc::new(Pretend), workspace)
+}
+
+fn nothing_written() -> Workspace {
+    Workspace::new("/there/is/no/such/folder".into())
 }
 
 async fn call(input: Value) -> Result<Output, ToolError> {
-    let mut policy = GrantPolicy::default();
-    policy.set(1_u8, READ_DOCUMENT, Mode::Allow);
-    let Answer::Granted(granted) = policy.check(&1, READ_DOCUMENT, input) else {
-        panic!("it is allowed");
-    };
-    tool().call(granted).await
+    let tool = tool(nothing_written());
+    tool.call(granted(READ_DOCUMENT, input)).await
 }
 
 #[tokio::test]
@@ -132,7 +134,59 @@ fn ctx_04_the_description_stays_short() {
         name: format!("{} {n}.pdf", "long name ".repeat(15)),
         pages: Some(1000),
     });
-    let tool = ReadDocument::new(files.collect(), Arc::new(Pretend));
+    let tool = ReadDocument::new(files.collect(), Arc::new(Pretend), nothing_written());
     assert!(tool.about().description.len() < 1000);
     assert!(tool.about().description.contains("more"));
+}
+
+#[tokio::test]
+async fn tool_01_read_document_reads_what_agents_wrote() {
+    let folder = Folder::new();
+    let workspace = Workspace::new(folder.path("work"));
+    let tool = tool(workspace.clone());
+    let read = |input| common::call(&tool, input);
+    workspace
+        .write("plan.md", "First, buy green cups.")
+        .unwrap();
+    workspace.write("Notes.txt", "The agent's notes.").unwrap();
+
+    let output = read(json!({ "file": "plan" })).await.unwrap();
+    assert_eq!(
+        output.text,
+        "\"plan.md\", written by an agent:\n\nFirst, buy green cups."
+    );
+    // It can change, so an answer cannot point to a place in it.
+    assert!(output.places.is_empty());
+    // The user's file with the same name comes first.
+    let output = read(json!({ "file": "notes.txt" })).await.unwrap();
+    assert!(output.text.contains("Buy milk."), "{}", output.text);
+
+    let output = read(json!({ "search": "green" })).await.unwrap();
+    assert!(output.text.contains("[3] \"Tea report.pdf\", page 3"));
+    assert!(output.text.contains("\"plan.md\", written by an agent:"));
+    assert_eq!(output.places.len(), 1);
+
+    let list = read(json!({})).await.unwrap().text;
+    assert!(list.contains("Files written by agents: \"Notes.txt\"; \"plan.md\"."));
+    // A model chose these names, so they do not stand among Hobha's own words.
+    assert!(!tool.about().description.contains("plan.md"));
+}
+
+#[tokio::test]
+async fn ctx_04_a_long_written_file_has_pages() {
+    let folder = Folder::new();
+    let workspace = Workspace::new(folder.path("work"));
+    let tool = tool(workspace.clone());
+    let lines: Vec<String> = (1..=2000).map(|n| format!("Line {n} is here.")).collect();
+    workspace.write("long.txt", &lines.join("\n")).unwrap();
+    let read = |page: u32| common::call(&tool, json!({ "file": "long.txt", "page": page }));
+    let first = read(1).await.unwrap().text;
+    assert!(
+        first.starts_with("\"long.txt\", written by an agent, page 1 of 4:"),
+        "{first}"
+    );
+    assert!(first.contains("Line 1 is") && !first.contains("Line 2000 "));
+    let last = read(4).await.unwrap().text;
+    assert!(last.ends_with("Line 2000 is here."));
+    assert!(read(5).await.unwrap_err().to_string().contains("4 pages"));
 }

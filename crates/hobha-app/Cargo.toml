@@ -13,6 +13,7 @@ hobha-ingest.workspace = true
 hobha-orchestrator.workspace = true
 hobha-server.workspace = true
 hobha-store.workspace = true
+hobha-tools.workspace = true
 keyring.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -1,11 +1,15 @@
 //! Documents in Postgres, and the two ways to search them (CTX-02).
 
 use async_trait::async_trait;
+use hobha_domain::{Seq, SessionId};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::{PgStore, to_int};
-use crate::{Document, Documents, Meaning, NewDocument, Outline, Piece, StoreError, Unread};
+use crate::{
+    Document, Documents, Meaning, MessagePiece, NewDocument, Outline, Piece, SearchIn, StoreError,
+    Unread,
+};
 
 #[async_trait]
 impl Documents for PgStore {
@@ -83,9 +87,15 @@ impl Documents for PgStore {
 
     async fn unread_pieces(&self, model: &str, most: u32) -> Result<Vec<Unread>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, text FROM chunks
-             WHERE document_id IS NOT NULL AND embedding_model IS DISTINCT FROM $1
-             ORDER BY document_id, ordinal LIMIT $2",
+            // Messages first, because an agent waits for them.
+            "(SELECT id, text FROM chunks
+              WHERE session_id IS NOT NULL AND embedding_model IS DISTINCT FROM $1
+              ORDER BY session_id, event_seq, ordinal LIMIT $2)
+             UNION ALL
+             (SELECT id, text FROM chunks
+              WHERE document_id IS NOT NULL AND embedding_model IS DISTINCT FROM $1
+              ORDER BY document_id, ordinal LIMIT $2)
+             LIMIT $2",
         )
         .bind(model)
         .bind(i64::from(most))
@@ -116,33 +126,101 @@ impl Documents for PgStore {
         Ok(tx.commit().await?)
     }
 
+    async fn last_remembered(&self, session: SessionId) -> Result<Option<Seq>, StoreError> {
+        let last: Option<i64> =
+            sqlx::query_scalar("SELECT max(event_seq) FROM chunks WHERE session_id = $1")
+                .bind(session.0)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(last.map(|seq| Seq(seq.cast_unsigned())))
+    }
+
+    async fn remember(
+        &self,
+        session: SessionId,
+        messages: &[(Seq, Vec<String>)],
+    ) -> Result<(), StoreError> {
+        let (mut ids, mut seqs, mut places, mut texts) = (vec![], vec![], vec![], vec![]);
+        for (seq, pieces) in messages {
+            for (place, text) in (0_i32..).zip(pieces) {
+                ids.push(Uuid::new_v4());
+                seqs.push(seq.0.cast_signed());
+                places.push(place);
+                texts.push(text.as_str());
+            }
+        }
+        // One command, so that either all of them are there or none.
+        sqlx::query(
+            "INSERT INTO chunks (id, session_id, event_seq, ordinal, text)
+             SELECT piece.id, $1, piece.seq, piece.place, piece.text
+             FROM unnest($2::uuid[], $3::bigint[], $4::int[], $5::text[])
+               AS piece (id, seq, place, text)
+             ON CONFLICT (session_id, event_seq, ordinal) DO NOTHING",
+        )
+        .bind(session.0)
+        .bind(ids)
+        .bind(seqs)
+        .bind(places)
+        .bind(texts)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn message_pieces(&self, ids: &[Uuid]) -> Result<Vec<MessagePiece>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT event_seq, text
+             FROM unnest($1::uuid[]) WITH ORDINALITY AS wanted (id, place)
+               JOIN chunks ON chunks.id = wanted.id
+             WHERE session_id IS NOT NULL
+             ORDER BY place",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut pieces = Vec::with_capacity(rows.len());
+        for row in rows {
+            let seq: i64 = row.try_get("event_seq")?;
+            pieces.push(MessagePiece {
+                message: Seq(seq.cast_unsigned()),
+                text: row.try_get("text")?,
+            });
+        }
+        Ok(pieces)
+    }
+
     /// A word counts more if only a few of the pieces have it, so "the" and "is" hardly matter. Postgres
     /// alone would only count how often the words are there.
     async fn find_by_words(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         question: &str,
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError> {
+        let (documents, session, messages) = apart(within);
         let found = sqlx::query_scalar(
             "WITH asked AS (
                SELECT plainto_tsquery('simple', lexeme) AS word
-               FROM unnest(to_tsvector('simple', $2)) LIMIT 100
+               FROM unnest(to_tsvector('simple', $4)) LIMIT 100
+             ), here AS NOT MATERIALIZED (
+               SELECT id, search FROM chunks
+               WHERE document_id = ANY ($1) OR (session_id = $2 AND event_seq = ANY ($3))
              ), hits AS (
-               SELECT chunks.id, word, ts_rank(search, word) AS points
-               FROM asked JOIN chunks ON document_id = ANY ($1) AND search @@ word
+               SELECT here.id, word, ts_rank(search, word) AS points
+               FROM asked JOIN here ON search @@ word
              ), words AS (
-               SELECT word, count(*) AS with_it,
-                      (SELECT count(*) FROM chunks WHERE document_id = ANY ($1)) AS everything
+               SELECT word, count(*) AS with_it, (SELECT count(*) FROM here) AS everything
                FROM hits GROUP BY word
              )
              SELECT id
              FROM hits JOIN words USING (word)
              GROUP BY id
              ORDER BY sum(points * ln(1 + (everything - with_it + 0.5) / (with_it + 0.5))) DESC, id
-             LIMIT $3",
+             LIMIT $5",
         )
         .bind(documents)
+        .bind(session)
+        .bind(messages)
         .bind(question)
         .bind(i64::from(most))
         .fetch_all(&self.pool)
@@ -150,21 +228,25 @@ impl Documents for PgStore {
         Ok(found)
     }
 
-    /// Compares with every piece of these documents. The index would look among all documents, and might
-    /// then find nothing of these. The `+ 0` keeps it away.
+    /// Compares with every one of these pieces. The index would look among all there are, and might then find
+    /// nothing of these. The `+ 0` keeps it away.
     async fn find_by_meaning(
         &self,
-        documents: &[Uuid],
+        within: SearchIn<'_>,
         model: &str,
         question: &[f32],
         most: u32,
     ) -> Result<Vec<Uuid>, StoreError> {
+        let (documents, session, messages) = apart(within);
         let found = sqlx::query_scalar(
             "SELECT id FROM chunks
-             WHERE document_id = ANY ($1) AND embedding_model = $2
-             ORDER BY (embedding <=> $3::real[]::vector) + 0, id LIMIT $4",
+             WHERE (document_id = ANY ($1) OR (session_id = $2 AND event_seq = ANY ($3)))
+               AND embedding_model = $4
+             ORDER BY (embedding <=> $5::real[]::vector) + 0, id LIMIT $6",
         )
         .bind(documents)
+        .bind(session)
+        .bind(messages)
         .bind(model)
         .bind(question)
         .bind(i64::from(most))
@@ -226,6 +308,17 @@ impl Documents for PgStore {
             });
         }
         Ok(pieces)
+    }
+}
+
+/// For a query that can look through both. What is not wanted is empty, and fits to nothing.
+fn apart(within: SearchIn<'_>) -> (&[Uuid], Option<Uuid>, Vec<i64>) {
+    match within {
+        SearchIn::Documents(documents) => (documents, None, Vec::new()),
+        SearchIn::Messages(session, messages) => {
+            let messages = messages.iter().map(|seq| seq.0.cast_signed());
+            (&[], Some(session.0), messages.collect())
+        }
     }
 }
 

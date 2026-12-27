@@ -9,12 +9,14 @@ use hobha_orchestrator::{
     Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, Tools, recover_one,
 };
 use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
+use hobha_tools::GetPage;
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::tools::BuiltIn;
+use crate::workspaces::Workspaces;
 use crate::{Options, closed};
 
 /// How long to wait before trying again to save the pause of a conversation that halted.
@@ -26,8 +28,10 @@ pub struct Rooms {
     pub secrets: Arc<dyn Secrets>,
     pub library: Arc<Library>,
     pub tools: Arc<dyn Tools>,
-    /// Held while a provider or its key changes, because that takes several steps.
-    pub changing_providers: tokio::sync::Mutex<()>,
+    pub workspaces: Workspaces,
+    pub web: Arc<dyn GetPage>,
+    /// Held while the settings, a provider or a key change, because that takes several steps.
+    pub changing: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
     connect: Arc<dyn Connect>,
     rooms: Mutex<HashMap<SessionId, Arc<Room>>>,
@@ -53,15 +57,22 @@ impl Rooms {
     pub fn new(options: Options, closing: watch::Receiver<bool>) -> Rooms {
         let library = Library::new(options.documents, options.reader, options.model);
         let library = Arc::new(library);
+        let workspaces = Workspaces::new(options.workspaces);
         Rooms {
-            store: options.store,
+            store: options.store.clone(),
             saved: options.saved,
-            secrets: options.secrets,
+            secrets: options.secrets.clone(),
             tools: Arc::new(BuiltIn {
+                store: options.store,
                 library: library.clone(),
+                workspaces: workspaces.clone(),
+                web: options.web.clone(),
+                secrets: options.secrets.clone(),
             }),
+            web: options.web,
             library,
-            changing_providers: tokio::sync::Mutex::default(),
+            workspaces,
+            changing: tokio::sync::Mutex::default(),
             clock: options.clock,
             connect: options.connect,
             rooms: Mutex::default(),
@@ -158,7 +169,9 @@ impl Rooms {
         if let Some(open) = talk.take() {
             open.close().await;
         }
+        let files = self.workspaces.set_aside(id).await?;
         self.store.delete(id).await?;
+        files.delete().await;
         self.rooms.lock().unwrap().remove(&id);
         Ok(())
     }
@@ -295,6 +308,8 @@ mod tests {
             documents: Arc::new(MemoryStore::default()),
             reader: Arc::new(Reader::new("none".into())),
             model: Arc::new(PretendModel::default()),
+            web: Arc::new(hobha_tools::Web::new().unwrap()),
+            workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),
         };
         let rooms = Arc::new(Rooms::new(options, closing));

@@ -42,9 +42,9 @@ enum Permission {
 
 impl Actor {
     /// The tools that this agent's model is told about in its next turn. Those that are denied are not among
-    /// them (TOOL-04).
+    /// them (TOOL-04), and neither are those that have no use yet.
     pub(crate) fn tools_of(&self, agent: AgentId) -> Vec<ToolSpec> {
-        let Some(toolbox) = &self.room.toolbox else {
+        let Some(toolbox) = self.room.toolboxes.get(&agent) else {
             return Vec::new();
         };
         if self.room.cannot_use_tools.contains(&agent) {
@@ -52,7 +52,11 @@ impl Actor {
         }
         let allowed = toolbox
             .all()
-            .filter(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny);
+            .filter(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny)
+            .filter(|tool| {
+                let (setup, events) = (&self.log.setup, &self.log.events);
+                self.room.tools.has_a_use(&tool.name, setup, events)
+            });
         allowed
             .map(|tool| ToolSpec {
                 name: tool.name.clone(),
@@ -135,7 +139,8 @@ impl Actor {
                 Permission::CutOff => return Ok(Called::CutOff),
             },
         };
-        let toolbox: Toolbox = self.room.toolbox.clone().unwrap_or_default();
+        let toolbox = self.room.toolboxes.get(&turn.agent);
+        let toolbox: Toolbox = toolbox.cloned().unwrap_or_default();
         // Pinned in one place, so that it can be waited for again and again. Leaving this function drops it,
         // and that stops the tool.
         let mut work = pin!(toolbox.run(granted));
