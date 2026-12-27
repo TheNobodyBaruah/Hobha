@@ -159,13 +159,15 @@ async fn tool_01_read_document_reads_and_searches_only_these_files() {
     add_file(&api, "secret.txt", "Oolong is a SECRET.").await;
     let got = outputs(&api, conversation(&[milk, tea], Some("allow"))).await;
     let texts: Vec<&str> = got.iter().map(|(text, _)| text.as_str()).collect();
-    let list = r#"The files are: "milk.txt"; "tea.txt"."#;
+    let list = r#"The files are: "milk.txt", no pages; "tea.txt", no pages."#;
+    let all_of_it =
+        "\"tea.txt\" has no pages. This is its text:\n\n[2] \"tea.txt\":\nOolong is a tea.";
     let nothing = format!("There is no such file. {list}");
     assert_eq!(
         texts,
         [
-            "[2] \"tea.txt\":\nOolong is a tea.",
-            "There is no text on page 2. The file is \"tea.txt\".",
+            all_of_it,
+            all_of_it,
             "[2] \"tea.txt\":\nOolong is a tea.",
             &nothing,
             &nothing,
@@ -173,7 +175,7 @@ async fn tool_01_read_document_reads_and_searches_only_these_files() {
         ]
     );
     let numbers: Vec<&[u32]> = got.iter().map(|(_, numbers)| numbers.as_slice()).collect();
-    assert_eq!(numbers, [&[2][..], &[], &[2], &[], &[], &[]]);
+    assert_eq!(numbers, [&[2][..], &[2], &[2], &[], &[], &[]]);
 }
 
 /// Without files there is nothing to read, so the model is not told about the tool.

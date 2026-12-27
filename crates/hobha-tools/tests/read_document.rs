@@ -88,10 +88,16 @@ async fn tool_01_read_document_understands_small_mistakes() {
         output.text.contains("Tea is old."),
         "it begins with the first page"
     );
-    let output = call(json!({ "file": "notes.txt", "page": 1 }))
-        .await
-        .unwrap();
-    assert!(output.text.contains("[4] \"notes.txt\":\nBuy milk."));
+    // A guessed page of a file without pages. Llama 3.2 does this all the time.
+    for page in [1, 2] {
+        let output = call(json!({ "file": "notes.txt", "page": page }))
+            .await
+            .unwrap();
+        assert_eq!(
+            output.text,
+            "\"notes.txt\" has no pages. This is its text:\n\n[4] \"notes.txt\":\nBuy milk."
+        );
+    }
 }
 
 #[tokio::test]
@@ -107,7 +113,7 @@ async fn tool_01_read_document_searches() {
 async fn tool_01_read_document_says_what_there_is() {
     let output = call(json!({})).await.unwrap();
     assert!(output.text.contains("\"Tea report.pdf\", 3 pages"));
-    assert!(output.text.contains("\"notes.txt\""));
+    assert!(output.text.contains("\"notes.txt\", no pages"));
     for input in [
         json!({ "file": "../../secret.txt" }),
         json!({ "file": "Tea report.pdf", "page": 9 }),

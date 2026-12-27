@@ -124,6 +124,8 @@ impl ReadDocument {
             return Err(ToolError::Failed(format!("There is no such file. {list}")));
         };
         let file = &self.files[place];
+        // Small models guess a page also for a file that has none.
+        let page = if file.pages.is_some() { page } else { 1 };
         let found = self.shelf.read(place, page).await;
         let found = found.map_err(ToolError::Failed)?;
         if found.is_empty() {
@@ -133,9 +135,12 @@ impl ReadDocument {
             )));
         }
         let mut output = shown(found);
-        if let Some(pages) = file.pages {
-            output.text = format!("\"{}\" has {pages} pages.\n\n{}", file.name, output.text);
-        }
+        let about = match file.pages {
+            Some(1) => "has 1 page.".into(),
+            Some(pages) => format!("has {pages} pages."),
+            None => "has no pages. This is its text:".into(),
+        };
+        output.text = format!("\"{}\" {about}\n\n{}", file.name, output.text);
         Ok(output)
     }
 }
@@ -172,7 +177,7 @@ impl FileInfo {
         match self.pages {
             Some(1) => format!("\"{}\", 1 page", self.name),
             Some(pages) => format!("\"{}\", {pages} pages", self.name),
-            None => format!("\"{}\"", self.name),
+            None => format!("\"{}\", no pages", self.name),
         }
     }
 }
