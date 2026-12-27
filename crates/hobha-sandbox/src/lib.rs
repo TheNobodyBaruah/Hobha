@@ -65,6 +65,7 @@ pub enum Files {
     },
     /// Nobody could look, for example because the command left too many programs behind.
     Unknown,
+    /// Too many files, or too large ones.
     TooMuch,
 }
 

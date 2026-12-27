@@ -1,7 +1,10 @@
 //! Talks to the program of Docker or Podman, as somebody in a terminal would.
 
 use std::collections::VecDeque;
+use std::env;
+use std::ffi::OsString;
 use std::io;
+use std::path::Path;
 use std::process::Stdio;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -92,6 +95,9 @@ pub async fn ask(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(folders) = folders_for(program) {
+        command.env("PATH", folders);
+    }
     #[cfg(windows)]
     command.creation_flags(NO_WINDOW);
     let mut child = command.spawn()?;
@@ -115,6 +121,17 @@ pub async fn ask(
         code: status.code(),
         complaint: complaint.text().trim().to_owned(),
     })
+}
+
+/// Docker starts helpers that lie next to it, for example for a download. An app that was started from the desktop of a
+/// Mac does not know that folder. So if the program was found by its whole path, its folder is added to the others.
+fn folders_for(program: &str) -> Option<OsString> {
+    let own = Path::new(program).parent()?;
+    if own.as_os_str().is_empty() {
+        return None; // only a name, so it was found in a folder that is known
+    }
+    let known = env::var_os("PATH").unwrap_or_default();
+    env::join_paths(env::split_paths(&known).chain([own.to_owned()])).ok()
 }
 
 /// Starts a program that nobody waits for. It goes on when Hobha closes.
@@ -144,6 +161,16 @@ const NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_06_helpers_next_to_docker_are_found() {
+        let docker = env::temp_dir().join("docker");
+        let folders = folders_for(docker.to_str().unwrap()).unwrap();
+        let folders: Vec<_> = env::split_paths(&folders).collect();
+        assert_eq!(folders.last().unwrap(), docker.parent().unwrap());
+        assert!(folders.len() > 1);
+        assert_eq!(folders_for("docker"), None);
+    }
 
     #[test]
     fn tool_06_of_a_long_output_the_start_and_the_end_are_kept() {

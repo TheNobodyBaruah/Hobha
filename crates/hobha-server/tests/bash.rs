@@ -4,7 +4,7 @@
 mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::*;
 use hobha_domain::*;
@@ -319,5 +319,24 @@ async fn tool_06_the_image_is_downloaded_only_if_the_user_wants_it() {
     assert_eq!(home.view().await.problem, None);
     let done = ends(Ok(())).await;
     assert_eq!((done.state, done.problem), (SandboxState::Ready, None));
+    assert!(home.tool().await.works);
+}
+
+/// A new conversation needs the list of tools, also while Docker hangs.
+#[tokio::test]
+async fn tool_06_a_slow_docker_does_not_hold_up_the_list_of_tools() {
+    let home = start(State::NotRunning, five(), Vec::new()).await;
+    assert!(!home.tool().await.works);
+    *home.sandbox.now.lock().unwrap() = State::Ready;
+    *home.sandbox.thinks.lock().unwrap() = Duration::from_secs(4);
+    let begun = Instant::now();
+    assert!(!home.tool().await.works);
+    assert!(
+        begun.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        begun.elapsed()
+    );
+    // It went on looking, so the answer is there later.
+    sleep(Duration::from_secs(3)).await;
     assert!(home.tool().await.works);
 }

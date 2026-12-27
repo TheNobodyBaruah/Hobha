@@ -50,6 +50,7 @@
 
   /* Every space counts in a command. */
   .command {
+    max-height: min(24rem, 45vh);
     font-family: ui-monospace, Consolas, monospace;
     font-size: 0.9rem;
   }

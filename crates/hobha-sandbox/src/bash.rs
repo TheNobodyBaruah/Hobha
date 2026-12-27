@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError, UsersFiles, Workspace};
+use hobha_tools::{
+    About, Granted, MOST_LETTERS, Mode, Output, Tool, ToolError, UsersFiles, Workspace,
+};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::task::spawn_blocking;
@@ -126,7 +128,9 @@ fn save(workspace: &Workspace, users: &UsersFiles, before: &[File], files: Files
     let (files, left_out) = match files {
         Files::There { files, left_out } => (files, left_out),
         Files::Unknown => return "\n\nIts files could not be read, so none were saved.".into(),
-        Files::TooMuch => return "\n\nIts files are too large, so none were saved.".into(),
+        Files::TooMuch => {
+            return "\n\nThere are too many files, or they are too large. None were saved.".into();
+        }
     };
     let before: HashMap<&str, &[u8]> = before
         .iter()
@@ -139,8 +143,16 @@ fn save(workspace: &Workspace, users: &UsersFiles, before: &[File], files: Files
             continue;
         }
         let done = users.check(&name).and_then(|()| {
-            let text = String::from_utf8(content).map_err(|_| "This is not text.".to_owned())?;
-            workspace.write(&name, &text.replace('\0', ""))
+            // First, because only the start of such a file is here.
+            if content.len() > MOST_LETTERS {
+                return Err(format!(
+                    "It is too long. The most is {MOST_LETTERS} letters."
+                ));
+            }
+            // Text has no zeros in it, but nearly everything else has.
+            let text = String::from_utf8(content).ok();
+            let text = text.filter(|text| !text.contains('\0'));
+            workspace.write(&name, &text.ok_or("This is not text.")?)
         });
         match done {
             Ok(_) => saved.push(format!("\"{name}\"")),
@@ -163,4 +175,38 @@ fn save(workspace: &Workspace, users: &UsersFiles, before: &[File], files: Files
         }
     }
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part of a file would look like the whole one.
+    #[test]
+    fn tool_06_a_file_is_saved_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("hobha-save-{}", std::process::id()));
+        let workspace = Workspace::new(folder.clone());
+        // The archive gives at most one byte more than is allowed.
+        let cut = |text: &str| text.as_bytes()[..=MOST_LETTERS].to_vec();
+        let files = [
+            ("zeros.txt", cut(&"a\0".repeat(MOST_LETTERS))),
+            ("bengali.txt", cut(&"চাহ ".repeat(MOST_LETTERS))),
+            ("short.txt", b"a\0b".to_vec()),
+            ("fine.txt", b"Tea".to_vec()),
+        ];
+        let files = files.map(|(name, content)| File {
+            name: name.into(),
+            content,
+        });
+        let files = Files::There {
+            files: files.into(),
+            left_out: Vec::new(),
+        };
+        let said = save(&workspace, &UsersFiles::new(&[]), &[], files);
+        let saved = workspace.files();
+        let _ = std::fs::remove_dir_all(folder);
+        assert_eq!(saved, ["fine.txt"], "{said}");
+        assert_eq!(said.matches("too long").count(), 2, "{said}");
+        assert_eq!(said.matches("not text").count(), 1, "{said}");
+    }
 }

@@ -11,6 +11,9 @@ use tar::{Archive, Builder, Header};
 
 use crate::{File, Files};
 
+/// A command can make more files than anybody could look at. The folder of the conversation takes only 100.
+const MOST_ENTRIES: usize = 1_000;
+
 pub fn pack(files: &[File]) -> io::Result<Vec<u8>> {
     let mut archive = Builder::new(Vec::new());
     for file in files {
@@ -27,7 +30,10 @@ pub fn pack(files: &[File]) -> io::Result<Vec<u8>> {
 pub fn unpack(archive: &[u8], longest: usize) -> io::Result<Files> {
     let mut files: Vec<File> = Vec::new();
     let mut left_out = BTreeSet::new();
-    for entry in Archive::new(archive).entries()? {
+    for (place, entry) in Archive::new(archive).entries()?.enumerate() {
+        if place >= MOST_ENTRIES {
+            return Ok(Files::TooMuch);
+        }
         let entry = entry?;
         let path = entry.path()?.into_owned();
         let mut parts = path.components().filter(|part| *part != Component::CurDir);
@@ -111,5 +117,15 @@ mod tests {
         };
         assert_eq!(unpack(&archive, 4).unwrap(), expected);
         assert!(unpack(&archive[..700], 4).is_err(), "half an archive");
+    }
+
+    #[test]
+    fn tool_06_a_folder_with_thousands_of_files_is_too_much() {
+        let many = |number: usize| {
+            let files: Vec<File> = (0..number).map(|n| file(&format!("{n}.txt"), "")).collect();
+            unpack(&pack(&files).unwrap(), 4).unwrap()
+        };
+        assert!(matches!(many(200), Files::There { files, .. } if files.len() == 200));
+        assert_eq!(many(5_000), Files::TooMuch);
     }
 }

@@ -1,6 +1,7 @@
 //! Where commands of agents run, and whether they can run now (TOOL-06).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Json;
@@ -8,9 +9,13 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use hobha_sandbox::{self as sandbox, File, Ran, Sandbox};
 use tokio::sync::watch;
+use tokio::time::timeout;
 
 use crate::api::App;
 use crate::wire::{SandboxState, SandboxView};
+
+/// How long the list of tools and a turn wait for Docker. It usually answers in about a second.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The sandbox, and what is known about it. Looking takes a second or more, so agents and the grid use what was found
 /// out last.
@@ -39,9 +44,15 @@ impl Commands {
         *self.last.lock().unwrap() == Some(sandbox::State::Ready)
     }
 
-    /// Looks again only if it did not work the last time. The user may have started Docker meanwhile.
-    pub async fn look_if_needed(&self) -> bool {
-        self.are_ready() || self.state().await == sandbox::State::Ready
+    /// Looks again only if it did not work the last time. The user may have started Docker meanwhile. If Docker is slow,
+    /// nobody waits for it: the look goes on, and the next one who asks knows more.
+    pub async fn look_if_needed(self: &Arc<Self>) -> bool {
+        if !self.are_ready() {
+            let commands = self.clone();
+            let looking = tokio::spawn(async move { commands.state().await });
+            let _ = timeout(PATIENCE, looking).await;
+        }
+        self.are_ready()
     }
 
     async fn download(self: Arc<Self>, mut closing: watch::Receiver<bool>) {

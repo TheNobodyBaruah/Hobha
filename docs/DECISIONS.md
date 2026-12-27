@@ -26,8 +26,12 @@ Newest first. Each entry says what was decided and why.
   it can write are in memory: 200 MB and 64 MB.
 - **The image is named by its content** (`sha256`), not only by its name. So it is the one that was tested. A newer one
   comes with a new version of Hobha.
+- **A file is saved whole or not at all.** A file that is too long, or that has zeros in it, is refused, and more than
+  1,000 files in the folder are too many to look at.
+- **The list of tools waits at most 2 seconds for Docker.** If Docker is slower, the look goes on in the background.
 - **`docker rm` ends a command,** because ending the program `docker` does not. If Hobha crashes, the container ends by
-  itself after at most 150 seconds.
+  itself after at most 150 seconds. Only a crash in the moment between making and starting one could leave an empty
+  container that does not run.
 - **The settings for a proxy are emptied.** Docker adds them from the user's own settings, maybe with a password.
 - **Of a long output, the first and the last 20,000 bytes are kept.**
 - **An error code is a result and not a failure,** so that the agent sees what its command complained about.

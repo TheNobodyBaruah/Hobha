@@ -154,6 +154,23 @@ async fn tool_06_a_command_that_is_given_up_ends_with_its_container() {
     gone(&containers()).await;
 }
 
+/// Docker first makes a container and then starts it. Nothing may be left if it is given up between the two.
+#[tokio::test]
+#[ignore = "needs Docker or Podman"]
+async fn tool_06_a_start_that_is_given_up_leaves_nothing() {
+    let container = &container().await;
+    let starts = [
+        20, 50, 100, 150, 200, 250, 300, 350, 400, 500, 600, 800, 1000, 1300, 1600, 2000,
+    ]
+    .map(|wait| async move {
+        let started = container.run("sleep 50", &[]);
+        assert!(timeout(Duration::from_millis(wait), started).await.is_err());
+    });
+    futures::future::join_all(starts).await;
+    sleep(Duration::from_secs(8)).await;
+    gone(&containers()).await;
+}
+
 /// A folder that is deleted at the end.
 struct Folder(PathBuf);
 
@@ -180,6 +197,8 @@ async fn tool_06_files_come_back_by_the_rules_of_write_file() {
         head -c 1000001 /dev/zero | tr '\0' a > long.txt
         ln -s /etc/passwd link.txt; mkdir folder; echo x > folder/inside.txt
         printf 'a\0b\n'
+        head -c 2000000 /dev/zero > zeros.txt
+        python3 -c 'print("চাহ " * 200000)' > long.md
     "#;
     let mut policy = GrantPolicy::default();
     policy.set("Sam", BASH, Mode::Allow);
@@ -189,18 +208,10 @@ async fn tool_06_files_come_back_by_the_rules_of_write_file() {
     let said = bash.call(granted).await.unwrap().text;
     assert!(said.starts_with("5\na\0b\n\n"), "{said}");
     assert!(said.contains("Saved: "), "{said}");
-    for refused in [
-        "page.html",
-        "report.md",
-        "bytes.txt",
-        "long.txt",
-        "and 1 more",
-    ] {
-        assert!(
-            said.split("Not saved:").nth(1).unwrap().contains(refused),
-            "{said}"
-        );
-    }
+    // Eight things are refused, and five of them are named.
+    let refused = said.split("Not saved:\n").nth(1).unwrap();
+    assert_eq!(refused.lines().count(), 6, "{said}");
+    assert!(refused.ends_with("and 3 more"), "{said}");
     assert_eq!(workspace.files(), ["old.md", "prices.csv", "sum.txt"]);
     assert_eq!(workspace.read("sum.txt").unwrap(), "5\n");
     assert_eq!(workspace.read("old.md").unwrap(), "Old");
