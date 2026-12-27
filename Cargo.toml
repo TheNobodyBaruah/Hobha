@@ -19,6 +19,7 @@ hobha-ingest = { path = "crates/hobha-ingest" }
 hobha-llm = { path = "crates/hobha-llm" }
 hobha-mcp = { path = "crates/hobha-mcp" }
 hobha-orchestrator = { path = "crates/hobha-orchestrator" }
+hobha-sandbox = { path = "crates/hobha-sandbox" }
 hobha-server = { path = "crates/hobha-server" }
 hobha-store = { path = "crates/hobha-store" }
 hobha-testkit = { path = "crates/hobha-testkit" }
@@ -65,6 +66,8 @@ tauri-build = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
+# Files go into the sandbox and come back as one archive. It is only read here, and never unpacked to the disk.
+tar = { version = "0.4.47", default-features = false }
 thiserror = "2.0.24"
 toml = "1.2.3"
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }

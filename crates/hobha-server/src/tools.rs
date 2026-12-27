@@ -13,7 +13,7 @@ use hobha_orchestrator::Tools;
 use hobha_store::{AddedTools, EventStore, NewSession, Secrets, StoreError, ToolRow};
 use hobha_tools::{
     About, FETCH_PAGE, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument,
-    SearchTheWeb, Shelf, Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
+    SearchTheWeb, Shelf, Tool, Toolbox, UsersFiles, WEB_SEARCH, WRITE_FILE, WriteFile,
 };
 use uuid::Uuid;
 
@@ -78,7 +78,7 @@ impl Tools for BuiltIn {
             eprintln!("The files of a conversation cannot be read: {error}");
             Vec::new()
         });
-        let names = files.iter().map(|file| file.name.clone()).collect();
+        let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
         let shelf = OpenFiles {
             library: self.library.clone(),
             documents: setup.documents.clone(),
@@ -92,7 +92,7 @@ impl Tools for BuiltIn {
                 setup,
                 agent,
             )),
-            Arc::new(WriteFile::new(workspace, names)),
+            Arc::new(WriteFile::new(workspace, UsersFiles::new(&names))),
             Arc::new(FetchPage::new(
                 self.web.clone(),
                 Arc::new(PageReader(self.library.clone())),

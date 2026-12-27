@@ -3,13 +3,16 @@
 mod common;
 
 use common::{Folder, call};
-use hobha_tools::{Mode, Tool, ToolError, Workspace, WriteFile};
+use hobha_tools::{Mode, Tool, ToolError, UsersFiles, Workspace, WriteFile};
 use serde_json::json;
 
 fn tool(folder: &Folder) -> (WriteFile, Workspace) {
     let workspace = Workspace::new(folder.path("work"));
     let users = vec!["Report.md".to_owned()];
-    (WriteFile::new(workspace.clone(), users), workspace)
+    (
+        WriteFile::new(workspace.clone(), UsersFiles::new(&users)),
+        workspace,
+    )
 }
 
 #[test]
