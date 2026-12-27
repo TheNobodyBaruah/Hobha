@@ -63,6 +63,19 @@ pub enum Reason {
     UnknownDocument,
     /// Another program holds a file that should be deleted.
     FilesInUse,
+    /// The user has not confirmed the command or the address of this MCP server.
+    NotConfirmed,
+    /// What was confirmed is not what is saved now.
+    NotTheSame,
+    /// An MCP server did not start or did not answer. The message says why.
+    ServerFailed,
+    /// These are not the words that the user saw.
+    ToolChanged,
+    BadProgram,
+    BadVariable,
+    BadParameter,
+    BadHeader,
+    NameTaken,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.
@@ -137,6 +150,12 @@ impl From<StoreError> for Problem {
                 );
             }
             StoreError::UnknownTool => return Problem::unknown_tool(),
+            StoreError::NameTaken => {
+                return Problem::new(
+                    Reason::NameTaken,
+                    "Another tool already has this name. Choose another one.",
+                );
+            }
             StoreError::StillRunning => {
                 return Problem::new(
                     Reason::StillRunning,

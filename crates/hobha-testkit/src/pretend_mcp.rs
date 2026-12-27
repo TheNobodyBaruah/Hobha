@@ -140,6 +140,12 @@ impl PretendMcp {
         used.map(Into::into).collect()
     }
 
+    /// How many messages came?
+    #[must_use]
+    pub fn times_asked(&self) -> usize {
+        self.0.asked.lock().unwrap().len()
+    }
+
     /// Did anybody say hello?
     #[must_use]
     pub fn was_asked(&self) -> bool {

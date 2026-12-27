@@ -6,9 +6,11 @@ use hobha_domain::{
     Session, SessionId, SessionKind, SessionStatus, Settings, Thinking,
 };
 use hobha_store::{
-    ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme, SearchService, StageLook,
+    HttpSettings, ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme,
+    SearchService, ServerWay, StageLook,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -195,12 +197,153 @@ pub struct PickRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ToolView {
     pub name: String,
+    /// What agents are told about it.
+    pub description: String,
+    pub from: ToolSource,
     /// It can do harm, so the user is told about the risk before allowing it (TOOL-03).
     pub dangerous: bool,
+    /// With it, words of an agent reach more than its own provider.
+    pub sends_out: bool,
     /// The mode that a new agent begins with.
     pub usual: GrantMode,
-    /// If not, the user has to set something up first, and agents are not told about it.
+    /// If not, the user has to set something up or approve it first, and agents are not told about it.
     pub works: bool,
+}
+
+/// Who made a tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum ToolSource {
+    Hobha,
+    /// An MCP server that the user added.
+    Server {
+        label: String,
+    },
+    /// An address on the internet that the user entered.
+    Service,
+}
+
+/// An MCP server that the user added (TOOL-07).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct McpServerView {
+    pub id: Uuid,
+    pub label: String,
+    pub way: ServerWay,
+    /// Until the user has confirmed this command or address, nothing is started or asked.
+    pub confirmed: bool,
+    /// Has the server said what it offers, since Hobha was started or the server was changed?
+    pub looked: bool,
+    /// What it offers. If nobody has asked it yet, only those that are on.
+    pub tools: Vec<McpToolView>,
+}
+
+/// What a server says about one of its tools. The words can be meant to mislead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct McpToolView {
+    /// The server's own name for it.
+    pub name: String,
+    pub description: String,
+    /// A JSON schema.
+    pub input: Value,
+    /// Stands for these words. It is sent back when the user approves them.
+    pub mark: String,
+    /// How many tokens it takes in each turn of an agent that has it.
+    pub size: u32,
+    pub state: McpToolState,
+    /// The approved words, if the server has changed them.
+    pub before: Option<McpToolWords>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum McpToolState {
+    Off,
+    On,
+    /// It was on, and stopped because the server has changed it.
+    Changed,
+    /// It is on, but the server does not have it any more.
+    Gone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct McpToolWords {
+    pub description: String,
+    pub input: Value,
+    /// Stands for these words. With it, the tool stays as it is while others are switched on.
+    pub mark: String,
+}
+
+/// It has no `Debug` or `Serialize`, because it can hold secrets (SEC-01).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerRequest {
+    pub label: String,
+    pub way: NewWay,
+}
+
+#[derive(Deserialize, TS)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum NewWay {
+    Local {
+        program: String,
+        arguments: Vec<String>,
+        variables: Vec<NewVariable>,
+    },
+    Remote {
+        address: String,
+        /// Without one, the saved token stays, if the address is still the same.
+        token: Option<String>,
+    },
+}
+
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct NewVariable {
+    pub name: String,
+    /// Without one, the saved value stays.
+    pub value: Option<String>,
+}
+
+/// The user has seen exactly this, and says yes.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmRequest {
+    pub way: ServerWay,
+}
+
+/// All tools of a server that should be on.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct McpToolsRequest {
+    pub tools: Vec<ApprovedTool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedTool {
+    /// The server's own name for it.
+    pub name: String,
+    /// It stands for the words that the user saw.
+    pub mark: String,
+}
+
+/// A tool that asks one address on the internet (TOOL-08). If there is a header, its key is in the keychain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct HttpToolView {
+    pub name: String,
+    pub description: String,
+    pub settings: HttpSettings,
+}
+
+/// It has no `Debug` or `Serialize`, because it can hold a key (SEC-01).
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct HttpToolRequest {
+    pub name: String,
+    pub description: String,
+    pub settings: HttpSettings,
+    /// What the header contains. Without it, the saved one stays, if the host is still the same.
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

@@ -2422,6 +2422,7 @@ dependencies = [
  "hobha-domain",
  "hobha-ingest",
  "hobha-llm",
+ "hobha-mcp",
  "hobha-orchestrator",
  "hobha-store",
  "hobha-testkit",

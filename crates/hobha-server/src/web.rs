@@ -2,7 +2,6 @@
 //! (CONV-03, TOOL-10, SEC-04).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Json;
@@ -11,19 +10,15 @@ use axum::http::StatusCode;
 use hobha_domain::one_line;
 use hobha_store::{EventStore, SearchService, Secrets};
 use hobha_tools::{Hit, Kind, SearXng, Tavily, ToText, WebSearch};
-use tokio::task::spawn_blocking;
-use tokio::time::timeout;
 
 use crate::api::{App, Body, Done};
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
-use crate::saved::{in_keychain, tidy_key};
+use crate::saved::{in_keychain, read_secret, tidy_key};
 use crate::wire::{DocumentView, LinkRequest, WebSearchRequest, WebSearchView};
 
 /// The name of the key's entry in the keychain. The settings say whether there is one.
 const TAVILY_KEY: &str = "tavily-key";
-/// How long an agent waits for the keychain, which may ask the user something.
-const KEYCHAIN: Duration = Duration::from_secs(20);
 
 /// Looks up the service and its key anew for each search. So a change in Settings counts at once, and the key is
 /// read only when it is needed.
@@ -57,15 +52,8 @@ impl WebSearch for ChosenSearch {
 
 impl ChosenSearch {
     async fn key(&self) -> Result<String, String> {
-        let secrets = self.secrets.clone();
-        let reading = spawn_blocking(move || secrets.read(TAVILY_KEY));
-        match timeout(KEYCHAIN, reading).await {
-            Ok(Ok(Ok(Some(key)))) => Ok(key),
-            Ok(Ok(Ok(None))) => {
-                Err("The key for Tavily is missing. The user can add it in Settings.".into())
-            }
-            _ => Err("The keychain with the key for Tavily did not open.".into()),
-        }
+        let key = read_secret(&self.secrets, TAVILY_KEY).await?;
+        key.ok_or_else(|| "The key for Tavily is missing. The user can add it in Settings.".into())
     }
 }
 

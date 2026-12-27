@@ -142,6 +142,7 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
     Options {
         store,
         saved: Arc::new(MemoryStore::default()),
+        added: Arc::new(MemoryStore::default()),
         secrets: Arc::new(Notebook::default()),
         clock: Arc::new(SystemClock),
         connect,

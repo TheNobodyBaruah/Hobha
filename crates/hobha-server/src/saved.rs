@@ -2,6 +2,7 @@
 //! out through here (SEC-01).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
@@ -13,6 +14,7 @@ use hobha_llm::{Provider, ProviderError, Thinking as Choice, base_address};
 use hobha_store::{SavedAgent, SavedProvider, Secrets, StoreError};
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::api::{App, Body, Done, ItemId};
@@ -247,6 +249,19 @@ async fn delete_key(rooms: &Rooms, provider: &SavedProvider) -> Result<(), Probl
         return Ok(());
     };
     in_keychain(rooms, move |secrets| secrets.delete(&name)).await
+}
+
+/// How long an agent waits for the keychain, which may ask the user something.
+const KEYCHAIN: Duration = Duration::from_secs(20);
+
+/// For a tool that needs it now. `None` means that it is not there.
+pub async fn read_secret(secrets: &Arc<dyn Secrets>, name: &str) -> Result<Option<String>, String> {
+    let (secrets, name) = (secrets.clone(), name.to_owned());
+    let reading = spawn_blocking(move || secrets.read(&name));
+    match timeout(KEYCHAIN, reading).await {
+        Ok(Ok(Ok(found))) => Ok(found),
+        _ => Err("The keychain with the key did not open.".into()),
+    }
 }
 
 /// Waits as long as the user needs to unlock the keychain.

@@ -133,6 +133,13 @@ impl HttpService {
         Ok(())
     }
 
+    /// The scheme, the host and the port, if the address is right.
+    #[must_use]
+    pub fn origin(&self) -> Option<String> {
+        let (origin, _) = split(&self.address)?;
+        Some(Url::parse(origin).ok()?.origin().ascii_serialization())
+    }
+
     /// Is it a part of the address? Then the request cannot do without it.
     fn is_in_address(&self, name: &str) -> bool {
         self.address.contains(&format!("{{{name}}}"))

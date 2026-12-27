@@ -10,19 +10,20 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
 use hobha_orchestrator::Tools;
-use hobha_store::{EventStore, NewSession, Secrets, ToolRow};
+use hobha_store::{AddedTool, EventStore, NewSession, Secrets, ToolRow};
 use hobha_tools::{
-    About, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument, SearchTheWeb, Shelf,
-    Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
+    About, FETCH_PAGE, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument,
+    SearchTheWeb, Shelf, Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
 };
 use uuid::Uuid;
 
+use crate::added::{Added, describe};
 use crate::api::{App, Body, Done, Id};
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::recall::{RECALL, Recall, something_is_gone};
 use crate::web::{ChosenSearch, PageReader};
-use crate::wire::{ApprovalRequest, GrantRequest, ToolView};
+use crate::wire::{ApprovalRequest, GrantRequest, ToolSource, ToolView};
 use crate::workspaces::Workspaces;
 
 /// Everything an agent may get, whatever the conversation is about.
@@ -32,6 +33,25 @@ pub struct BuiltIn {
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
     pub secrets: Arc<dyn Secrets>,
+    pub added: Arc<Added>,
+}
+
+/// Those that Hobha itself has.
+pub fn own() -> Vec<About> {
+    vec![
+        ReadDocument::about_files(&[]),
+        Recall::describe(),
+        SearchTheWeb::describe(),
+        FetchPage::describe(),
+        WriteFile::describe(),
+    ]
+}
+
+/// An added tool cannot have one of these names. `bash` comes in the next step (TOOL-06).
+pub fn taken_names(added: &[AddedTool]) -> Vec<String> {
+    let own = own().into_iter().map(|tool| tool.name);
+    let added = added.iter().map(|tool| tool.name.clone());
+    own.chain(["bash".to_owned()]).chain(added).collect()
 }
 
 /// Has the user chosen a search service?
@@ -43,13 +63,11 @@ async fn can_search(store: &dyn EventStore) -> bool {
 #[async_trait]
 impl Tools for BuiltIn {
     fn known(&self) -> Vec<About> {
-        vec![
-            ReadDocument::about_files(&[]),
-            Recall::describe(),
-            SearchTheWeb::describe(),
-            FetchPage::describe(),
-            WriteFile::describe(),
-        ]
+        let added = self.added.tools();
+        own()
+            .into_iter()
+            .chain(added.iter().map(describe))
+            .collect()
     }
 
     async fn toolbox(&self, setup: &NewSession, agent: AgentId) -> Toolbox {
@@ -85,6 +103,7 @@ impl Tools for BuiltIn {
             };
             tools.push(Arc::new(SearchTheWeb::new(Arc::new(service))));
         }
+        tools.extend(self.added.for_agents());
         Toolbox::new(tools)
     }
 
@@ -92,7 +111,8 @@ impl Tools for BuiltIn {
         match tool {
             READ_DOCUMENT => !setup.documents.is_empty() || something_was_written(events),
             RECALL => something_is_gone(events),
-            _ => true,
+            WEB_SEARCH | FETCH_PAGE | WRITE_FILE => true,
+            added => self.added.is_ready(added),
         }
     }
 }
@@ -173,17 +193,37 @@ pub fn check_saved(grants: &Grants, known: &[About]) -> Result<(), Problem> {
 
 pub async fn list_tools(State(rooms): App) -> Json<Vec<ToolView>> {
     let can_search = can_search(&*rooms.store).await;
-    let known = rooms.tools.known().into_iter().map(|tool| ToolView {
-        works: tool.name != WEB_SEARCH || can_search,
+    let own = own().into_iter().map(|tool| {
+        let works = tool.name != WEB_SEARCH || can_search;
+        let sends_out = [WEB_SEARCH, FETCH_PAGE].contains(&tool.name.as_str());
+        tool_view(tool, ToolSource::Hobha, works, sends_out)
+    });
+    let added = rooms.added.tools().into_iter().map(|tool| {
+        let from = match rooms.added.label(&tool) {
+            Some(label) => ToolSource::Server { label },
+            None => ToolSource::Service,
+        };
+        let works = rooms.added.is_ready(&tool.name);
+        // Nobody knows what a server does with what it is told.
+        tool_view(describe(&tool), from, works, true)
+    });
+    Json(own.chain(added).collect())
+}
+
+fn tool_view(tool: About, from: ToolSource, works: bool, sends_out: bool) -> ToolView {
+    ToolView {
         name: tool.name,
+        description: tool.description,
+        from,
         dangerous: tool.dangerous,
+        sends_out,
         usual: match tool.usual {
             Mode::Allow => GrantMode::Allow,
             Mode::Ask => GrantMode::Ask,
             Mode::Deny => GrantMode::Deny,
         },
-    });
-    Json(known.collect())
+        works,
+    }
 }
 
 /// TOOL-02. It can also be changed while the conversation runs.

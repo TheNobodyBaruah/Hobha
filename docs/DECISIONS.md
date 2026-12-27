@@ -25,6 +25,16 @@ Newest first. Each entry says what was decided and why.
 - **Keys are replaced by `•••`** in everything that a server or a service says, in case it repeats them. Values shorter
   than 6 letters are not, because they would stand in many other words.
 - **No redirects,** because a token could go along to another place.
+- **What is confirmed is the exact command.** The page sends back what it showed, and the backend compares. Another
+  program, argument, variable or value needs a new confirmation. A new name or a new token for the same address does not.
+  The backend also looks at this directly before every start.
+- **A key belongs to one address.** If the address changes, the token is deleted and has to be entered again.
+- **Tools are called `github_create_issue`** and not `mcp:github:create_issue`, because the services of models allow only
+  letters, digits, `_` and `-`. A name is made once and then stays, because grants point to it. No added tool can have
+  the name of one of Hobha's own, also not `bash`.
+- **The page shows letters that nobody can see** as `⟨200B⟩`. They could hide words from the user that a model reads.
+- **A tool that is switched off stops at once,** also if a conversation runs. New tools and new words reach a running
+  conversation when it is paused and continued.
 - **A server is started when it is needed, and ended after 10 minutes without a call.**
 
 **HTTP tools (TOOL-08)**

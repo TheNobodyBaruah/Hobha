@@ -13,6 +13,7 @@ use hobha_tools::GetPage;
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
+use crate::added::Added;
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::tools::BuiltIn;
@@ -28,6 +29,7 @@ pub struct Rooms {
     pub secrets: Arc<dyn Secrets>,
     pub library: Arc<Library>,
     pub tools: Arc<dyn Tools>,
+    pub added: Arc<Added>,
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
     /// Held while the settings, a provider or a key change, because that takes several steps.
@@ -58,6 +60,8 @@ impl Rooms {
         let library = Library::new(options.documents, options.reader, options.model);
         let library = Arc::new(library);
         let workspaces = Workspaces::new(options.workspaces);
+        let added = Added::new(options.added, options.secrets.clone(), options.web.clone());
+        let added = Arc::new(added);
         Rooms {
             store: options.store.clone(),
             saved: options.saved,
@@ -68,7 +72,9 @@ impl Rooms {
                 workspaces: workspaces.clone(),
                 web: options.web.clone(),
                 secrets: options.secrets.clone(),
+                added: added.clone(),
             }),
+            added,
             web: options.web,
             library,
             workspaces,
@@ -153,6 +159,8 @@ impl Rooms {
                 talk.close().await;
             }
         }
+        // After the conversations, because their tools may still work.
+        self.added.stop_all().await;
     }
 
     /// Deletes a conversation that is not running (HIST-08). Whoever watches it sees the end of the
@@ -302,6 +310,7 @@ mod tests {
         let options = Options {
             store,
             saved: Arc::new(MemoryStore::default()),
+            added: Arc::new(MemoryStore::default()),
             secrets: Arc::new(Notebook::default()),
             clock: Arc::new(SystemClock),
             connect: Arc::new(Nobody),

@@ -166,15 +166,18 @@ fn call_size(call: &ToolCall) -> u64 {
 /// What services add to explain tools to a model, at most.
 const AROUND_TOOLS: u64 = 100;
 
+/// How many tokens one more tool takes, in each turn of everybody who has it.
+#[must_use]
+pub fn tool_size(tool: &ToolSpec) -> u64 {
+    let texts = tokens(&tool.name) + tokens(&tool.description);
+    AROUND_A_MESSAGE + texts + tokens(&tool.input.to_string())
+}
+
 /// How many tokens it takes to tell a model about these tools.
 pub(crate) fn tools_size(tools: &[ToolSpec]) -> u64 {
-    let one = |tool: &ToolSpec| {
-        let texts = tokens(&tool.name) + tokens(&tool.description);
-        AROUND_A_MESSAGE + texts + tokens(&tool.input.to_string())
-    };
     match tools {
         [] => 0,
-        tools => AROUND_TOOLS + tools.iter().map(one).sum::<u64>(),
+        tools => AROUND_TOOLS + tools.iter().map(tool_size).sum::<u64>(),
     }
 }
 
