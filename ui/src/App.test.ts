@@ -43,6 +43,7 @@ vi.mock('./stage/stage', () => ({
 
 const connection = { address: 'http://127.0.0.1:1234', token: 'secret-token' }
 const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://integrate.api.nvidia.com/v1', has_key: true }
+const reading = { name: 'read_document', dangerous: false, usual: 'allow' }
 let app: Record<string, unknown>
 
 /** What the local API answers, such as `GET /api/settings`. A test can change it. */
@@ -53,7 +54,7 @@ const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
   thinking_off_all: false,
 }
-const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active' })
+const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {} })
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
   settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
@@ -107,6 +108,7 @@ beforeEach(() => {
     'GET /api/settings': () => chosen(),
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
+    'GET /api/tools': () => [reading],
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
     'GET /api/sessions?state=running': () => library(),
     'GET /api/sessions?state=ending': () => library(),
@@ -1270,7 +1272,7 @@ test('agt-01 agents are saved for later and added again', async () => {
   answers['GET /api/agents'] = () => [sam]
   open()
   await see('Add a saved agent…')
-  const select = [...document.querySelectorAll('select')].at(-1)!
+  const select = [...document.querySelectorAll('select')].find((one) => one.textContent!.includes('Add a saved agent'))!
   select.value = 'x'
   select.dispatchEvent(new Event('change', { bubbles: true }))
   flushSync()
@@ -1280,6 +1282,145 @@ test('agt-01 agents are saved for later and added again', async () => {
   // The second card had this avatar already, and keeps it.
   const chosen = [...document.querySelectorAll<HTMLInputElement>('input[type=radio]:checked')].slice(0, 2)
   expect(chosen.map((one) => one.value)).toEqual(['emberling', 'dewdrop'])
+})
+
+/** The grid, as `Allow` or `Deny` in the order of its cells. */
+const cells = () => [...document.querySelectorAll<HTMLSelectElement>('td select')]
+function setCell(place: number, mode: string) {
+  cells()[place]!.value = mode
+  cells()[place]!.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+}
+
+test('tool-02 the setup has a grid of agents and tools, and sends every cell', async () => {
+  const bash = { name: 'bash', dangerous: true, usual: 'deny' }
+  const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: 'p1', model: 'm', thinking: 'off', reads_at_most: null, grants: { read_document: 'ask' } }
+  answers['GET /api/tools'] = () => [reading, bash]
+  answers['GET /api/agents'] = () => [sam]
+  answers['POST /api/sessions'] = () => refuse('same_name', 'Two agents have the same name.')
+  answers['POST /api/agents'] = () => sam
+  await fillIn()
+  const select = [...document.querySelectorAll('select')].find((one) => one.textContent!.includes('Add a saved agent'))!
+  select.value = 'x'
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  // The usual modes, and for the third one what was saved with it. A dangerous tool is denied (TOOL-03).
+  expect(cells().map((one) => one.value)).toEqual(['allow', 'deny', 'allow', 'deny', 'ask', 'deny'])
+  expect(cells()[4]!.getAttribute('aria-label')).toBe('Read files, for Sam')
+  expect(shown()).toContain('of use only if you add files')
+  expect(shown()).not.toContain('can do harm')
+  setCell(0, 'deny')
+  setCell(1, 'ask')
+  expect(shown()).toContain('“bash” can do harm.')
+  press('Start')
+  await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toBe('Two agents have the same name.'))
+  const grants = asked.find((one) => one.what === 'POST /api/sessions')!.body.agents.map((agent: any) => agent.grants)
+  expect(grants).toEqual([
+    { read_document: 'deny', bash: 'ask' }, { read_document: 'allow', bash: 'deny' }, { read_document: 'ask', bash: 'deny' },
+  ])
+  // A dangerous grant is not kept with a saved agent.
+  document.querySelectorAll<HTMLButtonElement>('fieldset.card > .row > button')[0]!.click()
+  await vi.waitFor(() => expect(times('POST /api/agents')).toBe(1))
+  expect(asked.find((one) => one.what === 'POST /api/agents')!.body.grants).toEqual({ read_document: 'deny' })
+})
+
+test('tool-02 grants can be changed while they talk', async () => {
+  const { send } = talking(session({ agents: [{ ...person('a1', 'Sam', 'dewdrop'), grants: { read_document: 'allow' } }, person('a2', 'Riya', 'emberling')] }))
+  await see('Sam')
+  send(event(2, 'ToolsLeftOut', { agent: 'a2', why: 'model_cannot' }))
+  await see('The model of Riya cannot use tools')
+  press('Change…')
+  await vi.waitFor(() => expect(cells().map((one) => one.value)).toEqual(['allow', 'deny']))
+  expect(document.querySelector('td')!.closest('table')!.textContent).toContain('The model of Riya cannot use tools')
+  setCell(0, 'deny')
+  answers['PUT /api/sessions/s1/grants'] = () => refuse('over', 'The conversation is over.')
+  press('Save changes')
+  await see('The conversation is over.')
+  expect(cells()[0]!.value, 'the choice is still there').toBe('deny')
+  delete answers['PUT /api/sessions/s1/grants']
+  press('Save changes')
+  await vi.waitFor(() => expect(cells()).toEqual([]))
+  expect(asked.findLast((one) => one.what === 'PUT /api/sessions/s1/grants')!.body).toEqual({ agent: 'a1', tool: 'read_document', mode: 'deny' })
+  send(event(3, 'GrantChanged', { agent: 'a1', tool: 'read_document', mode: 'deny' }))
+  await see('Sam may not use “Read files” any more.')
+})
+
+const asks = (seq: number, input: unknown, more = {}) =>
+  event(seq, 'ToolCallRequested', { agent: 'a1', turn: 2, tool: 'read_document', input, id: 'c', step: 0, said: '', ...more })
+const gets = (seq: number, call: number, output: string, more = {}) =>
+  event(seq, 'ToolCallFinished', { agent: 'a1', call, output, failed: false, refused: false, sources: [], ...more })
+
+test('tool-02 the user allows or refuses each call', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['read_document'] }))
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'Let me look.' })
+  await see('Let me look.')
+  send(asks(3, { search: '<b>oolong</b>', file: null }, { said: 'Let me look.' }))
+  send(event(4, 'ToolApprovalAsked', { agent: 'a1', call: 3 }))
+  await see('Sam wants to use “Read files”')
+  await see('Sam waits for your answer')
+  // SEC-06: what a model wrote is only text.
+  expect(document.querySelector('.question pre')!.textContent).toBe('search: <b>oolong</b>\nfile: null')
+  expect(document.querySelector('.question b, li.small b')).toBeNull()
+  // What it said stands above the tool, and only once.
+  expect(shown().split('Let me look.').length).toBe(2)
+
+  // On another screen, the header says that somebody waits.
+  press('Settings')
+  await see('Sam asks you something')
+  press('Sam asks you something')
+  const button = (name: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === name)!
+  expect(button('Allow').disabled, 'a double click must not answer the next question too').toBe(true)
+  await vi.waitFor(() => expect(button('Allow').disabled).toBe(false))
+  press('Allow')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/approvals/3')).toBe(1))
+  expect(asked.at(-1)!.body).toEqual({ allow: true })
+  send(event(5, 'ToolApprovalDecided', { agent: 'a1', call: 3, approved: true, by: 'user' }))
+  await see('You allowed it. Working…')
+  expect(document.querySelector('.question')).toBeNull()
+  send(gets(6, 3, 'Oolong <i>tea</i>.'))
+  await see('Done. You allowed it.')
+  expect(document.querySelector('.output')!.textContent).toBe('Oolong <i>tea</i>.')
+
+  send(asks(7, 'broken input', { step: 1 }))
+  send(event(8, 'ToolApprovalAsked', { agent: 'a1', call: 7 }))
+  await vi.waitFor(() => expect(button('Refuse')?.disabled).toBe(false))
+  answers['POST /api/sessions/s1/approvals/7'] = () => refuse('not_asked', 'nobody is waiting for this answer any more')
+  press('Refuse')
+  await see('nobody is waiting for this answer any more')
+  expect(asked.at(-1)!.body).toEqual({ allow: false })
+  send(event(9, 'ToolApprovalDecided', { agent: 'a1', call: 7, approved: false, by: 'no_answer' }))
+  send(gets(10, 7, 'The user did not answer.', { failed: true, refused: true }))
+  await see('Refused, because you did not answer in time.')
+  send(said(11, { agent: 'a1' }, 'Tea.', { sources: [] }))
+  await see('Tea.')
+})
+
+test('tool-09 the chat shows what each call did, and stg-05 the stage a tool', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['read_document'] }))
+  send(event(3, 'ThoughtRecorded', { agent: 'a1', turn: 2, thought: { raw: 'First I look.' } }))
+  send(asks(4, {}))
+  send(asks(5, { file: 'x' }))
+  await see('Sam uses “Read files”. Working…')
+  await see('Sam is using a tool…')
+  expect(document.querySelector('#doing-a1')!.textContent).toContain('tool')
+  send(gets(6, 4, 'The files are: x.'))
+  send(gets(7, 5, 'There is no such file.', { failed: true }))
+  await see('It did not work.')
+  await vi.waitFor(() => expect(document.querySelector('#doing-a1')!.textContent).toContain('hinking'))
+  // Another step, during which the user presses Stop.
+  send(event(8, 'ThoughtRecorded', { agent: 'a1', turn: 2, thought: { raw: 'Once more.' } }))
+  send(asks(9, { search: 'tea' }, { step: 1 }))
+  send(event(10, 'ToolApprovalAsked', { agent: 'a1', call: 9 }))
+  await see('Sam wants to use')
+  send(event(11, 'SessionEnding', { reason: 'user_stopped' }))
+  send(event(12, 'TurnCancelled', { agent: 'a1', turn: 2, reason: 'stopped' }))
+  await see('Sam uses “Read files”. Stopped.')
+  expect(document.querySelector('.question')).toBeNull()
+  // Both thoughts of the turn are there.
+  press('Agent thoughts')
+  await see('First I look. Once more.')
 })
 
 test('thk-05 thinking is set for one agent and switched off for all', async () => {

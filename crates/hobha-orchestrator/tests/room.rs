@@ -10,7 +10,9 @@ use common::*;
 use hobha_context::{Place, size};
 use hobha_domain::*;
 use hobha_llm::{ChatProvider, ProviderError};
-use hobha_orchestrator::{Connect, Conversation, Files, Live, Providers, Refused, create};
+use hobha_orchestrator::{
+    Connect, Conversation, Files, Live, Providers, Refused, WithoutTools, create,
+};
 use hobha_store::{AppSettings, Documents, EventStore, ModelChoice, NewDocument, NewSession};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use tokio::sync::broadcast;
@@ -122,6 +124,7 @@ async fn long(
         clock.clone(),
         models,
         shelf.clone(),
+        Arc::new(WithoutTools),
         new.id,
     );
     Long {

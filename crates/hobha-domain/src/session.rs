@@ -120,7 +120,7 @@ impl Session {
                 }
                 self.status = SessionStatus::Ended;
             }
-            EventPayload::TurnStarted { agent } => {
+            EventPayload::TurnStarted { agent, .. } => {
                 if self.status != SessionStatus::Running {
                     return Err(self.impossible_change());
                 }
@@ -137,8 +137,11 @@ impl Session {
             | EventPayload::MessageCommitted { .. }
             | EventPayload::ThoughtRecorded { .. }
             | EventPayload::ToolCallRequested { .. }
+            | EventPayload::ToolApprovalAsked { .. }
             | EventPayload::ToolApprovalDecided { .. }
             | EventPayload::ToolCallFinished { .. }
+            | EventPayload::GrantChanged { .. }
+            | EventPayload::ToolsLeftOut { .. }
             | EventPayload::SummaryCreated { .. }
             | EventPayload::MessagesLeftOut { .. }
             | EventPayload::UsageRecorded { .. }

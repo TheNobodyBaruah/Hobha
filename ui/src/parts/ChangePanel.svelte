@@ -6,10 +6,13 @@
   import type { Setting } from '../generated/Setting'
   import type { Settings } from '../generated/Settings'
   import type { ThinkingView } from '../generated/ThinkingView'
+  import type { ToolView } from '../generated/ToolView'
   import type { Talk } from '../talk.svelte'
   import { thinkingNote } from '../thinking'
+  import { withoutTools, type Grants } from '../tools'
   import { clock } from '../words'
   import LimitFields from './LimitFields.svelte'
+  import ToolGrid from './ToolGrid.svelte'
 
   interface Props {
     api: Api
@@ -48,6 +51,31 @@
       .filter(({ note }) => note),
   )
 
+  let tools = $state<ToolView[]>([])
+  // Without an answer the rest of the form still works.
+  // svelte-ignore state_referenced_locally
+  void api.tools().then((all) => (tools = all), () => {})
+  /** Only what the user has changed here. */
+  const newGrants = $state<Record<string, Grants>>({})
+  const rows = $derived(
+    (talk.session?.agents ?? []).map(({ id, name, grants }) => ({
+      id,
+      name,
+      grants: { ...grants, ...newGrants[id] },
+      note: talk.toolless[id] && withoutTools(name, talk.toolless[id]),
+    })),
+  )
+  /** A tool that is denied should stop first, whatever else is changed. */
+  async function saveGrants(): Promise<boolean> {
+    for (const [agent, grants] of Object.entries(newGrants)) {
+      for (const [tool, mode] of Object.entries(grants)) {
+        if (!(await talk.grant(agent, tool, mode))) return false
+        delete newGrants[agent]![tool]
+      }
+    }
+    return true
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault()
     const after = toLimits(limits, new Date())
@@ -71,8 +99,9 @@
     if (takesPart !== before.user_takes_part) changes.push({ name: 'user_takes_part', value: takesPart })
     if (thinkingOff !== before.thinking_off_all) changes.push({ name: 'thinking_off_all', value: thinkingOff })
     busy = true
-    for (const change of changes) {
-      if (!(await talk.change(change))) {
+    const work = [saveGrants, ...changes.map((change) => () => talk.change(change))]
+    for (const change of work) {
+      if (!(await change())) {
         wrong = talk.problem
         talk.problem = ''
         busy = false
@@ -102,6 +131,18 @@
     </fieldset>
   </div>
   <LimitFields bind:limits hint={soFar} />
+  {#if tools.length > 0}
+    <fieldset aria-label="Tools">
+      <legend>Tools</legend>
+      <p class="soft">“Deny” counts at once. An agent hears about a new tool in its next turn.</p>
+      <ToolGrid
+        {rows}
+        {tools}
+        missing={() => 'deny'}
+        onset={({ id }, tool, mode) => (newGrants[id] = { ...newGrants[id], [tool]: mode })}
+      />
+    </fieldset>
+  {/if}
   {#if wrong}<p class="problem" role="alert">{wrong}</p>{/if}
   <div class="row">
     <button class="main" disabled={busy}>Save changes</button>

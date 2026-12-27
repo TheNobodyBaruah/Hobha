@@ -8,13 +8,13 @@ use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
 use hobha_domain::{
     AgentId, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting,
-    model_name, one_line,
+    grants_after, model_name, one_line,
 };
 use hobha_orchestrator::{checked, create};
 use hobha_store::{Found, ModelChoice, NewAgent, NewSession, Search, StoreError};
@@ -31,6 +31,7 @@ use crate::saved::{
     list_agents, list_providers, thinking,
 };
 use crate::stream::follow;
+use crate::tools::{approve, grant, list_tools};
 use crate::wire::{
     AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewSessionRequest, PickRequest,
     PromptPreview, SayRequest, SessionView, Update,
@@ -57,6 +58,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
             get(read_document).delete(drop_document),
         )
         .route("/api/search-model", get(read_model).post(get_model))
+        .route("/api/tools", get(list_tools))
         .route("/api/prompt-preview", post(preview))
         .route("/api/sessions", get(list_sessions).post(create_session))
         .route(
@@ -70,6 +72,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/sessions/{id}/messages", post(say))
         .route("/api/sessions/{id}/floor", post(pick))
         .route("/api/sessions/{id}/settings", patch(change))
+        .route("/api/sessions/{id}/grants", put(grant))
+        .route("/api/sessions/{id}/approvals/{call}", post(approve))
         .route("/api/sessions/{id}/events", get(events))
         .fallback(unknown)
         .method_not_allowed_fallback(unknown)
@@ -136,6 +140,7 @@ async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSess
         model: agent.model,
         thinking: agent.thinking,
         reads_at_most: agent.reads_at_most,
+        grants: agent.grants,
     });
     Ok(NewSession {
         id: SessionId(Uuid::new_v4()),
@@ -239,8 +244,11 @@ async fn view(rooms: &Rooms, id: SessionId) -> Result<SessionView, Problem> {
 }
 
 pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Event>), Problem> {
-    let setup = rooms.store.setup(id).await?;
+    let mut setup = rooms.store.setup(id).await?;
     let events = rooms.store.events(id).await?;
+    for agent in &mut setup.agents {
+        agent.grants = grants_after(std::mem::take(&mut agent.grants), agent.id, &events);
+    }
     let replayed = Progress::replay(setup.settings.clone(), &events);
     let (session, progress) = replayed.map_err(StoreError::Refused)?;
     let now = rooms.clock().now();
@@ -318,7 +326,7 @@ fn line(update: &Update) -> sse::Event {
 }
 
 /// The conversation named in the address.
-struct Id(SessionId);
+pub struct Id(pub SessionId);
 
 impl<S: Send + Sync> FromRequestParts<S> for Id {
     type Rejection = Problem;

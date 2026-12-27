@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::Service;
+use crate::{ChatRequest, Service};
 
 /// How much a model should think before it answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -78,6 +78,25 @@ pub(crate) struct Plan {
     pub summary: bool,
     /// The service refused the thinking that was kept from earlier replies.
     pub without_kept: bool,
+    /// The service does not know the field that forbids calls.
+    pub without_choice: bool,
+}
+
+impl Plan {
+    pub fn is_disabled(&self) -> bool {
+        self.setting == Some(Setting::disabled())
+    }
+
+    /// Must the request say that no tool may be asked for?
+    pub fn forbids_calls(&self, request: &ChatRequest) -> bool {
+        !request.tools.is_empty() && !request.may_call && !self.without_choice
+    }
+}
+
+impl Setting {
+    pub fn disabled() -> Setting {
+        Setting::Type("disabled".into())
+    }
 }
 
 /// The file is part of the program. It is read once, when it is needed for the first time.

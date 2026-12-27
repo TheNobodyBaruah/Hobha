@@ -2,14 +2,18 @@
 //! whenever everybody is waiting, so an hour passes at once and every run is the same.
 #![allow(dead_code)] // each test file uses only some of them
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use hobha_domain::*;
-use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, Live, Providers, create};
-use hobha_store::{EventStore, NewAgent, NewSession};
+use hobha_llm::{ProviderError, ToolCall};
+use hobha_orchestrator::{Conversation, LIVE_UPDATES, Live, NoFiles, Providers, Tools, create};
+use hobha_store::{EventStore, NewAgent, NewSession, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
+use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError, Toolbox};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -55,6 +59,93 @@ pub fn no_key() -> MockReply {
     MockReply::fails(ProviderError::KeyRefused)
 }
 
+/// It asks for one tool, and says nothing.
+pub fn asks_for(tool: &str, input: Value) -> MockReply {
+    let call = ToolCall {
+        id: format!("call-{input}"),
+        name: tool.into(),
+        input,
+    };
+    MockReply {
+        calls: vec![call],
+        ..MockReply::default()
+    }
+}
+
+/// A tool that does nothing but say what it was told to.
+#[derive(Clone)]
+pub struct PretendTool {
+    about: About,
+    gives: Result<String, ToolError>,
+    takes: Duration,
+    /// What it was called with, each time.
+    pub used: Arc<Mutex<Vec<Value>>>,
+    /// Somebody else holds this while it works.
+    pub running: Arc<()>,
+}
+
+impl PretendTool {
+    pub fn new(name: &str) -> PretendTool {
+        PretendTool {
+            about: About {
+                name: name.into(),
+                description: format!("Pretends to be {name}."),
+                input: json!({ "type": "object" }),
+                dangerous: false,
+                usual: Mode::Ask,
+                time_limit: seconds(30),
+            },
+            gives: Ok("Done.".into()),
+            takes: Duration::ZERO,
+            used: Arc::default(),
+            running: Arc::default(),
+        }
+    }
+
+    pub fn gives(mut self, text: &str) -> PretendTool {
+        self.gives = Ok(text.into());
+        self
+    }
+
+    pub fn fails(mut self, error: ToolError) -> PretendTool {
+        self.gives = Err(error);
+        self
+    }
+
+    pub fn takes(mut self, time: Duration) -> PretendTool {
+        self.takes = time;
+        self
+    }
+}
+
+#[async_trait]
+impl Tool for PretendTool {
+    fn about(&self) -> &About {
+        &self.about
+    }
+
+    async fn call(&self, granted: Granted) -> Result<Output, ToolError> {
+        let _running = self.running.clone();
+        self.used.lock().unwrap().push(granted.input(self)?);
+        sleep(self.takes).await;
+        self.gives.clone().map(Output::text)
+    }
+}
+
+pub struct Pretend(pub Vec<PretendTool>);
+
+#[async_trait]
+impl Tools for Pretend {
+    fn known(&self) -> Vec<About> {
+        self.0.iter().map(|tool| tool.about.clone()).collect()
+    }
+
+    async fn toolbox(&self, _: &[Uuid]) -> Toolbox {
+        let tools = self.0.iter().cloned();
+        Toolbox::new(tools.map(|tool| Arc::new(tool) as Arc<dyn Tool>).collect())
+    }
+}
+
 /// The same reply, many times.
 pub fn always(reply: &MockReply) -> Vec<MockReply> {
     vec![reply.clone(); 1000]
@@ -71,6 +162,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         model: "mock".into(),
         thinking: Thinking::Usual,
         reads_at_most: None,
+        grants: Grants::new(),
     });
     NewSession {
         id: SessionId(Uuid::from_u128(1000 + number)),
@@ -101,14 +193,50 @@ impl Table {
     }
 
     pub async fn with_mocks(settings: Settings, mocks: Vec<MockProvider>) -> Table {
+        Table::with_mocks_and_tools(settings, mocks, Vec::new(), &[]).await
+    }
+
+    /// Each grant is for the agent with this number.
+    pub async fn with_tools(
+        settings: Settings,
+        scripts: Vec<Vec<MockReply>>,
+        tools: Vec<PretendTool>,
+        grants: &[(usize, &str, GrantMode)],
+    ) -> Table {
+        let mocks = scripts.into_iter().map(MockProvider::new).collect();
+        Table::with_mocks_and_tools(settings, mocks, tools, grants).await
+    }
+
+    pub async fn with_mocks_and_tools(
+        settings: Settings,
+        mocks: Vec<MockProvider>,
+        tools: Vec<PretendTool>,
+        grants: &[(usize, &str, GrantMode)],
+    ) -> Table {
         let store = Arc::new(MemoryStore::default());
-        let new = setup(1, mocks.len(), settings);
+        let rows = tools.iter().map(|tool| ToolRow {
+            name: tool.about.name.clone(),
+            description: tool.about.description.clone(),
+            input: tool.about.input.clone(),
+            dangerous: tool.about.dangerous,
+        });
+        store.save_tools(&rows.collect::<Vec<_>>()).await.unwrap();
+        let mut new = setup(1, mocks.len(), settings);
+        for (agent, tool, mode) in grants {
+            new.agents[*agent].grants.insert((*tool).into(), *mode);
+        }
         create(&*store, &new).await.unwrap();
         let clock = Arc::new(TestClock::new());
-        let providers = Arc::new(providers(&mocks));
-        let talk = Conversation::open(store.clone(), clock.clone(), providers, new.id)
-            .await
-            .unwrap();
+        let talk = Conversation::open_on(
+            broadcast::channel(LIVE_UPDATES).0,
+            store.clone(),
+            clock.clone(),
+            Arc::new(providers(&mocks)),
+            Arc::new(NoFiles),
+            Arc::new(Pretend(tools)),
+            new.id,
+        );
+        let talk = talk.await.unwrap();
         Table {
             id: new.id,
             store,
@@ -159,7 +287,7 @@ impl Table {
         let mut open = None;
         for event in &events {
             match &event.payload {
-                EventPayload::TurnStarted { agent } => {
+                EventPayload::TurnStarted { agent, .. } => {
                     assert_eq!(open.replace(*agent), None, "two turns at once");
                 }
                 EventPayload::TurnCancelled { agent, .. }

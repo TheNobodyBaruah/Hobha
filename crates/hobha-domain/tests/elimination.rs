@@ -101,7 +101,10 @@ fn elm_04_eliminated_agent_cannot_speak() {
     let mut log = Log::running(4);
     log.shoot(1, 2);
     assert!(!log.session.seat(agent(2)).unwrap().can_speak());
-    let turn = log.add(EventPayload::TurnStarted { agent: agent(2) });
+    let turn = log.add(EventPayload::TurnStarted {
+        agent: agent(2),
+        tools: Vec::new(),
+    });
     assert_eq!(turn, Err(ReplayError::AgentCannotDoThis(agent(2))));
 }
 
@@ -110,7 +113,10 @@ fn elm_04_silenced_agent_cannot_speak() {
     let mut log = Log::running(4);
     log.shoot(1, 2);
     assert!(!log.session.seat(agent(1)).unwrap().can_speak());
-    let turn = log.add(EventPayload::TurnStarted { agent: agent(1) });
+    let turn = log.add(EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    });
     assert_eq!(turn, Err(ReplayError::AgentCannotDoThis(agent(1))));
 }
 
@@ -118,7 +124,10 @@ fn elm_04_silenced_agent_cannot_speak() {
 fn elm_04_other_agents_can_still_speak() {
     let mut log = Log::running(4);
     log.shoot(1, 2);
-    let turn = log.add(EventPayload::TurnStarted { agent: agent(3) });
+    let turn = log.add(EventPayload::TurnStarted {
+        agent: agent(3),
+        tools: Vec::new(),
+    });
     assert!(turn.is_ok());
 }
 
@@ -147,7 +156,10 @@ fn elm_04_eliminated_agent_reads_nothing_at_all_after_the_shot() {
         thought: Thought::ProviderData(serde_json::json!("SIG")),
     };
     let told = EventPayload::SettingChanged(Setting::UserTakesPart(true));
-    let started = EventPayload::TurnStarted { agent: agent(2) };
+    let started = EventPayload::TurnStarted {
+        agent: agent(2),
+        tools: Vec::new(),
+    };
     for payload in [data, told, started] {
         assert_ne!(seat.read(&event(4, payload.clone())), Reading::Nothing);
         assert_eq!(seat.read(&event(6, payload)), Reading::Nothing);

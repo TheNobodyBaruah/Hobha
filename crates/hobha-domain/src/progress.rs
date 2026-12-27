@@ -25,6 +25,8 @@ pub struct Progress {
     pub cost_unknown: bool,
     /// The turn going on now, named by the number of its `TurnStarted` event.
     pub open_turn: Option<(AgentId, Seq)>,
+    /// The call of a tool that waits for the user's decision.
+    pub open_question: Option<Seq>,
     /// The smallest number of seconds the last warning gave. A new time limit clears it.
     pub warned_at: Option<u32>,
     /// Agents the user spoke to or picked, who go first (RUN-02, RUN-04).
@@ -61,6 +63,7 @@ impl Progress {
             cost_micros: 0,
             cost_unknown: false,
             open_turn: None,
+            open_question: None,
             warned_at: None,
             asked: VecDeque::new(),
             last_turn: HashMap::new(),
@@ -98,12 +101,15 @@ impl Progress {
                 let until = if *interrupted { self.last_event } else { None };
                 self.stop_counting(until.unwrap_or(event.at));
             }
-            EventPayload::TurnStarted { agent } => {
+            EventPayload::TurnStarted { agent, .. } => {
                 self.turns += 1;
                 self.open_turn = Some((*agent, event.seq));
             }
             EventPayload::TurnCancelled { agent, reason, .. } => match reason {
-                Some(CancelReason::Interrupted) => self.open_turn = None,
+                Some(CancelReason::Interrupted) => {
+                    self.open_turn = None;
+                    self.open_question = None;
+                }
                 Some(CancelReason::Failed(_)) => {
                     self.failed_in_a_row += 1;
                     self.finish_turn(*agent, event.seq);
@@ -128,6 +134,8 @@ impl Progress {
                 }
             }
             EventPayload::SpeakerPicked { agent } => self.ask(*agent),
+            EventPayload::ToolApprovalAsked { call, .. } => self.open_question = Some(*call),
+            EventPayload::ToolApprovalDecided { .. } => self.open_question = None,
             EventPayload::TimeWarning { seconds_left } => self.warned_at = Some(*seconds_left),
             EventPayload::SettingChanged(setting) => {
                 self.settings.change(*setting);
@@ -145,8 +153,9 @@ impl Progress {
             | EventPayload::SessionEnded {}
             | EventPayload::ThoughtRecorded { .. }
             | EventPayload::ToolCallRequested { .. }
-            | EventPayload::ToolApprovalDecided { .. }
             | EventPayload::ToolCallFinished { .. }
+            | EventPayload::GrantChanged { .. }
+            | EventPayload::ToolsLeftOut { .. }
             | EventPayload::SummaryCreated { .. }
             | EventPayload::MessagesLeftOut { .. }
             | EventPayload::ShotFired { .. } => {}
@@ -162,8 +171,10 @@ impl Progress {
 
     /// Does time count from here until the next event?
     fn time_counts(&self, session: &Session) -> bool {
-        let is_waiting =
-            || self.open_turn.is_none() && self.next_speaker(session) == FloorDecision::WaitForUser;
+        let is_waiting = || match self.open_turn {
+            None => self.next_speaker(session) == FloorDecision::WaitForUser,
+            Some(_) => self.open_question.is_some(),
+        };
         session.status == SessionStatus::Running && (self.settings.waiting_counts || !is_waiting())
     }
 
@@ -244,6 +255,7 @@ impl Progress {
 
     fn finish_turn(&mut self, agent: AgentId, seq: Seq) {
         self.open_turn = None;
+        self.open_question = None;
         self.answered = true;
         self.asked.retain(|asked| *asked != agent);
         self.last_turn.insert(agent, seq);

@@ -8,7 +8,7 @@ use hobha_domain::{
 };
 use hobha_store::{
     AppSettings, Document, Documents, EventStore, Found, Meaning, NewDocument, NewSession, Outline,
-    Piece, SavedAgent, SavedItems, SavedProvider, Search, StoreError, Unread,
+    Piece, SavedAgent, SavedItems, SavedProvider, Search, StoreError, ToolRow, Unread,
 };
 use uuid::Uuid;
 
@@ -19,6 +19,8 @@ pub struct MemoryStore {
     app_settings: Mutex<AppSettings>,
     providers: Mutex<Vec<SavedProvider>>,
     agents: Mutex<Vec<SavedAgent>>,
+    /// Their names.
+    tools: Mutex<HashSet<String>>,
     /// Oldest first.
     documents: Mutex<Vec<SavedDocument>>,
 }
@@ -51,6 +53,10 @@ impl EventStore for MemoryStore {
     async fn create(&self, new: &NewSession) -> Result<Event, StoreError> {
         for agent in &new.agents {
             self.check_provider(agent.provider)?;
+            let tools = self.tools.lock().unwrap();
+            if !agent.grants.keys().all(|tool| tools.contains(tool)) {
+                return Err(StoreError::UnknownTool);
+            }
         }
         let documents = self.documents.lock().unwrap();
         let is_here = |id| documents.iter().any(|document| document.id == id);
@@ -183,6 +189,12 @@ impl EventStore for MemoryStore {
         let gone = saved.extract_if(|_, other| goes(&other.setup));
         let used: Vec<Uuid> = gone.flat_map(|(_, gone)| gone.setup.documents).collect();
         documents.retain(|document| !used.contains(&document.id) || is_used(&saved, document.id));
+        Ok(())
+    }
+
+    async fn save_tools(&self, tools: &[ToolRow]) -> Result<(), StoreError> {
+        let names = tools.iter().map(|tool| tool.name.clone());
+        self.tools.lock().unwrap().extend(names);
         Ok(())
     }
 

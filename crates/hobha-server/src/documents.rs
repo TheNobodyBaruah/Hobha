@@ -17,6 +17,7 @@ use hobha_domain::{Source, one_line};
 use hobha_ingest::{Format, MOST_FILE, Page, ReadFile, Unreadable, same_signs, split};
 use hobha_orchestrator::Files;
 use hobha_store::{Documents, Meaning, NewDocument, NewPiece, Outline, Piece, StoreError};
+use hobha_tools::{FileInfo, Passage};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore, watch};
@@ -40,6 +41,8 @@ const EACH_FINDS: u32 = 30;
 const SHOWN: usize = 8;
 /// How many an agent gets, if it has room for them.
 const MOST_PLACES: usize = 24;
+/// How many a search with `read_document` gives, so that they fit into what is kept free for tools.
+const FOR_A_TOOL: usize = 6;
 /// How long the search model may take to understand a question.
 const MEANING: Duration = Duration::from_secs(5);
 /// No text has more than this in one token on average, so a longer one certainly does not fit.
@@ -283,9 +286,14 @@ impl Library {
         Ok(Some(places))
     }
 
-    async fn places(&self, documents: &[Uuid], question: &str) -> Result<Vec<Place>, StoreError> {
+    async fn places(
+        &self,
+        documents: &[Uuid],
+        question: &str,
+        most: usize,
+    ) -> Result<Vec<Place>, StoreError> {
         let outlines = self.documents.outlines(documents).await?;
-        let (pieces, _) = self.best(documents, question, MOST_PLACES).await?;
+        let (pieces, _) = self.best(documents, question, most).await?;
         let numbered = numbered(&outlines);
         let places = pieces.into_iter().filter_map(|piece| {
             let mut all = numbered.iter();
@@ -293,6 +301,54 @@ impl Library {
             Some(place(*first, outline, piece.page, piece.text))
         });
         Ok(places.collect())
+    }
+
+    /// In the same order as `documents`. One that was deleted meanwhile is missing.
+    pub async fn files(&self, documents: &[Uuid]) -> Result<Vec<FileInfo>, StoreError> {
+        let outlines = self.documents.outlines(documents).await?;
+        let files = outlines.into_iter().map(|outline| FileInfo {
+            name: outline.title,
+            pages: outline.last_page,
+        });
+        Ok(files.collect())
+    }
+
+    /// One page of one of these files, or nothing if there is no text on it.
+    pub async fn page(
+        &self,
+        documents: &[Uuid],
+        file: usize,
+        page: u32,
+    ) -> Result<Vec<Passage>, StoreError> {
+        let outlines = self.documents.outlines(documents).await?;
+        let numbered = numbered(&outlines);
+        let Some((first, outline)) = numbered.get(file) else {
+            return Ok(Vec::new());
+        };
+        let text = self.documents.whole_text(outline.document).await?;
+        let has_pages = outline.last_page.is_some();
+        let wanted = page.saturating_sub(1) as usize;
+        let text = if has_pages {
+            text.split('\u{c}').nth(wanted)
+        } else {
+            (wanted == 0).then_some(text.as_str())
+        };
+        let text = text.filter(|text| !text.trim().is_empty());
+        let found = text.map(|text| {
+            let page = has_pages.then_some(page);
+            passage(place(*first, outline, page, text.to_owned()))
+        });
+        Ok(found.into_iter().collect())
+    }
+
+    /// The pieces of these files that fit best, the best first.
+    pub async fn passages(
+        &self,
+        documents: &[Uuid],
+        words: &str,
+    ) -> Result<Vec<Passage>, StoreError> {
+        let places = self.places(documents, words, FOR_A_TOOL).await?;
+        Ok(places.into_iter().map(passage).collect())
     }
 
     async fn download(self: Arc<Self>, closing: watch::Receiver<bool>) {
@@ -321,7 +377,7 @@ impl Files for Library {
     }
 
     async fn find(&self, documents: &[Uuid], question: &str) -> Vec<Place> {
-        self.places(documents, question)
+        self.places(documents, question, MOST_PLACES)
             .await
             .unwrap_or_else(|error| {
                 eprintln!("The files of a conversation cannot be searched: {error}");
@@ -351,6 +407,15 @@ fn place(first: u32, outline: &Outline, page: Option<u32>, text: String) -> Plac
             page,
         },
         text,
+    }
+}
+
+fn passage(place: Place) -> Passage {
+    Passage {
+        number: place.source.number,
+        name: place.source.name,
+        page: place.source.page,
+        text: place.text,
     }
 }
 

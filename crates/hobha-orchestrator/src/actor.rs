@@ -9,20 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use futures::StreamExt;
-use hobha_context::{Files, Place, build_prompt, named_sources};
 use hobha_domain::{
-    AgentId, Author, CancelReason, Control, EndReason, EventPayload, FloorDecision, Outcome, Seq,
-    SessionStatus, Setting, Settings, SetupRefused, Source, Thinking, Thought, TimeLimit, control,
-    enough_speakers, interruption,
+    AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seq,
+    SessionStatus, Setting, SetupRefused, Source, TimeLimit, control, enough_speakers,
+    interruption,
 };
-use hobha_llm::{ChatRequest, StopReason, Usage};
 use hobha_store::{NewAgent, StoreError};
-use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep};
 
-use crate::attempts::{TurnItem, attempts};
 use crate::log::Log;
 use crate::room::Room;
 use crate::{Connect, Live, Providers, Refused};
@@ -50,6 +45,17 @@ pub enum Request {
     },
     Pick(AgentId),
     Change(Setting),
+    /// The answer to the question whether this call may run (TOOL-02).
+    Approve {
+        call: Seq,
+        yes: bool,
+    },
+    /// TOOL-02.
+    Grant {
+        agent: AgentId,
+        tool: String,
+        mode: GrantMode,
+    },
     /// The app is closing.
     Leave,
 }
@@ -61,17 +67,21 @@ pub struct Actor {
     pub(crate) providers: Providers,
     /// How much each model reads, and what there is to read.
     pub(crate) room: Room,
-    inbox: mpsc::Receiver<Command>,
+    pub(crate) inbox: mpsc::Receiver<Command>,
     /// When the last warning said the conversation would end. `None` if there was none since it was
     /// opened, or since the limit changed.
     announced_end: Option<DateTime<Utc>>,
     /// Pause was pressed during a turn.
     pause_after_turn: bool,
     /// Stop was pressed during a turn.
-    stop_now: bool,
+    pub(crate) stop_now: bool,
+    /// When the last speaker is cut off. `None` while there is still time.
+    pub(crate) grace_ends: Option<Instant>,
+    /// What the last answer about a tool was.
+    pub(crate) said_yes: bool,
     /// What the user wrote during a turn, and whom they picked. Saved after it, because the end of a
     /// turn crosses its agent off the list of those who go next.
-    meanwhile: Vec<EventPayload>,
+    pub(crate) meanwhile: Vec<EventPayload>,
 }
 
 /// Why the actor stops working before the conversation has ended.
@@ -88,32 +98,11 @@ impl From<StoreError> for Halt {
 }
 
 /// What came first.
-enum Next {
+pub(crate) enum Next<T> {
     Command(Option<Command>),
-    Item(Option<TurnItem>),
+    Done(T),
     LookAtTheTime,
     GraceIsOver,
-}
-
-/// What a model has given so far in one turn.
-#[derive(Default)]
-struct Reply {
-    text: String,
-    thought: String,
-    /// The provider showed only a summary of the thinking (THK-01).
-    is_summary: bool,
-    /// The places in files that the model was given.
-    given: Vec<Source>,
-    /// What the model needs back with this reply (THK-04).
-    data: Option<Value>,
-    usage: Vec<Usage>,
-}
-
-enum TurnEnd {
-    Finished(StopReason),
-    Failed(String),
-    /// By Stop, or because the time was up.
-    CutOff,
 }
 
 impl Actor {
@@ -121,6 +110,7 @@ impl Actor {
         log: Log,
         connect: Arc<dyn Connect>,
         files: Arc<dyn crate::Files>,
+        tools: Arc<dyn crate::Tools>,
         inbox: mpsc::Receiver<Command>,
     ) -> Actor {
         Actor {
@@ -128,10 +118,12 @@ impl Actor {
             log,
             connect,
             providers: Providers::new(),
-            room: Room::new(files),
+            room: Room::new(files, tools),
             inbox,
             pause_after_turn: false,
             stop_now: false,
+            grace_ends: None,
+            said_yes: false,
             meanwhile: Vec::new(),
         }
     }
@@ -224,7 +216,7 @@ impl Actor {
         match next {
             Next::Command(Some(command)) => self.handle(command, false).await,
             Next::Command(None) => Err(Halt::NobodyLeft),
-            _ => Ok(()), // the caller looks at the time
+            Next::Done(()) | Next::LookAtTheTime | Next::GraceIsOver => Ok(()), // the caller looks at the time
         }
     }
 
@@ -254,188 +246,14 @@ impl Actor {
         }
     }
 
-    /// `found` are the places in files that fit to what was said last, if they are not read whole.
-    pub(crate) async fn take_turn(&mut self, agent: AgentId, found: &[Place]) -> Result<(), Halt> {
-        let turn = self.log.record(EventPayload::TurnStarted { agent }).await?;
-        let (request, given) = self.request(agent, found);
-        // Starting and resuming made sure that every agent has a provider.
-        let mut items = attempts(self.providers[&agent].clone(), request);
-        let mut reply = Reply {
-            given,
-            ..Reply::default()
-        };
-        let mut was_too_long = false;
-        let mut grace_ends: Option<Instant> = None;
-
-        let end = loop {
-            let time = self.next_look();
-            // With `biased`, the first one that is ready wins, so Stop is never kept waiting by a
-            // model that talks fast.
-            let next = tokio::select! {
-                biased;
-                command = self.inbox.recv() => Next::Command(command),
-                () = sleep_until(grace_ends.unwrap_or_else(Instant::now)), if grace_ends.is_some() => {
-                    Next::GraceIsOver
-                }
-                item = items.next() => Next::Item(item),
-                () = sleep(time), if grace_ends.is_none() => Next::LookAtTheTime,
-            };
-            match next {
-                Next::Command(None) => return Err(Halt::NobodyLeft),
-                Next::Command(Some(command)) => self.handle(command, true).await?,
-                Next::GraceIsOver => break TurnEnd::CutOff,
-                Next::Item(Some(TurnItem::Finished(reason))) => break TurnEnd::Finished(reason),
-                Next::Item(Some(TurnItem::Failed(why))) => break TurnEnd::Failed(why),
-                // The service counts more than Hobha does. With half of it, it should fit (CTX-04).
-                Next::Item(Some(TurnItem::TooLong(_))) if !was_too_long => {
-                    was_too_long = true;
-                    self.room.read_less(agent);
-                    let request;
-                    (request, reply.given) = self.request(agent, found);
-                    items = attempts(self.providers[&agent].clone(), request);
-                }
-                Next::Item(Some(TurnItem::TooLong(why))) => break TurnEnd::Failed(why),
-                Next::Item(Some(item)) => self.hear(agent, turn, &mut reply, item),
-                Next::Item(None) => break TurnEnd::Failed("the model gave no answer".into()),
-                Next::LookAtTheTime => {
-                    if self.look_at_the_time().await? {
-                        let seconds = self.log.progress.settings.last_speaker_seconds;
-                        grace_ends = Some(Instant::now() + Duration::from_secs(seconds.into()));
-                    }
-                }
-            }
-            if self.stop_now {
-                break TurnEnd::CutOff;
-            }
-        };
-        drop(items); // cancels the request, if it is still open
-        if self.stop_now && self.log.session.status == SessionStatus::Running {
-            self.end(EndReason::UserStopped).await?;
-        }
-        self.save_reply(agent, turn, reply, end).await?;
-        for payload in std::mem::take(&mut self.meanwhile) {
-            self.log.record(payload).await?;
-        }
-        Ok(())
-    }
-
-    fn hear(&self, agent: AgentId, turn: Seq, reply: &mut Reply, item: TurnItem) {
-        reply.is_summary |= matches!(item, TurnItem::Summary(_));
-        match item {
-            TurnItem::Text(text) => {
-                reply.text.push_str(&text);
-                self.log.send(Live::Text { agent, turn, text });
-            }
-            TurnItem::Thought(text) | TurnItem::Summary(text) => {
-                reply.thought.push_str(&text);
-                self.log.send(Live::Thought { agent, turn, text });
-            }
-            TurnItem::Data(data) => reply.data = Some(data),
-            TurnItem::Usage(usage) => reply.usage.push(usage),
-            TurnItem::Retrying {
-                wait,
-                rate_limit,
-                why,
-            } => {
-                reply.text.clear();
-                reply.thought.clear();
-                reply.is_summary = false;
-                reply.data = None;
-                self.log.send(Live::Retrying {
-                    agent,
-                    turn,
-                    seconds: wait.as_secs_f64().ceil() as u64,
-                    rate_limit,
-                    why,
-                });
-            }
-            TurnItem::Finished(_) | TurnItem::Failed(_) | TurnItem::TooLong(_) => {}
-        }
-    }
-
-    /// The message, or the reason why there is none, comes last, because it closes the turn.
-    async fn save_reply(
-        &mut self,
-        agent: AgentId,
-        turn: Seq,
-        reply: Reply,
-        end: TurnEnd,
-    ) -> Result<(), Halt> {
-        if !reply.thought.is_empty() {
-            let thought = if reply.is_summary {
-                Thought::Summary(reply.thought)
-            } else {
-                Thought::Raw(reply.thought)
-            };
-            self.log
-                .record(EventPayload::ThoughtRecorded {
-                    agent,
-                    turn,
-                    thought,
-                })
-                .await?;
-        }
-        for usage in reply.usage {
-            let model = self.model(agent);
-            self.record_usage(Some(agent), model, usage).await?;
-        }
-        let nothing_said = reply.text.trim().is_empty();
-        let sources = named_sources(&reply.text, &reply.given, &self.log.events);
-        let cancelled = |reason| EventPayload::TurnCancelled {
-            agent,
-            turn,
-            reason: Some(reason),
-        };
-        // Data of half a reply would be refused.
-        let is_whole = matches!(end, TurnEnd::Finished(StopReason::Finished));
-        if let Some(data) = reply.data.filter(|_| is_whole) {
-            let thought = Thought::ProviderData(data);
-            self.log
-                .record(EventPayload::ThoughtRecorded {
-                    agent,
-                    turn,
-                    thought,
-                })
-                .await?;
-        }
-        let last = match end {
-            TurnEnd::Failed(why) => cancelled(CancelReason::Failed(why)),
-            TurnEnd::CutOff if nothing_said => cancelled(CancelReason::Stopped),
-            TurnEnd::CutOff | TurnEnd::Finished(StopReason::TooLong | StopReason::Filtered) => {
-                message(Author::Agent(agent), reply.text, None, true, sources)
-            }
-            TurnEnd::Finished(_) => message(Author::Agent(agent), reply.text, None, false, sources),
-        };
-        self.log.record(last).await?;
-        Ok(())
-    }
-
-    /// `agent` is `None` for a summary, which is for everyone.
-    pub(crate) async fn record_usage(
-        &mut self,
-        agent: Option<AgentId>,
-        model: String,
-        usage: Usage,
-    ) -> Result<(), StoreError> {
-        let usage = EventPayload::UsageRecorded {
-            agent,
-            model,
-            input_tokens: usage.input_tokens,
-            cached_input_tokens: usage.cached_input_tokens,
-            stored_input_tokens: usage.stored_input_tokens,
-            output_tokens: usage.output_tokens,
-            cost_micros: usage.cost_micros,
-        };
-        self.log.record(usage).await?;
-        Ok(())
-    }
-
-    async fn handle(&mut self, command: Command, in_turn: bool) -> Result<(), Halt> {
+    pub(crate) async fn handle(&mut self, command: Command, in_turn: bool) -> Result<(), Halt> {
         let result = match command.request {
             Request::Control(request) => self.control(request, in_turn).await,
             Request::Say { text, to } => self.say(&text, to, in_turn).await,
             Request::Pick(agent) => self.pick(agent, in_turn).await,
             Request::Change(setting) => self.change(setting).await,
+            Request::Approve { call, yes } => self.approve(call, yes).await,
+            Request::Grant { agent, tool, mode } => self.grant(agent, tool, mode).await,
             Request::Leave => return Err(Halt::NobodyLeft), // it waits until the inbox closes
         };
         // Sending fails when the asker has stopped waiting, which is fine.
@@ -609,7 +427,7 @@ impl Actor {
         Ok(())
     }
 
-    fn check_open(&self, draft_is_fine: bool) -> Result<(), Refused> {
+    pub(crate) fn check_open(&self, draft_is_fine: bool) -> Result<(), Refused> {
         match self.log.session.status {
             SessionStatus::Draft if !draft_is_fine => Err(Refused::NotStarted),
             SessionStatus::Draft | SessionStatus::Running | SessionStatus::Paused => Ok(()),
@@ -617,7 +435,7 @@ impl Actor {
         }
     }
 
-    async fn end(&mut self, reason: EndReason) -> Result<(), StoreError> {
+    pub(crate) async fn end(&mut self, reason: EndReason) -> Result<(), StoreError> {
         let mut events = vec![EventPayload::SessionEnding { reason }];
         // Nobody is left to finish speaking. While it was `ending` it would count as running, and
         // another conversation may be running now (HIST-05).
@@ -628,7 +446,7 @@ impl Actor {
     }
 
     /// Warns when the end is near, and ends the conversation when the time is up. Says whether it did.
-    async fn look_at_the_time(&mut self) -> Result<bool, Halt> {
+    pub(crate) async fn look_at_the_time(&mut self) -> Result<bool, Halt> {
         let Some(left) = self.time_before_end() else {
             return Ok(false);
         };
@@ -647,7 +465,7 @@ impl Actor {
     }
 
     /// How long nothing can happen on account of the time.
-    fn next_look(&self) -> Duration {
+    pub(crate) fn next_look(&self) -> Duration {
         let Some(left) = self.time_before_end() else {
             return LONGEST_SLEEP;
         };
@@ -708,35 +526,6 @@ impl Actor {
         }
     }
 
-    fn request(&self, agent: AgentId, found: &[Place]) -> (ChatRequest, Vec<Source>) {
-        let log = &self.log;
-        let settings: &Settings = &log.progress.settings;
-        let own = self.setup_of(agent).map(|agent| agent.thinking);
-        let budget = self.room.budget(agent);
-        let files = match self.files_for(budget) {
-            Files::Found(_) => Files::Found(found),
-            other => other,
-        };
-        let prompt = build_prompt(&log.setup, &log.session, &log.events, agent, budget, files);
-        let request = ChatRequest {
-            model: self.model(agent),
-            messages: prompt.messages,
-            // Read again for each turn, so a change counts from the next one on (THK-05).
-            thinking: match own.unwrap_or_default() {
-                _ if settings.thinking_off_all => hobha_llm::Thinking::Off,
-                Thinking::Usual => hobha_llm::Thinking::Usual,
-                Thinking::Off => hobha_llm::Thinking::Off,
-                Thinking::Low => hobha_llm::Thinking::Low,
-                Thinking::Medium => hobha_llm::Thinking::Medium,
-                Thinking::High => hobha_llm::Thinking::High,
-            },
-            // Thinking would count towards it, so a short limit could leave no answer. The prompt
-            // asks for short turns instead.
-            max_output_tokens: None,
-        };
-        (request, prompt.sources)
-    }
-
     pub(crate) fn model(&self, agent: AgentId) -> String {
         let setup = self.setup_of(agent);
         setup.map_or_else(String::new, |agent| agent.model.clone())
@@ -748,7 +537,7 @@ impl Actor {
     }
 }
 
-fn message(
+pub(crate) fn message(
     author: Author,
     text: String,
     to: Option<AgentId>,

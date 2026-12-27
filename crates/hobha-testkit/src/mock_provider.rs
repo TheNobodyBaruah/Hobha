@@ -7,7 +7,8 @@ use async_stream::stream;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, future};
 use hobha_llm::{
-    ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, Usage, Window,
+    ChatProvider, ChatRequest, ProviderError, ReplyStream, StopReason, StreamItem, ToolCall, Usage,
+    Window,
 };
 use serde_json::Value;
 
@@ -52,6 +53,8 @@ pub struct MockReply {
     pub text: String,
     /// What the model needs back with this reply.
     pub reasoning: Option<Value>,
+    /// The tools it asks for, whether it may or not.
+    pub calls: Vec<ToolCall>,
     /// The provider does not say what this reply cost, although it usually does.
     pub hides_cost: bool,
     /// How long it takes to say each word.
@@ -156,6 +159,10 @@ impl ChatProvider for MockProvider {
                 pause(reply.word_time).await;
                 yield Ok(StreamItem::TextDelta(word));
             }
+            let done = if reply.calls.is_empty() { StopReason::Finished } else { StopReason::UsesTools };
+            for call in reply.calls {
+                yield Ok(StreamItem::ToolCall(call));
+            }
             if reply.hangs {
                 future::pending::<()>().await;
             }
@@ -172,7 +179,7 @@ impl ChatProvider for MockProvider {
             if let Some(data) = reply.reasoning {
                 yield Ok(StreamItem::ReasoningData(data));
             }
-            yield Ok(StreamItem::Done(StopReason::Finished));
+            yield Ok(StreamItem::Done(done));
         };
         items.boxed()
     }
@@ -213,6 +220,8 @@ mod tests {
             messages: vec![ChatMessage::new(ChatRole::User, "Tea or coffee?")],
             thinking: Thinking::Usual,
             max_output_tokens: None,
+            tools: Vec::new(),
+            may_call: false,
         }
     }
 

@@ -1,7 +1,7 @@
 //! What to ask a model for when a thread has become too long (CTX-03).
 
 use hobha_domain::{AgentId, Event, EventPayload, Seq, Session, Visibility};
-use hobha_llm::{ChatMessage, ChatRole};
+use hobha_llm::{ChatMessage, ChatRole, ToolSpec};
 use hobha_store::NewSession;
 
 use crate::budget::{Budget, beginning, size, tokens};
@@ -74,8 +74,9 @@ pub fn next_summary(
     agent: AgentId,
     (budget, smallest, writer): (Budget, Budget, Budget),
     files: Files,
+    tools: &[ToolSpec],
 ) -> Option<SummaryTask> {
-    let frame = Frame::new(setup, agent, budget, files);
+    let frame = Frame::new(setup, agent, budget, files, tools);
     let thread = Thread::read(
         setup,
         session,
@@ -84,7 +85,7 @@ pub fn next_summary(
         frame.longest(),
         &frame.your_turn,
     );
-    let settled = settle(&thread, frame.room, frame.sends_data);
+    let settled = settle(&thread, frame.room, frame.sends_data, !tools.is_empty());
     if settled.fits && !settled.tight {
         return None;
     }

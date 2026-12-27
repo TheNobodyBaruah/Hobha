@@ -23,6 +23,7 @@ pub fn draft(speakers: usize) -> NewSession {
         model: "mock".into(),
         thinking: Thinking::Usual,
         reads_at_most: (n == 0).then_some(5_000),
+        grants: Grants::new(),
     });
     NewSession {
         id: SessionId(Uuid::new_v4()),

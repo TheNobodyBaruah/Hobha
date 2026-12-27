@@ -10,7 +10,7 @@ use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_llm::ChatProvider;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
-use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError};
+use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
@@ -276,6 +276,10 @@ impl EventStore for SlowStore {
 
     async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
         self.0.delete(id).await
+    }
+
+    async fn save_tools(&self, tools: &[ToolRow]) -> Result<(), StoreError> {
+        self.0.save_tools(tools).await
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {

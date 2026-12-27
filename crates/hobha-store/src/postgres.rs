@@ -1,14 +1,16 @@
 //! Conversations in Postgres.
 
+mod audit;
 mod documents;
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, Event, Seat, Seq, Session, SessionId, SessionStatus, Settings,
+    AgentId, AgentState, Event, Grants, Seat, Seq, Session, SessionId, SessionStatus, Settings,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -20,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     AppSettings, EventStore, Found, NewAgent, NewSession, SavedAgent, SavedItems, SavedProvider,
-    Search, StoreError,
+    Search, StoreError, ToolRow,
 };
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -108,6 +110,21 @@ impl EventStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(no_provider)?;
+            for (tool, mode) in &agent.grants {
+                sqlx::query(
+                    "INSERT INTO tool_grants (session_id, agent_id, tool_id, mode) VALUES ($1, $2, $3, $4)",
+                )
+                .bind(new.id.0)
+                .bind(agent.id.0)
+                .bind(tool)
+                .bind(to_text(mode)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| match constraint(&error) {
+                    Some("tool_grants_tool_id_fkey") => StoreError::UnknownTool,
+                    _ => error.into(),
+                })?;
+            }
         }
         for (place, document) in (0_i32..).zip(&new.documents) {
             sqlx::query(
@@ -147,6 +164,7 @@ impl EventStore for PgStore {
         for event in events {
             after.apply(event).map_err(StoreError::Refused)?;
             insert_event(&mut tx, event).await?;
+            audit::write_down(&mut tx, event).await?;
         }
         if after.status != before.status {
             save_status(&mut tx, &after, last.at).await?;
@@ -217,6 +235,16 @@ impl EventStore for PgStore {
             ..serde_json::from_value(saved)?
         };
 
+        let mut grants: HashMap<Uuid, Grants> = HashMap::new();
+        let rows =
+            sqlx::query("SELECT agent_id, tool_id, mode FROM tool_grants WHERE session_id = $1")
+                .bind(id.0)
+                .fetch_all(&self.pool)
+                .await?;
+        for row in rows {
+            let of_agent = grants.entry(row.try_get("agent_id")?).or_default();
+            of_agent.insert(row.try_get("tool_id")?, from_text(row.try_get("mode")?)?);
+        }
         let mut agents = Vec::new();
         let rows = sqlx::query(
             "SELECT id, role, name, avatar_id, system_prompt, provider_id, model, thinking,
@@ -227,8 +255,10 @@ impl EventStore for PgStore {
         .fetch_all(&self.pool)
         .await?;
         for agent in rows {
+            let id: Uuid = agent.try_get("id")?;
             agents.push(NewAgent {
-                id: AgentId(agent.try_get("id")?),
+                id: AgentId(id),
+                grants: grants.remove(&id).unwrap_or_default(),
                 role: from_text(agent.try_get("role")?)?,
                 name: agent.try_get("name")?,
                 avatar: from_text(agent.try_get("avatar_id")?)?,
@@ -328,6 +358,24 @@ impl EventStore for PgStore {
         Ok(tx.commit().await?)
     }
 
+    async fn save_tools(&self, tools: &[ToolRow]) -> Result<(), StoreError> {
+        for tool in tools {
+            sqlx::query(
+                "INSERT INTO tools (id, kind, description, input_schema, dangerous)
+                 VALUES ($1, 'builtin', $2, $3, $4)
+                 ON CONFLICT (id) DO UPDATE SET description = excluded.description,
+                   input_schema = excluded.input_schema, dangerous = excluded.dangerous",
+            )
+            .bind(&tool.name)
+            .bind(&tool.description)
+            .bind(&tool.input)
+            .bind(tool.dangerous)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {
         let saved: Option<Value> = sqlx::query_scalar("SELECT settings FROM app_settings")
             .fetch_optional(&self.pool)
@@ -407,7 +455,7 @@ impl SavedItems for PgStore {
     async fn agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, name, avatar_id, system_prompt, provider_id, model, thinking,
-                    reads_at_most
+                    reads_at_most, grants
              FROM agents ORDER BY lower(name), id",
         )
         .fetch_all(&self.pool)
@@ -423,6 +471,7 @@ impl SavedItems for PgStore {
                 model: row.try_get("model")?,
                 thinking: from_text(row.try_get("thinking")?)?,
                 reads_at_most: to_number(row.try_get("reads_at_most")?),
+                grants: serde_json::from_value(row.try_get("grants")?)?,
             });
         }
         Ok(agents)
@@ -431,8 +480,8 @@ impl SavedItems for PgStore {
     async fn add_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model, thinking,
-                                 reads_at_most)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                                 reads_at_most, grants)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(agent.id)
         .bind(&agent.name)
@@ -442,6 +491,7 @@ impl SavedItems for PgStore {
         .bind(&agent.model)
         .bind(to_text(&agent.thinking)?)
         .bind(agent.reads_at_most.map(to_int))
+        .bind(serde_json::to_value(&agent.grants)?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -451,7 +501,7 @@ impl SavedItems for PgStore {
     async fn change_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         let result = sqlx::query(
             "UPDATE agents SET name = $2, avatar_id = $3, system_prompt = $4, provider_id = $5,
-               model = $6, thinking = $7, reads_at_most = $8, updated_at = now()
+               model = $6, thinking = $7, reads_at_most = $8, grants = $9, updated_at = now()
              WHERE id = $1",
         )
         .bind(agent.id)
@@ -462,6 +512,7 @@ impl SavedItems for PgStore {
         .bind(&agent.model)
         .bind(to_text(&agent.thinking)?)
         .bind(agent.reads_at_most.map(to_int))
+        .bind(serde_json::to_value(&agent.grants)?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;

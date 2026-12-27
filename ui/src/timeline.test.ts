@@ -52,6 +52,18 @@ test('hist-06 an agent thinks first, and then its words come evenly', () => {
   expect(line.speeches.get(7)).toMatchObject({ begins: 41_000, ends: 42_000 })
 })
 
+test('hist-06 an agent begins to speak after its last tool', () => {
+  const line = timeline(
+    events(
+      [0, 'SessionStarted'],
+      [0, 'TurnStarted', sam],
+      [20, 'ToolCallFinished', { agent: 'sam', call: 3 }],
+      [24, 'MessageCommitted', says(sam, 'word '.repeat(200))],
+    ),
+  )
+  expect(line.speeches.get(2)).toMatchObject({ begins: 21_000, ends: 24_000 })
+})
+
 test('hist-06 half an emoji is never shown', () => {
   const speech = { begins: 0, ends: 1000, text: '🍵🍵🍵🍵' }
   for (let position = 0; position <= 1000; position += 10) {

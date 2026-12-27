@@ -161,7 +161,14 @@ async fn thk_04_internal_events_never_leave_the_backend() {
         store.append(&[event]).await.unwrap();
     };
     add(2, EventPayload::SessionStarted {}).await;
-    add(3, EventPayload::TurnStarted { agent: sam }).await;
+    add(
+        3,
+        EventPayload::TurnStarted {
+            agent: sam,
+            tools: Vec::new(),
+        },
+    )
+    .await;
     let secret = Thought::ProviderData(json!("SECRET"));
     let thought = |thought| EventPayload::ThoughtRecorded {
         agent: sam,

@@ -4,6 +4,7 @@ import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { Connection } from './generated/Connection'
 import type { DocumentView } from './generated/DocumentView'
+import type { GrantMode } from './generated/GrantMode'
 import type { LibraryPage } from './generated/LibraryPage'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
@@ -21,6 +22,7 @@ import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
+import type { ToolView } from './generated/ToolView'
 import type { Update } from './generated/Update'
 
 /** A request that Hobha refused. The message is for the user. */
@@ -61,6 +63,9 @@ export class Api {
     this.#ask('PATCH', `/api/agents/${id}`, agent)
   deleteAgent = (id: string): Promise<void> => this.#ask('DELETE', `/api/agents/${id}`)
 
+  /** What agents can be allowed to use. */
+  tools = (): Promise<ToolView[]> => this.#ask('GET', '/api/tools')
+
   /** Hobha reads the file before it answers. */
   async addDocument(file: File, signal: AbortSignal): Promise<DocumentView> {
     const name = new URLSearchParams({ name: file.name })
@@ -93,6 +98,12 @@ export class Api {
   pick = (id: string, agent: AgentId): Promise<void> => this.#ask('POST', `/api/sessions/${id}/floor`, { agent })
   change = (id: string, setting: Setting): Promise<void> =>
     this.#ask('PATCH', `/api/sessions/${id}/settings`, setting)
+
+  grant = (id: string, agent: AgentId, tool: string, mode: GrantMode): Promise<void> =>
+    this.#ask('PUT', `/api/sessions/${id}/grants`, { agent, tool, mode })
+  /** `call` is the number of the event in which the agent asked for the tool. */
+  approve = (id: string, call: number, allow: boolean): Promise<void> =>
+    this.#ask('POST', `/api/sessions/${id}/approvals/${call}`, { allow })
 
   /** Everything after event number `after`, and then what happens from now on, until it has ended. */
   async *updates(id: string, after: number, signal: AbortSignal): AsyncGenerator<Update> {

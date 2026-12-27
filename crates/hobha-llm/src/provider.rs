@@ -13,14 +13,17 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::prices;
-use crate::reader::{End, Reader, asked_wait, is_too_long, keep, no_credit, take, with_kept};
+use crate::reader::{
+    End, Reader, asked_wait, is_too_long, keep, needs_all, no_credit, take, with_kept,
+};
 use crate::service::Format;
 use crate::sizes::{self, Window};
 use crate::sse::SseReader;
-use crate::thinking::{Known, Plan, from_ollama, listed};
+use crate::thinking::{Known, Plan, Setting, from_ollama, listed};
 use crate::{
     ApiKey, ChatProvider, ChatRequest, ModelAbilities, ProviderError, ReplyStream, Service,
-    StreamItem, Thinking, Usage, chat_completions, generate_content, messages, responses,
+    StopReason, StreamItem, Thinking, ToolCall, Usage, chat_completions, generate_content,
+    messages, responses,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -331,6 +334,10 @@ impl Provider {
                 if plan.summary && self.refuses_summaries(&response) {
                     self.no_summaries.store(true, Ordering::Relaxed);
                     plan.summary = false;
+                } else if plan.forbids_calls(&request) && mentions(&response, &["tool_choice"]) {
+                    plan.without_choice = true;
+                } else if !request.tools.is_empty() && refuses_tools(&response) {
+                    Err(ProviderError::NoTools)?;
                 } else if matches!(
                     response,
                     // Old data that a service no longer knows can also count as "not found".
@@ -338,6 +345,9 @@ impl Provider {
                 ) && sends_kept(&request, self.service, &plan)
                 {
                     plan.without_kept = true;
+                    if self.service == Service::DeepSeek {
+                        plan.setting = Some(Setting::disabled()); // then it does not miss anything
+                    }
                 } else {
                     break (response, reader);
                 }
@@ -381,7 +391,24 @@ impl Provider {
             let reason = end
                 .stopped
                 .ok_or_else(|| ProviderError::Broken("it ended without a reason".into()))?;
-            let reply = reader.reply_to_keep().filter(can_be_saved);
+            let mut calls = reader.calls();
+            let wanted = request.may_call && !request.tools.is_empty();
+            let cut_off = reason != StopReason::Finished;
+            // A call that nobody will answer must not be sent back either.
+            let reply = if !calls.is_empty() && (cut_off || !wanted) {
+                calls.clear();
+                None
+            } else {
+                reader.reply_to_keep().filter(can_be_saved)
+            };
+            let reason = if calls.is_empty() { reason } else { StopReason::UsesTools };
+            for call in calls {
+                yield StreamItem::ToolCall(ToolCall {
+                    id: call.id.replace('\0', ""),
+                    name: call.name.replace('\0', ""),
+                    input: without_null(call.input),
+                });
+            }
             if reply.is_some() || plan.without_kept {
                 let data = keep(self.service, &request.model, reply, plan.without_kept);
                 yield StreamItem::ReasoningData(data);
@@ -426,6 +453,24 @@ fn clean(item: StreamItem) -> Option<StreamItem> {
     }
 }
 
+/// The same for everything that a model wrote for a tool.
+fn without_null(input: Value) -> Value {
+    let tidy = |text: String| text.replace('\0', "");
+    match input {
+        Value::String(text) => Value::String(tidy(text)),
+        Value::Array(list) => list.into_iter().map(without_null).collect(),
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            Value::Object(
+                fields
+                    .map(|(name, value)| (tidy(name), without_null(value)))
+                    .collect(),
+            )
+        }
+        other => other,
+    }
+}
+
 /// Data that is sent back must not be changed, so a "null" character cannot be taken out of it. Going
 /// without the data is better than a conversation that cannot be saved.
 fn can_be_saved(reply: &Value) -> bool {
@@ -434,7 +479,34 @@ fn can_be_saved(reply: &Value) -> bool {
 
 fn sends_kept(request: &ChatRequest, service: Service, plan: &Plan) -> bool {
     let messages = with_kept(request, service, plan);
-    messages.iter().any(|(_, kept)| kept.is_some())
+    let says_what_is_missing =
+        service == Service::DeepSeek && needs_all(request, plan) && !plan.without_kept;
+    says_what_is_missing || messages.iter().any(|(_, kept)| kept.is_some())
+}
+
+/// Was the request refused with one of these words?
+fn mentions(response: &Result<Response, ProviderError>, words: &[&str]) -> bool {
+    let Err(ProviderError::Refused { message, .. } | ProviderError::NotFound(message)) = response
+    else {
+        return false;
+    };
+    let message = message.to_lowercase();
+    words.iter().any(|words| message.contains(words))
+}
+
+/// Does the service say that this model cannot use tools at all?
+fn refuses_tools(response: &Result<Response, ProviderError>) -> bool {
+    let words = [
+        "support tool",         // Ollama, OpenRouter
+        "support function",     // "does not support function calling"
+        "tool choice requires", // vLLM, which NVIDIA and others use
+        "tools are not supported",
+        "tools is not supported",
+        "tool use is not supported",
+        "tool calling is not supported",
+        "function calling is not",
+    ];
+    mentions(response, &words)
 }
 
 fn retry_after(response: &Response) -> Option<Duration> {

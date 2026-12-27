@@ -4,14 +4,18 @@
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
   import type { SavedAgentRequest } from '../generated/SavedAgentRequest'
+  import type { ToolView } from '../generated/ToolView'
   import AgentFields from '../parts/AgentFields.svelte'
   import Creature from '../parts/Creature.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
+  import ToolGrid from '../parts/ToolGrid.svelte'
 
   let { api }: { api: Api } = $props()
 
   let agents = $state<SavedAgent[]>([])
   let providers = $state<ProviderView[]>([])
+  /** Dangerous ones are allowed anew in each conversation, so they are not offered here (TOOL-03). */
+  let tools = $state<ToolView[]>([])
   /** With an `id` it is a saved one that is being changed. */
   let form = $state<(SavedAgentRequest & { id?: string }) | null>(null)
   let problem = $state('')
@@ -36,6 +40,7 @@
       model: '',
       thinking: 'default',
       reads_at_most: null,
+      grants: {},
     })
 
   function save(event: SubmitEvent) {
@@ -50,6 +55,7 @@
 
   void attempt(async () => {
     providers = await api.providers()
+    tools = (await api.tools()).filter((tool) => !tool.dangerous)
   }).then(() => (loaded = true))
 </script>
 
@@ -67,6 +73,14 @@
   {#if form}
     <form class="card" onsubmit={save}>
       <AgentFields {api} bind:agent={form} {providers} />
+      {#if tools.length > 0}
+        <ToolGrid
+          rows={[{ id: 'this', name: form.name.trim() || 'This agent', grants: form.grants }]}
+          {tools}
+          missing={(tool) => tool.usual}
+          onset={(_, tool, mode) => form && (form.grants[tool] = mode)}
+        />
+      {/if}
       <div class="row">
         <button class="main">Save agent</button>
         <button type="button" onclick={() => (form = null)}>Cancel</button>
@@ -85,7 +99,7 @@
         </div>
       </div>
       <span class="row push">
-        <button onclick={() => (form = { ...agent })} aria-label="Change {agent.name}">Change</button>
+        <button onclick={() => (form = { ...agent, grants: { ...agent.grants } })} aria-label="Change {agent.name}">Change</button>
         <DeleteButton
           what={agent.name}
           onconfirm={() => {

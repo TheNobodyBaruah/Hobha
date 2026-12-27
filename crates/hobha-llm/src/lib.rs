@@ -54,6 +54,39 @@ pub struct ChatRequest {
     pub thinking: Thinking,
     /// The longest reply allowed. Many providers count the thinking as part of it.
     pub max_output_tokens: Option<u32>,
+    /// What the model can ask for. The same list in every request lets a service reuse its work (CTX-06).
+    pub tools: Vec<ToolSpec>,
+    /// May it ask for a tool now? If not, it still knows about them, but has to answer.
+    pub may_call: bool,
+}
+
+/// Something that a model can ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    /// What the input looks like, as a JSON schema of an object.
+    pub input: Value,
+}
+
+/// The model asks for a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    /// The answer has to name it. It is made up here if the service does not give one.
+    pub id: String,
+    pub name: String,
+    /// An object, or the text itself if the model wrote something that cannot be read.
+    pub input: Value,
+}
+
+/// What a tool gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolResult {
+    /// The same as in the call.
+    pub id: String,
+    pub name: String,
+    pub text: String,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +99,10 @@ pub struct ChatMessage {
     /// What came with this message as `StreamItem::ReasoningData`, unchanged. It is then sent in place of
     /// `text`, but only to the model that it came from (THK-04).
     pub reasoning: Option<Value>,
+    /// The tools that it asked for in this message. The next message must have a result for each.
+    pub calls: Vec<ToolCall>,
+    /// What the tools gave that the message before asked for, in the same order. The role is `User` then.
+    pub results: Vec<ToolResult>,
 }
 
 impl ChatMessage {
@@ -76,6 +113,8 @@ impl ChatMessage {
             text: text.into(),
             apart: None,
             reasoning: None,
+            calls: Vec::new(),
+            results: Vec::new(),
         }
     }
 
@@ -110,6 +149,8 @@ pub enum StreamItem {
     SummaryDelta(String),
     /// Comes with every whole reply, also if the service did not count. Then its cost is `None`.
     Usage(Usage),
+    /// The whole call, after the text. Only in a complete reply to a request that allows calls.
+    ToolCall(ToolCall),
     /// Comes before `Done` if the provider needs this reply back as it was. Save it, show it to nobody,
     /// and send it back unchanged in `ChatMessage::reasoning` (THK-04).
     ReasoningData(Value),
@@ -135,6 +176,8 @@ pub struct Usage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
     Finished,
+    /// It waits for the tools that it asked for.
+    UsesTools,
     /// It reached the longest reply allowed.
     TooLong,
     /// The provider held back the rest.
@@ -163,6 +206,9 @@ pub enum ProviderError {
     /// The model cannot read this much. A shorter request may work.
     #[error("the conversation is too long for this model: {0}")]
     TooLong(String),
+    /// The same request without tools may work.
+    #[error("the model cannot use tools")]
+    NoTools,
     #[error("the provider cannot be reached: {0}")]
     Unavailable(String),
     #[error("the provider is too busy or has a problem ({0})")]
@@ -191,6 +237,7 @@ impl ProviderError {
             | ProviderError::NoCredit(_)
             | ProviderError::NotFound(_)
             | ProviderError::TooLong(_)
+            | ProviderError::NoTools
             | ProviderError::Refused { .. } => false,
         }
     }

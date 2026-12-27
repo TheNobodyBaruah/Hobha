@@ -5,13 +5,16 @@ import { Refusal, explain, type Api } from './api'
 import type { AgentId } from './generated/AgentId'
 import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
+import type { GrantMode } from './generated/GrantMode'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Source } from './generated/Source'
 import type { Update } from './generated/Update'
+import type { WhyNoTools } from './generated/WhyNoTools'
 import { Replay } from './replay.svelte'
 import type { Kept } from './stage/view'
 import { happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
+import { grantChanged, inputWords, withoutTools, type Call } from './tools'
 import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
@@ -25,6 +28,17 @@ export interface Line {
   sources: Source[]
   /** What can be opened below a small line, such as a summary (CTX-03). */
   more: string
+  /** For a small line about a tool that an agent uses. `text` is then what the agent said on the way. */
+  call: Call | null
+}
+
+/** An agent wants to use a tool, and waits for the user (TOOL-02). */
+export interface Question {
+  /** The number of the event in which it asked for the tool. */
+  call: number
+  agent: AgentId
+  tool: string
+  input: string
 }
 
 /** What an agent thought in one turn (THK-02). */
@@ -52,6 +66,8 @@ export interface Turn {
   trouble: string
   /** It only waits for its provider's rate limit (RUN-11). */
   rateLimit: boolean
+  /** The tool that it uses, or waits for, right now. */
+  tool: string | null
 }
 
 /** What stands in the speech bubble, and whose it is. */
@@ -82,6 +98,9 @@ export class Talk {
   /** Pause was pressed, and the turn is still going on (RUN-05). */
   pausing = $state(false)
   stopping = $state(false)
+  question = $state.raw<Question | null>(null)
+  /** Agents that take part without tools, and why. */
+  toolless = $state<Record<AgentId, WhyNoTools>>({})
   /** Messages and picks that Hobha saves after the current turn (RUN-04). */
   later = $state<{ text: string; to: AgentId | null }[]>([])
   laterPicks = $state<AgentId[]>([])
@@ -239,6 +258,12 @@ export class Talk {
 
   change = (setting: Setting): Promise<boolean> => this.#attempt(() => this.#api.change(this.id, setting))
 
+  /** Whether this one use of a tool is allowed. */
+  answer = (call: number, allow: boolean): Promise<boolean> =>
+    this.#attempt(() => this.#api.approve(this.id, call, allow))
+  grant = (agent: AgentId, tool: string, mode: GrantMode): Promise<boolean> =>
+    this.#attempt(() => this.#api.grant(this.id, agent, tool, mode))
+
   /** RUN-07: five more minutes than there would be now. */
   fiveMinutesMore(): Promise<boolean> {
     const limit = this.session?.settings.time_limit
@@ -318,6 +343,8 @@ export class Talk {
     this.thoughts = []
     this.waiting = false
     this.summing = false
+    this.question = null
+    this.toolless = {}
     this.later = []
     this.laterPicks = []
     this.tokens = 0
@@ -439,7 +466,7 @@ export class Talk {
         this.summing = true
         return
       case 'halted':
-        this.turn = null
+        this.#endTurn()
         this.problem = 'Something could not be saved, so the conversation stopped working. It pauses by itself soon.'
         return
       case 'thought':
@@ -451,9 +478,9 @@ export class Talk {
 
   #happened(event: Event) {
     const note = (text: string, more = '') =>
-      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false, sources: [], more })
+      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false, sources: [], more, call: null })
     // The user can say or change something while the summary is being written.
-    if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning'].includes(event.kind)) this.summing = false
+    if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning', 'GrantChanged'].includes(event.kind)) this.summing = false
     switch (event.kind) {
       case 'TurnStarted':
         this.#turns += 1
@@ -466,6 +493,7 @@ export class Talk {
           missed: false,
           trouble: '',
           rateLimit: false,
+          tool: null,
         }
         return
       case 'ThoughtRecorded': {
@@ -480,14 +508,56 @@ export class Talk {
         if (author === 'user') this.#saidAlready(text)
         else {
           this.#thought('not_available', '') // unless there is one
-          this.turn = null
+          this.#endTurn()
           this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
         }
-        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, more: '' })
+        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, more: '', call: null })
+        return
+      }
+      case 'ToolCallRequested': {
+        const { agent, tool, input, said } = event.payload
+        const call: Call = { agent, tool, input: inputWords(input), is: 'running', by: null, output: '' }
+        this.lines.push({ seq: event.seq, author: null, text: said, to: null, cutOff: false, sources: [], more: '', call })
+        // What it says next is another text, and `said` stays above.
+        if (this.turn) Object.assign(this.turn, { text: '', missed: false, trouble: '', tool })
+        return
+      }
+      case 'ToolApprovalAsked': {
+        const { agent, call } = event.payload
+        const line = this.#call(call)
+        if (!line) return
+        line.is = 'asking'
+        this.question = { call, agent, tool: line.tool, input: line.input }
+        return
+      }
+      case 'ToolApprovalDecided': {
+        this.question = null
+        const line = this.#call(event.payload.call)
+        if (line) [line.is, line.by] = ['running', event.payload.by]
+        return
+      }
+      case 'ToolCallFinished': {
+        const { call, output, failed, refused } = event.payload
+        const line = this.#call(call)
+        if (line) [line.is, line.output] = [refused ? 'refused' : failed ? 'failed' : 'done', output]
+        // It may have asked for several at once, and gets them one after the other.
+        const next = this.lines.find((line) => line.call?.is === 'running')
+        if (this.turn) this.turn.tool = next?.call?.tool ?? null
+        return
+      }
+      case 'GrantChanged': {
+        const { agent, tool, mode } = event.payload
+        note(grantChanged(this.name({ agent }), tool, mode))
+        return
+      }
+      case 'ToolsLeftOut': {
+        const { agent, why } = event.payload
+        this.toolless[agent] = why
+        note(withoutTools(this.name({ agent }), why))
         return
       }
       case 'TurnCancelled': {
-        this.turn = null
+        this.#endTurn()
         const { agent, reason } = event.payload
         if (typeof reason === 'object' && reason) note(`${this.name({ agent })} could not answer: ${reason.failed}`)
         return
@@ -536,11 +606,22 @@ export class Talk {
         note(ENDINGS[event.payload.reason])
         return
       case 'SessionEnded':
-        this.turn = null
+        this.#endTurn()
         this.later = []
         this.laterPicks = []
         note('The conversation has ended.')
     }
+  }
+
+  #call(seq: number): Call | null {
+    return this.lines.findLast((line) => line.seq === seq)?.call ?? null
+  }
+
+  /** A turn that was stopped leaves its last call without an answer. */
+  #endTurn() {
+    this.turn = null
+    this.question = null
+    for (const { call } of this.lines) if (call?.is === 'running' || call?.is === 'asking') call.is = 'stopped'
   }
 
   /** Keeps the bubble for a moment, but not for messages from before the window opened the conversation. */
@@ -551,12 +632,17 @@ export class Talk {
     this.#lingering = setTimeout(() => (this.#justSaid = null), LINGERS)
   }
 
-  /** Keeps what was thought in the turn that is going on. Only the first counts. */
+  /** Keeps what was thought in the turn that is going on. With tools, an agent thinks again before each step. */
   #thought(kind: ThoughtKind, text: string) {
     if (!this.turn) return
     const { seq: turn, number, agent } = this.turn
     this.turn.thought = ''
-    if (this.thoughts.at(-1)?.turn !== turn) this.thoughts.push({ turn, number, agent, kind, text })
+    const last = this.thoughts.at(-1)
+    if (last?.turn !== turn) this.thoughts.push({ turn, number, agent, kind, text })
+    else if (kind !== 'not_available') {
+      last.text = last.text ? `${last.text}\n\n${text}` : text
+      last.kind = kind
+    }
   }
 
   #saidAlready(text: string) {

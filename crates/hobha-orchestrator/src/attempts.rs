@@ -6,7 +6,9 @@ use std::time::Duration;
 use async_stream::stream;
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use hobha_llm::{ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, Usage};
+use hobha_llm::{
+    ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, ToolCall, Usage,
+};
 use serde_json::Value;
 use tokio::time::sleep;
 
@@ -28,6 +30,8 @@ pub enum TurnItem {
     Summary(String),
     /// What the model needs back with this reply (THK-04).
     Data(Value),
+    /// It asks for a tool. Nothing may be done before `Finished`, because the reply can still break off.
+    Call(ToolCall),
     Usage(Usage),
     /// Everything said and thought so far is void. Usage is not: it was spent.
     Retrying {
@@ -40,6 +44,8 @@ pub enum TurnItem {
     Failed(String),
     /// The model cannot read this much. Also the last item.
     TooLong(String),
+    /// The model cannot use tools. Also the last item.
+    NoTools(String),
 }
 
 /// Dropping the stream cancels the request, or the wait before the next one.
@@ -62,6 +68,10 @@ pub fn attempts(
                     Some(Ok(StreamItem::ThoughtDelta(thought))) => yield TurnItem::Thought(thought),
                     Some(Ok(StreamItem::SummaryDelta(summary))) => yield TurnItem::Summary(summary),
                     Some(Ok(StreamItem::ReasoningData(data))) => yield TurnItem::Data(data),
+                    Some(Ok(StreamItem::ToolCall(call))) => {
+                        said_something = true;
+                        yield TurnItem::Call(call);
+                    }
                     Some(Ok(StreamItem::Usage(usage))) => yield TurnItem::Usage(usage),
                     Some(Ok(StreamItem::Done(reason))) => {
                         // Thinking counts towards the longest reply allowed, so it can use up all of
@@ -80,6 +90,10 @@ pub fn attempts(
             drop(reply);
             if let ProviderError::TooLong(_) = error {
                 yield TurnItem::TooLong(error.to_string());
+                return;
+            }
+            if let ProviderError::NoTools = error {
+                yield TurnItem::NoTools(error.to_string());
                 return;
             }
             if matches!(error, ProviderError::Silent(_)) {

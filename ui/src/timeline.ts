@@ -41,6 +41,8 @@ export function timeline(events: Event[]): Timeline {
     at.push(now)
     if (event.kind === 'TurnStarted') turn = { seq: event.seq, agent: event.payload.agent, from: now }
     if (event.kind === 'TurnCancelled') turn = null
+    // The answer begins after the last tool.
+    if (event.kind === 'ToolCallFinished' && turn) turn.from = now
     if (event.kind !== 'MessageCommitted' || event.payload.author === 'user') continue
     if (turn?.agent !== event.payload.author.agent) continue
     const { text } = event.payload

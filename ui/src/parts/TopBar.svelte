@@ -62,9 +62,10 @@
     if (session.status === 'ending') return talk.turn ? 'The time is up. The last speaker may finish.' : 'Ending'
     if (talk.pausing) return 'Pausing after this turn'
     if (talk.turn) {
-      const { agent, text, trouble, rateLimit } = talk.turn
+      const { agent, text, trouble, rateLimit, tool } = talk.turn
+      if (talk.question) return `${talk.name({ agent })} waits for your answer`
       if (trouble) return `${talk.name({ agent })} is ${rateLimit ? '' : 'trying again: '}${trouble}`
-      return `${talk.name({ agent })} is ${text ? 'speaking' : 'thinking'}…`
+      return `${talk.name({ agent })} is ${tool ? 'using a tool' : text ? 'speaking' : 'thinking'}…`
     }
     if (talk.summing) return 'A model sums up the older messages…'
     return talk.waiting ? 'Waiting for you' : 'Running'

@@ -123,6 +123,9 @@
     {#if talk?.session && !talk.over && talk.session.status !== 'draft' && screen !== 'talk'}
       <span class="row push">
         <span class="soft">{talk.session.topic}</span>
+        {#if talk.question}
+          <button class="main" onclick={() => show('talk')}>{talk.name({ agent: talk.question.agent })} asks you something</button>
+        {/if}
         <StopButton {talk} choices={status.choices} />
         {#if talk.problem}<span class="problem" role="alert">{talk.problem}</span>{/if}
       </span>

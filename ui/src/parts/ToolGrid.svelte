@@ -1,0 +1,101 @@
+<!-- What each agent may do with each tool: Allow, Ask me first, or Deny (TOOL-02). -->
+<script lang="ts" module>
+  import type { Grants } from '../tools'
+
+  export interface GridRow {
+    id: string | number
+    name: string
+    grants: Grants
+    /** Something the user should know about this agent. */
+    note?: string
+  }
+</script>
+
+<script lang="ts">
+  import type { GrantMode } from '../generated/GrantMode'
+  import type { ToolView } from '../generated/ToolView'
+  import { MODES, toolDoes, toolName } from '../tools'
+
+  interface Props {
+    rows: GridRow[]
+    tools: ToolView[]
+    /** The mode of a tool that is not in the grants. */
+    missing: (tool: ToolView) => GrantMode
+    onset: (row: GridRow, tool: string, mode: GrantMode) => void
+  }
+  let { rows, tools, missing, onset }: Props = $props()
+
+  const modeIn = (row: GridRow, tool: ToolView) => row.grants[tool.name] ?? missing(tool)
+  const risky = $derived(tools.filter((tool) => tool.dangerous && rows.some((row) => modeIn(row, tool) !== 'deny')))
+</script>
+
+<div class="scroll">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Agent</th>
+        {#each tools as tool (tool.name)}
+          <th scope="col">{toolName(tool.name)}<span class="soft">{toolDoes(tool.name)}</span></th>
+        {/each}
+      </tr>
+    </thead>
+    <tbody>
+      {#each rows as row (row.id)}
+        <tr>
+          <th scope="row">{row.name}{#if row.note}<span class="soft">{row.note}</span>{/if}</th>
+          {#each tools as tool (tool.name)}
+            <td>
+              <select
+                aria-label="{toolName(tool.name)}, for {row.name}"
+                value={modeIn(row, tool)}
+                onchange={(event) => onset(row, tool.name, event.currentTarget.value as GrantMode)}
+              >
+                {#each Object.entries(MODES) as [mode, words] (mode)}<option value={mode}>{words}</option>{/each}
+              </select>
+            </td>
+          {/each}
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+</div>
+{#each risky as tool (tool.name)}
+  <p class="problem" role="status">
+    “{toolName(tool.name)}” can do harm. An agent can be misled by what it reads, so allow this only if you would let a
+    stranger do it. “Ask me first” lets you look at each use.
+  </p>
+{/each}
+
+<style>
+  .scroll {
+    overflow-x: auto;
+  }
+
+  table {
+    border-collapse: collapse;
+  }
+
+  th,
+  td {
+    padding: 0.35rem 1rem 0.35rem 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+
+  thead th {
+    font-weight: 600;
+  }
+
+  th span {
+    display: block;
+    max-width: 16rem;
+    font-weight: 400;
+    font-size: 0.88rem;
+  }
+
+  select {
+    width: auto;
+  }
+</style>

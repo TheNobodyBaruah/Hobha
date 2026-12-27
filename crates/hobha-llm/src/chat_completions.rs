@@ -4,12 +4,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::prices::from_dollars;
-use crate::reader::{End, Reader, parse, problem, with_kept};
+use crate::reader::{
+    End, Reader, as_object, input_from, made_up_id, needs_all, parse, problem, with_kept,
+};
 use crate::thinking::{Plan, Setting};
-use crate::{ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, Usage};
+use crate::{
+    ChatRequest, ChatRole, ProviderError, Service, StopReason, StreamItem, ToolCall, Usage,
+};
 
-/// The field in which a service needs its thinking back. DeepSeek's is kept, but not sent before
-/// there are tools (M5.1).
+/// The field in which a service needs its thinking back. DeepSeek's is always kept, but only sent when there
+/// are tools.
 fn field_to_keep(service: Service) -> Option<&'static str> {
     match service {
         Service::DeepSeek | Service::MiniMax => Some("reasoning_content"),
@@ -26,24 +30,57 @@ fn shows_only_summaries(service: Service, model: &str) -> bool {
 }
 
 pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Value {
-    let messages = with_kept(request, service, plan).into_iter();
-    let messages = messages.map(|(message, kept)| {
+    // An empty thought says that there was none. Without the field DeepSeek would refuse the request.
+    let empty_thoughts = service == Service::DeepSeek && needs_all(request, plan);
+    let mut messages = Vec::new();
+    for (message, kept) in with_kept(request, service, plan) {
+        for result in &message.results {
+            messages
+                .push(json!({ "role": "tool", "tool_call_id": result.id, "content": result.text }));
+        }
         if let Some(reply) = kept {
-            return reply.clone();
+            messages.push(reply.clone());
+            continue;
+        }
+        let text = message.whole();
+        if text.is_empty() && !message.results.is_empty() {
+            continue;
         }
         let role = match message.role {
             ChatRole::System => "system",
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
         };
-        json!({ "role": role, "content": message.whole() })
-    });
+        let mut sent = json!({ "role": role, "content": text });
+        if !message.calls.is_empty() {
+            let calls = message.calls.iter().map(|call| {
+                call_as_sent(&call.id, &call.name, &as_object(&call.input).to_string())
+            });
+            sent["tool_calls"] = calls.collect();
+        }
+        if empty_thoughts && message.role == ChatRole::Assistant {
+            sent["reasoning_content"] = json!("");
+        }
+        messages.push(sent);
+    }
     let mut body = json!({
         "model": request.model,
-        "messages": messages.collect::<Vec<_>>(),
+        "messages": messages,
         "stream": true,
         "stream_options": { "include_usage": true },
     });
+    // Ollama takes no notice of `tool_choice`, so there the tools themselves have to go.
+    let ollama = service == Service::Ollama;
+    if !request.tools.is_empty() && (request.may_call || !ollama) {
+        let tools = request.tools.iter().map(|tool| {
+            json!({ "type": "function", "function":
+                { "name": tool.name, "description": tool.description, "parameters": tool.input } })
+        });
+        body["tools"] = tools.collect();
+    }
+    if plan.forbids_calls(request) && !ollama {
+        body["tool_choice"] = json!("none");
+    }
     match &plan.setting {
         Some(Setting::Effort(effort)) if service == Service::OpenRouter => {
             body["reasoning"] = json!({ "effort": effort });
@@ -61,6 +98,21 @@ pub(crate) fn body(request: &ChatRequest, service: Service, plan: &Plan) -> Valu
     body
 }
 
+fn call_as_sent(id: &str, name: &str, arguments: &str) -> Value {
+    json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments } })
+}
+
+/// A call that arrives piece by piece.
+#[derive(Default)]
+struct Call {
+    /// Its number in this reply, if the service gives one.
+    index: Option<u64>,
+    id: String,
+    name: String,
+    /// The input as text.
+    arguments: String,
+}
+
 pub(crate) struct Reply {
     to_keep: Option<&'static str>,
     only_summaries: bool,
@@ -69,6 +121,7 @@ pub(crate) struct Reply {
     text: String,
     thought: String,
     details: Vec<Value>,
+    calls: Vec<Call>,
 }
 
 impl Reply {
@@ -80,6 +133,44 @@ impl Reply {
             text: String::new(),
             thought: String::new(),
             details: Vec::new(),
+            calls: Vec::new(),
+        }
+    }
+
+    /// Adds a piece to the call that it belongs to. Some services leave out the number or the id, and some give
+    /// all calls the same number.
+    fn add_to_call(&mut self, piece: &Value) {
+        let index = piece["index"].as_u64();
+        let id = piece["id"].as_str().unwrap_or_default();
+        let name = piece["function"]["name"].as_str().unwrap_or_default();
+        let belongs = |call: &Call| {
+            let same_id = !id.is_empty() && call.id == id;
+            let goes_on = id.is_empty() && index.is_some() && call.index == index;
+            same_id || goes_on
+        };
+        // A piece with neither can only go on with the newest call, and then it has no name.
+        let known = match self.calls.iter().rposition(belongs) {
+            None if index.is_none() && id.is_empty() && name.is_empty() => {
+                self.calls.len().checked_sub(1)
+            }
+            known => known,
+        };
+        let place = known.unwrap_or_else(|| {
+            self.calls.push(Call {
+                index,
+                id: id.to_owned(),
+                ..Call::default()
+            });
+            self.calls.len() - 1
+        });
+        let call = &mut self.calls[place];
+        if call.name.is_empty() {
+            name.clone_into(&mut call.name);
+        }
+        match &piece["function"]["arguments"] {
+            Value::Null => {}
+            Value::String(more) => call.arguments.push_str(more),
+            whole => call.arguments = whole.to_string(), // it should be text, but not every service knows
         }
     }
 }
@@ -109,6 +200,7 @@ struct Delta {
     /// Thoughts, as Ollama and OpenRouter call them. A service that sends both means the same by them.
     reasoning: Option<String>,
     reasoning_details: Option<Vec<Value>>,
+    tool_calls: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,9 +275,12 @@ impl Reader for Reply {
                 items.push(StreamItem::TextDelta(text));
             }
             self.details.extend(details);
+            for piece in delta.tool_calls.unwrap_or_default() {
+                self.add_to_call(&piece);
+            }
             if let Some(reason) = choice.finish_reason {
                 end.stopped = Some(match reason.as_str() {
-                    "stop" => StopReason::Finished,
+                    "stop" | "tool_calls" | "function_call" => StopReason::Finished,
                     "length" => StopReason::TooLong,
                     "content_filter" => StopReason::Filtered,
                     _ => StopReason::Other(reason),
@@ -206,6 +301,20 @@ impl Reader for Reply {
         Ok(items)
     }
 
+    fn calls(&mut self) -> Vec<ToolCall> {
+        let calls = self.calls.iter_mut().map(|call| {
+            if call.id.is_empty() {
+                call.id = made_up_id();
+            }
+            ToolCall {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                input: input_from(&call.arguments),
+            }
+        });
+        calls.collect()
+    }
+
     fn reply_to_keep(&mut self) -> Option<Value> {
         let field = self.to_keep?;
         let value = match field {
@@ -215,6 +324,11 @@ impl Reader for Reply {
         };
         let mut reply = json!({ "role": "assistant", "content": self.text });
         reply[field] = value;
+        if !self.calls.is_empty() {
+            let calls = self.calls.iter();
+            let calls = calls.map(|call| call_as_sent(&call.id, &call.name, &call.arguments));
+            reply["tool_calls"] = calls.collect();
+        }
         Some(reply)
     }
 }

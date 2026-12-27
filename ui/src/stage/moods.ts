@@ -9,7 +9,7 @@ export const MOODS = [
   'listening',
   'thinking',
   'speaking',
-  'tool', // from Phase 5
+  'tool',
   'firing', // this and the rest from Phase 6
   'hit',
   'eliminated',
@@ -20,6 +20,8 @@ export type Mood = (typeof MOODS)[number]
 export interface Speaking {
   agent: string
   text: string
+  /** The tool that it uses right now. */
+  tool?: string | null
 }
 
 /** What an agent is doing. `turn` is the turn that is going on now, of whoever has it. */
@@ -27,6 +29,7 @@ export function moodOf(agent: { id: string; state: AgentState }, turn: Speaking 
   if (agent.state !== 'active') return agent.state
   if (!turn) return 'idle'
   if (turn.agent !== agent.id) return turn.text ? 'listening' : 'idle'
+  if (turn.tool) return 'tool'
   return turn.text ? 'speaking' : 'thinking'
 }
 

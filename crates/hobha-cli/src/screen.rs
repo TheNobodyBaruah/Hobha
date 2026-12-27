@@ -82,7 +82,7 @@ impl Screen {
                 let end = if *cut_off { " [cut off]" } else { "" };
                 format!("\n{author}{to}: {}{end}", text.trim())
             }
-            EventPayload::TurnStarted { agent } => {
+            EventPayload::TurnStarted { agent, .. } => {
                 format!("[{} is thinking...]", self.name(*agent))
             }
             EventPayload::TurnCancelled {

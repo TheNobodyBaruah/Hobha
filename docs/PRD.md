@@ -355,7 +355,7 @@ What each provider allows (check again when building the adapter):
 - TOOL-09 (P0) At most 8 tool calls per turn, a timeout on each, and a log of every call and decision.
 - TOOL-10 (P0) Web search sits behind a `WebSearch` trait. Start with Tavily, then add SearXNG as the self-hosted option.
 
-**Named acceptance test, `tool_02_owner_example`:** Agent 1 has `web_search` Allow and `write_file` Deny. Agent 2 has the reverse. Agent 1 can search and its attempt to write is refused. Agent 2 can write and its attempt to search is refused. Both refusals hold when the request is sent straight to the backend, and both are logged.
+**Named acceptance test, `tool_02_owner_example`:** Agent 1 has `web_search` Allow and `write_file` Deny. Agent 2 has the reverse. Agent 1 can search and its attempt to write is refused. Agent 2 can write and its attempt to search is refused. Both refusals hold when the request is sent straight to the backend, and both are logged. The test uses pretend tools with these names. "Sent straight to the backend" means a model that calls a tool it was never offered, and hand-made requests for grants and approvals. No address of the local API runs a tool.
 
 ### 7.6 Documents, memory and long conversations
 
@@ -657,7 +657,8 @@ CREATE TABLE tool_grants (            -- no row means deny
   FOREIGN KEY (session_id, agent_id)
     REFERENCES session_agents (session_id, id) ON DELETE CASCADE
 );
-CREATE TABLE audit_log (              -- kept even if the session is deleted
+CREATE TABLE audit_log (              -- kept even if the session is deleted, so it holds only the time, the tool, the
+                                      -- agent and the decision, never what was searched or read
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at timestamptz NOT NULL DEFAULT now(),
   session_id uuid,
@@ -804,7 +805,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/floor` | User picks the next speaker |
 | `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part |
 | `PUT /api/sessions/{id}/grants` | Tool grants |
-| `POST /api/approvals/{call_id}` | Allow or refuse a tool call or a shot |
+| `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call or a shot. `call` is the number of its event, which is unique only in its conversation |
 | `POST /api/documents?name=` · `GET/DELETE /api/documents/{id}` | Read a file, before a conversation exists · how far the search model is · forget it, unless a conversation uses it. `POST /api/sessions` then names the files it uses |
 | `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
 | `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
@@ -909,8 +910,8 @@ Each phase ends with something the owner can run.
 
 - M5.1 Reading files; chunks; embeddings; hybrid search.
 - M5.2 Prompt building with budgets; summaries.
-- M5.3 Tool registry, grants, approvals, log, grants grid.
-- M5.4 `read_document`, `recall`, `web_search`, `fetch_page`, `write_file`; web links as documents.
+- M5.3 Tool registry, grants, approvals, log, grants grid, and `read_document` as the first tool.
+- M5.4 `recall`, `web_search`, `fetch_page`, `write_file`; web links as documents.
 - M5.5 MCP servers and HTTP tools.
 - M5.6 `bash` in a container.
 

@@ -1,6 +1,6 @@
 //! What to look for in files, and which places in them a message names (CTX-01, CTX-05).
 
-use hobha_domain::{Event, EventPayload, Source};
+use hobha_domain::{AgentId, Event, EventPayload, Source};
 use hobha_store::NewSession;
 
 /// How many of the newest messages the search looks at, and how much of each, in letters.
@@ -27,10 +27,15 @@ pub fn search_question(setup: &NewSession, events: &[Event]) -> String {
 
 /// The sources behind `[3]` or `[3, 5]` in a text, in the order in which they are named.
 ///
-/// A model may make up a number. So only those count that it was given for this answer, or that somebody
-/// named rightly before.
+/// A model may make up a number. So only those count that `agent` was given for this answer or by one of its
+/// tools, or that somebody named rightly before.
 #[must_use]
-pub fn named_sources(text: &str, given: &[Source], events: &[Event]) -> Vec<Source> {
+pub fn named_sources(
+    text: &str,
+    given: &[Source],
+    events: &[Event],
+    agent: AgentId,
+) -> Vec<Source> {
     let mut named: Vec<Source> = Vec::new();
     // What stands between `[` and the next `]`, for each `[`.
     let brackets = text
@@ -46,6 +51,11 @@ pub fn named_sources(text: &str, given: &[Source], events: &[Event]) -> Vec<Sour
         }
         let earlier = events.iter().filter_map(|event| match &event.payload {
             EventPayload::MessageCommitted { sources, .. } => Some(sources),
+            EventPayload::ToolCallFinished {
+                agent: own,
+                sources,
+                ..
+            } if *own == agent => Some(sources),
             _ => None,
         });
         let mut known = given.iter().chain(earlier.flatten());

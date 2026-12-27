@@ -45,13 +45,19 @@ impl Run {
     fn turn(&mut self, number: u128) {
         self.add(EventPayload::TurnStarted {
             agent: agent(number),
+            tools: Vec::new(),
         });
         self.add(message(number, "Tea."));
     }
 
     fn cancelled_turn(&mut self, number: u128, reason: CancelReason) {
         let agent = agent(number);
-        let turn = self.add(EventPayload::TurnStarted { agent }).seq;
+        let turn = self
+            .add(EventPayload::TurnStarted {
+                agent,
+                tools: Vec::new(),
+            })
+            .seq;
         let reason = Some(reason);
         self.add(EventPayload::TurnCancelled {
             agent,
@@ -167,7 +173,13 @@ fn run_07_waiting_for_the_user_counts_only_if_they_want_it() {
         run.add(EventPayload::SettingChanged(Setting::WaitingCounts(counts)));
         run.turn(1); // now three seconds have passed, and it is the user's go
         run.add_later(100, message_from_user());
-        run.add_later(1, EventPayload::TurnStarted { agent: agent(1) });
+        run.add_later(
+            1,
+            EventPayload::TurnStarted {
+                agent: agent(1),
+                tools: Vec::new(),
+            },
+        );
         run.add_later(0, message(1, "Yes."));
         assert_eq!(run.seconds_used(), expected);
         // A crash while waiting: the time until the restart never counts.
@@ -345,7 +357,13 @@ fn prd_5_1_after_a_crash_the_same_agent_speaks_and_the_gap_does_not_count() {
     run.next(1);
     run.user_says(Some(3));
     let used = run.seconds_used();
-    run.add_later(10, EventPayload::TurnStarted { agent: agent(3) });
+    run.add_later(
+        10,
+        EventPayload::TurnStarted {
+            agent: agent(3),
+            tools: Vec::new(),
+        },
+    );
 
     let events = interruption(&run.log.session, &run.progress);
     assert_eq!(events.len(), 2);
@@ -362,7 +380,10 @@ fn prd_5_1_after_a_crash_the_same_agent_speaks_and_the_gap_does_not_count() {
 #[test]
 fn prd_5_1_a_crash_while_ending_finishes_the_end() {
     let mut run = Run::new(Log::running(2), false);
-    run.add(EventPayload::TurnStarted { agent: agent(1) });
+    run.add(EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    });
     run.add(EventPayload::SessionEnding {
         reason: EndReason::TimeLimit,
     });
@@ -394,4 +415,47 @@ fn conv_04_a_conversation_needs_two_agents_or_one_and_the_user() {
     assert_eq!(check(11, 0, true), Err(SetupRefused::TooManyAgents));
     assert_eq!(check(10, 1, true), Err(SetupRefused::TooManyAgents));
     assert_eq!(check(3, 2, true), Err(SetupRefused::TwoModerators));
+}
+
+/// The owner's decision: the clock treats a question about a tool like any other wait for the user.
+#[test]
+fn run_07_the_time_of_a_question_about_a_tool_counts_only_if_the_user_wants() {
+    for (counts, expected) in [(true, 104), (false, 4)] {
+        let mut run = Run::new(Log::running(2), false);
+        run.add(EventPayload::SettingChanged(Setting::WaitingCounts(counts)));
+        let agent = agent(1);
+        let tools = vec!["web_search".to_owned()];
+        run.add(EventPayload::TurnStarted { agent, tools });
+        let call = run.log.session.last_seq;
+        run.add(EventPayload::ToolApprovalAsked { agent, call });
+        assert_eq!(run.progress.open_question, Some(call));
+        let decided = EventPayload::ToolApprovalDecided {
+            agent,
+            call,
+            approved: true,
+            by: DecidedBy::User,
+        };
+        run.add_later(100, decided);
+        assert_eq!(run.progress.open_question, None);
+        run.add_later(1, EventPayload::TimeWarning { seconds_left: 9 });
+        assert_eq!(run.seconds_used(), expected, "{counts}");
+    }
+}
+
+#[test]
+fn tool_04_a_question_is_over_when_its_turn_is() {
+    for reason in [CancelReason::Stopped, CancelReason::Interrupted] {
+        let mut run = Run::new(Log::running(2), false);
+        let agent = agent(1);
+        let tools = vec!["web_search".to_owned()];
+        let turn = run.add(EventPayload::TurnStarted { agent, tools }).seq;
+        run.add(EventPayload::ToolApprovalAsked { agent, call: turn });
+        let reason = Some(reason);
+        run.add(EventPayload::TurnCancelled {
+            agent,
+            turn,
+            reason,
+        });
+        assert_eq!(run.progress.open_question, None);
+    }
 }

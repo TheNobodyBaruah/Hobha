@@ -19,6 +19,7 @@ use crate::api::{App, Body, Done, ItemId};
 use crate::models::{address, check_address, service};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
+use crate::tools::check_saved;
 use crate::wire::{
     ProviderRequest, ProviderView, SavedAgentRequest, ThinkingSupport, ThinkingView,
 };
@@ -121,7 +122,7 @@ pub async fn add_agent(
     State(rooms): App,
     Body(request): Body<SavedAgentRequest>,
 ) -> Created<SavedAgent> {
-    let agent = read_agent(Uuid::new_v4(), request)?;
+    let agent = read_agent(&rooms, Uuid::new_v4(), request)?;
     rooms.saved.add_agent(&agent).await?;
     Ok((StatusCode::CREATED, Json(agent)))
 }
@@ -131,7 +132,7 @@ pub async fn change_agent(
     ItemId(id): ItemId,
     Body(request): Body<SavedAgentRequest>,
 ) -> Result<Json<SavedAgent>, Problem> {
-    let agent = read_agent(id, request)?;
+    let agent = read_agent(&rooms, id, request)?;
     rooms.saved.change_agent(&agent).await?;
     Ok(Json(agent))
 }
@@ -141,7 +142,8 @@ pub async fn delete_agent(State(rooms): App, ItemId(id): ItemId) -> Done {
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn read_agent(id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Problem> {
+fn read_agent(rooms: &Rooms, id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Problem> {
+    check_saved(&request.grants, &rooms.tools.known())?;
     let name = one_line(&request.name);
     check_agent_name(&name).map_err(Problem::from)?;
     Ok(SavedAgent {
@@ -153,6 +155,7 @@ fn read_agent(id: Uuid, request: SavedAgentRequest) -> Result<SavedAgent, Proble
         model: model_name(&request.model),
         thinking: request.thinking,
         reads_at_most: request.reads_at_most.map(reading_limit),
+        grants: request.grants,
     })
 }
 

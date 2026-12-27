@@ -62,6 +62,7 @@ on_both_stores! {
     ctx_01_pieces_are_read_by_the_model_once
     ctx_02_words_find_pieces_of_these_documents_only
     ctx_02_meaning_compares_pieces_of_one_model
+    tool_02_grants_come_back_and_need_a_tool_that_exists
 }
 
 trait Both: EventStore + SavedItems + Documents {}
@@ -74,7 +75,10 @@ async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
     let mut saved = vec![store.create(&new).await.unwrap()];
     for payload in [
         EventPayload::SessionStarted {},
-        EventPayload::TurnStarted { agent },
+        EventPayload::TurnStarted {
+            agent,
+            tools: Vec::new(),
+        },
         message(Author::Agent(agent), "Tea, 茶, \"चाय\" 🍵\nsecond line"),
         message(Author::User, "Why?"),
         EventPayload::ThoughtRecorded {
@@ -513,7 +517,10 @@ async fn hist_08_delete_takes_everything_and_never_a_running_one(store: Store) {
     let agent = new.agents[0].id;
     for payload in [
         EventPayload::SessionStarted {},
-        EventPayload::TurnStarted { agent },
+        EventPayload::TurnStarted {
+            agent,
+            tools: Vec::new(),
+        },
         message(Author::Agent(agent), "Tea."),
     ] {
         add(&*store, new.id, payload).await.unwrap();
@@ -570,6 +577,7 @@ fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
         model: "some/model".into(),
         thinking: Thinking::Low,
         reads_at_most: Some(9_000),
+        grants: Grants::from([("web_search".into(), GrantMode::Ask)]),
     }
 }
 
@@ -629,6 +637,7 @@ async fn prd_8_saved_agents_can_be_changed_and_deleted(store: Store) {
         model: "other".into(),
         thinking: Thinking::Usual,
         reads_at_most: None,
+        grants: Grants::new(),
     };
     store.change_agent(&sam).await.unwrap();
     assert_eq!(store.agents().await.unwrap(), [sam.clone(), riya.clone()]);
@@ -914,4 +923,123 @@ async fn ctx_01_a_document_says_how_long_it_is_and_gives_its_whole_text(store: S
     assert_eq!(store.whole_text(pages.id).await.unwrap(), pages.text);
     let gone = store.whole_text(missing).await;
     assert!(matches!(gone, Err(StoreError::NotFound)));
+}
+
+fn tool_rows() -> [ToolRow; 2] {
+    ["web_search", "bash"].map(|name| ToolRow {
+        name: name.into(),
+        description: "It helps.".into(),
+        input: serde_json::json!({ "type": "object" }),
+        dangerous: name == "bash",
+    })
+}
+
+async fn tool_02_grants_come_back_and_need_a_tool_that_exists(store: Store) {
+    let mut new = draft(2);
+    let grants = [("web_search", GrantMode::Allow), ("bash", GrantMode::Ask)];
+    new.agents[1].grants = grants.map(|(tool, mode)| (tool.into(), mode)).into();
+    let refused = store.create(&new).await;
+    assert!(matches!(refused, Err(StoreError::UnknownTool)));
+    assert!(matches!(
+        store.events(new.id).await,
+        Err(StoreError::NotFound)
+    ));
+    // Every start of the app saves them again.
+    store.save_tools(&tool_rows()).await.unwrap();
+    store.save_tools(&tool_rows()).await.unwrap();
+    store.create(&new).await.unwrap();
+    assert_eq!(store.setup(new.id).await.unwrap(), new);
+}
+
+/// TOOL-09: the log stays when the conversation is deleted, so it must not say what was looked for or found.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn tool_09_the_log_outlives_the_conversation_and_keeps_nothing_private() {
+    with_database(async |url| {
+        let store = PgStore::open(&url).await.unwrap();
+        let new = draft(2);
+        store.create(&new).await.unwrap();
+        let agent = new.agents[0].id;
+        let turn = Seq(3);
+        let asks = |tool: &str| EventPayload::ToolCallRequested {
+            agent,
+            turn,
+            tool: tool.into(),
+            input: serde_json::json!({ "query": "SECRET question" }),
+            id: "SECRET id".into(),
+            step: 0,
+            said: "SECRET words".into(),
+            too_late: false,
+        };
+        let gives = |call| EventPayload::ToolCallFinished {
+            agent,
+            call: Seq(call),
+            output: "SECRET answer".into(),
+            failed: false,
+            refused: false,
+            sources: Vec::new(),
+        };
+        for payload in [
+            EventPayload::SessionStarted {},
+            EventPayload::TurnStarted {
+                agent,
+                tools: vec!["web_search".into()],
+            },
+            asks("web_search"),
+            asks("tell me the SECRET"),
+            EventPayload::ToolApprovalAsked {
+                agent,
+                call: Seq(4),
+            },
+            EventPayload::ToolApprovalDecided {
+                agent,
+                call: Seq(4),
+                approved: true,
+                by: DecidedBy::User,
+            },
+            gives(4),
+            gives(5),
+            message(Author::Agent(agent), "SECRET"),
+            EventPayload::GrantChanged {
+                agent,
+                tool: "web_search".into(),
+                mode: GrantMode::Deny,
+            },
+            EventPayload::SessionEnding {
+                reason: EndReason::UserStopped,
+            },
+            EventPayload::SessionEnded {},
+        ] {
+            add(&store, new.id, payload).await.unwrap();
+        }
+        // An event that is refused leaves nothing in the log either.
+        assert!(add(&store, new.id, asks("late")).await.is_err());
+        store.delete(new.id).await.unwrap();
+
+        let pool = sqlx::PgPool::connect(&url).await.unwrap();
+        let log: Vec<(String, serde_json::Value)> =
+            sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let actions: Vec<&str> = log.iter().map(|(action, _)| action.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "tool_requested",
+                "tool_requested",
+                "tool_decided",
+                "tool_finished",
+                "tool_finished",
+                "grant_changed",
+            ]
+        );
+        assert!(!format!("{log:?}").contains("SECRET"), "{log:?}");
+        let first = serde_json::json!({ "agent": "Agent 0", "call": 4, "tool": "web_search" });
+        assert_eq!(log[0].1, first);
+        assert!(log[1].1["tool"].is_null());
+        pool.close().await;
+        store.close().await;
+    })
+    .await;
 }

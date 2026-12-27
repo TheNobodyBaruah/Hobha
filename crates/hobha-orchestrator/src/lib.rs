@@ -6,17 +6,19 @@
 
 mod actor;
 mod attempts;
+mod calls;
 mod conversation;
 mod log;
 mod room;
+mod turn;
 
 use chrono::{DateTime, Utc};
 use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
 pub use conversation::{
-    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, checked, create, recover,
-    recover_one,
+    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, Tools, WithoutTools, checked,
+    create, recover, recover_one,
 };
 
 /// Tells the time. Tests use one they control.
@@ -91,6 +93,13 @@ pub enum Refused {
     EmptyMessage,
     #[error("that agent cannot answer")]
     AgentCannotAnswer,
+    /// There is no open question about this call. Maybe it was answered already, or the time for it was over.
+    #[error("nobody is waiting for this answer any more")]
+    NotAsked,
+    #[error("there is no such agent in this conversation")]
+    UnknownAgent,
+    #[error("there is no tool with this name")]
+    UnknownTool,
     /// The limit would already have been reached.
     #[error("that limit has already been reached. Choose a higher or later one")]
     LimitReached,

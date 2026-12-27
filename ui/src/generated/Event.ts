@@ -2,7 +2,9 @@
 import type { AgentId } from "./AgentId";
 import type { Author } from "./Author";
 import type { CancelReason } from "./CancelReason";
+import type { DecidedBy } from "./DecidedBy";
 import type { EndReason } from "./EndReason";
+import type { GrantMode } from "./GrantMode";
 import type { Participant } from "./Participant";
 import type { Seq } from "./Seq";
 import type { SessionId } from "./SessionId";
@@ -10,6 +12,7 @@ import type { SessionKind } from "./SessionKind";
 import type { Setting } from "./Setting";
 import type { Source } from "./Source";
 import type { Thought } from "./Thought";
+import type { WhyNoTools } from "./WhyNoTools";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 export type Event = { session: SessionId, seq: Seq, at: string, } & ({ "kind": "SessionCreated", "payload": { kind: SessionKind, participants: Array<Participant>, } } | { "kind": "SessionStarted", "payload": Record<symbol, never> } | { "kind": "SessionPaused", "payload": { 
@@ -24,7 +27,11 @@ after_failures: boolean,
 /**
  * There is a cost limit, but the cost of a reply is not known (RUN-09).
  */
-cost_unknown: boolean, } } | { "kind": "SessionResumed", "payload": Record<symbol, never> } | { "kind": "SessionEnding", "payload": { reason: EndReason, } } | { "kind": "SessionEnded", "payload": Record<symbol, never> } | { "kind": "TurnStarted", "payload": { agent: AgentId, } } | { "kind": "TurnCancelled", "payload": { agent: AgentId, turn: Seq, reason: CancelReason | null, } } | { "kind": "MessageCommitted", "payload": { author: Author, 
+cost_unknown: boolean, } } | { "kind": "SessionResumed", "payload": Record<symbol, never> } | { "kind": "SessionEnding", "payload": { reason: EndReason, } } | { "kind": "SessionEnded", "payload": Record<symbol, never> } | { "kind": "TurnStarted", "payload": { agent: AgentId, 
+/**
+ * The tools that the model is told about in this turn. Empty in conversations from before M5.3.
+ */
+tools: Array<string>, } } | { "kind": "TurnCancelled", "payload": { agent: AgentId, turn: Seq, reason: CancelReason | null, } } | { "kind": "MessageCommitted", "payload": { author: Author, 
 /**
  * The search index reads this field by name.
  */
@@ -40,7 +47,39 @@ replying_to: Seq | null, cut_off: boolean,
 /**
  * The places in files that the text names. Empty in conversations from before M5.2.
  */
-sources: Array<Source>, } } | { "kind": "ThoughtRecorded", "payload": { agent: AgentId, turn: Seq, thought: Thought, } } | { "kind": "ToolCallRequested", "payload": { agent: AgentId, turn: Seq, tool: string, input: JsonValue, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, output: string, failed: boolean, } } | { "kind": "SummaryCreated", "payload": { 
+sources: Array<Source>, } } | { "kind": "ThoughtRecorded", "payload": { agent: AgentId, turn: Seq, thought: Thought, } } | { "kind": "ToolCallRequested", "payload": { agent: AgentId, turn: Seq, 
+/**
+ * Whatever the model wrote, so there may be no such tool.
+ */
+tool: string, input: JsonValue, 
+/**
+ * The model's own name for this call.
+ */
+id: string, 
+/**
+ * Calls with the same number were asked for together. A turn begins with 0.
+ */
+step: number, 
+/**
+ * What the agent said before it asked. Only in the first call of a step.
+ */
+said: string, 
+/**
+ * It had to answer, so this was refused without another word. The model is not shown it again.
+ */
+too_late: boolean, } } | { "kind": "ToolApprovalAsked", "payload": { agent: AgentId, call: Seq, } } | { "kind": "ToolApprovalDecided", "payload": { agent: AgentId, call: Seq, approved: boolean, by: DecidedBy, } } | { "kind": "ToolCallFinished", "payload": { agent: AgentId, call: Seq, 
+/**
+ * What the agent reads. It can be shorter than what the tool gave.
+ */
+output: string, failed: boolean, 
+/**
+ * The tool was not used at all, and `output` says why.
+ */
+refused: boolean, 
+/**
+ * The places in files that `output` shows, so that the agent can name them (CTX-05).
+ */
+sources: Array<Source>, } } | { "kind": "GrantChanged", "payload": { agent: AgentId, tool: string, mode: GrantMode, } } | { "kind": "ToolsLeftOut", "payload": { agent: AgentId, why: WhyNoTools, } } | { "kind": "SummaryCreated", "payload": { 
 /**
  * The last event the summary covers.
  */

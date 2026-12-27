@@ -79,7 +79,7 @@ async fn run_02_the_user_picks_the_speaker_and_changes_settings() {
     let riya = new.agents[1].id;
     api.done(&path(new.id, "/floor"), json!({ "agent": riya }))
         .await;
-    let starts = |update: &Update| matches!(update, Update::Event { event } if event.payload == EventPayload::TurnStarted { agent: riya });
+    let starts = |update: &Update| matches!(update, Update::Event { event } if event.payload == EventPayload::TurnStarted { agent: riya, tools: Vec::new() });
     stream.wait_for(starts).await;
 
     let setting = json!({ "name": "turn_limit", "value": 7 });

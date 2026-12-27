@@ -31,5 +31,8 @@ fn prd_10_the_typescript_types_are_written() {
     SearchRequest::export_all(&config).unwrap();
     SearchView::export_all(&config).unwrap();
     SearchModelView::export_all(&config).unwrap();
+    ToolView::export_all(&config).unwrap();
+    GrantRequest::export_all(&config).unwrap();
+    ApprovalRequest::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }
