@@ -30,6 +30,7 @@ Newest first. Each entry says what was decided and why.
   fine, because laptops that save power often draw only that many. Not counted are the first three seconds, a pause, a
   hidden window, and everything before a gap of a second. So a computer that needs more than a second for one picture
   gets no suggestion.
+- **Notes stand above the view and not over it.** The view gets a little lower. Over it, they covered the bubble.
 - **"Leave it" counts until Hobha is closed.** It is not one of the choices that are remembered.
 - **Look, quality and movement are in the settings that existed already,** so there is no migration. Settings from before
   get the defaults. A request that leaves one of them out is refused, so that nothing is changed unnoticed.
@@ -40,6 +41,8 @@ Newest first. Each entry says what was decided and why.
   (`moods.ts`). The signs for tools (Phase 5), and for firing, hit, silenced and eliminated (Phase 6) are ready.
 - **The bubble on the flat view never covers its speaker,** if there is room for both. It may cover a neighbour for a
   moment, as in the 3D room.
+- **In the 3D room, the bubble goes below the speaker's name** if there is no room above it or beside it. On a small stage,
+  it covered the name.
 
 **No new packages.**
 

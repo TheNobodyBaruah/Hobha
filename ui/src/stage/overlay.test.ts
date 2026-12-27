@@ -63,7 +63,7 @@ test('stg-08 on the flat stage the bubble is whole, and never covers the name or
     for (const bubble of [{ width: 60, height: 44 }, { width: 256, height: 190 }]) {
       for (let count = 1; count <= 10; count++) {
         for (const { x, z } of seats(count)) {
-          const speaker = { x: (0.5 + 0.0905 * x) * stage.width, y: (0.51 + 0.1417 * z) * stage.height, width: 124, height: 126 }
+          const speaker = { x: (0.5 + 0.0905 * x) * stage.width, y: (0.51 + 0.1417 * z) * stage.height, width: 161, height: 126 } // a long name
           const spot = flatSpot(speaker, bubble, stage)
           const across = Math.abs(spot.x - speaker.x) - (speaker.width + bubble.width) / 2
           const down = Math.abs(spot.y - speaker.y) - (speaker.height + bubble.height) / 2
@@ -75,6 +75,23 @@ test('stg-08 on the flat stage the bubble is whole, and never covers the name or
           expect(spot.y + bubble.height / 2, where).toBeLessThanOrEqual(stage.height)
         }
       }
+    }
+  }
+})
+
+test('stg-04 the bubble never covers the name of its speaker, also on a small stage', () => {
+  const [bubble, stage] = [{ width: 352, height: 119 }, { width: 592, height: 459 }]
+  for (let x = 40; x <= stage.width - 40; x += 8) {
+    for (let y = 20; y <= stage.height - 20; y += 8) {
+      const name = { x, y, width: 60 }
+      const { left, top } = bubbleSpot(name, bubble, stage)
+      const across = Math.max(left - (x + 30), x - 30 - (left + bubble.width))
+      const down = Math.max(top - (y + 13), y - 13 - (top + bubble.height))
+      expect(Math.max(across, down), JSON.stringify({ name, left, top })).toBeGreaterThanOrEqual(0)
+      expect(left).toBeGreaterThanOrEqual(0)
+      expect(left + bubble.width).toBeLessThanOrEqual(stage.width)
+      expect(top).toBeGreaterThanOrEqual(0)
+      expect(top + bubble.height).toBeLessThanOrEqual(stage.height)
     }
   }
 })

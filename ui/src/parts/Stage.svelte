@@ -38,22 +38,6 @@
 </script>
 
 <section class="stage" aria-label="Stage">
-  {#if look === '3d'}
-    {#key quality}
-      <RoomStage
-        bind:this={room}
-        {talk}
-        {focus}
-        {onfocus}
-        {quality}
-        movement={choices.now.movement}
-        onfail={() => (choices.broken = true)}
-        onslow={() => (slow = true)}
-      />
-    {/key}
-  {:else}
-    <FlatStage {talk} {focus} {onfocus} />
-  {/if}
   <div class="says">
     {#if choices.broken}
       <p class="note" role="alert">The 3D room does not work on this computer.</p>
@@ -77,23 +61,49 @@
       <p class="note" role="alert">Your choice counts now, but Hobha could not save it.</p>
     {/if}
   </div>
-  <div class="tools row">
-    <div class="row" role="group" aria-label="How the stage looks">
-      <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
-      <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
+  <div class="view">
+    {#if look === '3d'}
+      {#key quality}
+        <RoomStage
+          bind:this={room}
+          {talk}
+          {focus}
+          {onfocus}
+          {quality}
+          movement={choices.now.movement}
+          onfail={() => (choices.broken = true)}
+          onslow={() => (slow = true)}
+        />
+      {/key}
+    {:else}
+      <FlatStage {talk} {focus} {onfocus} />
+    {/if}
+    <div class="tools row">
+      <div class="row" role="group" aria-label="How the stage looks">
+        <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
+        <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
+      </div>
+      {#if look === '3d'}<button onclick={() => room?.reset()}>Reset view</button>{/if}
     </div>
-    {#if look === '3d'}<button onclick={() => room?.reset()}>Reset view</button>{/if}
   </div>
 </section>
 
 <style>
   .stage {
-    position: relative;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
     min-height: 0;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 0.9rem;
     background: var(--card);
+  }
+
+  /* The 3D room and the flat stage fill this. */
+  .view {
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .tools {
@@ -116,22 +126,15 @@
     background: var(--note);
   }
 
-  /* At the top, where nobody sits. Only the lines themselves are in the way of the mouse. */
+  /* Above the view and not over it, so that they cover neither a bubble nor a head. */
   .says {
-    position: absolute;
-    z-index: 1;
-    top: 0.4rem;
-    left: 0.6rem;
-    right: 0.6rem;
     display: grid;
     justify-items: center;
-    gap: 0.3rem;
     font-size: 0.92rem;
-    pointer-events: none;
   }
 
   .note {
+    margin: 0.3rem 0.6rem;
     padding: 0.2rem 0.7rem;
-    pointer-events: auto;
   }
 </style>

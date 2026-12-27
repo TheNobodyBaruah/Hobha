@@ -37,6 +37,7 @@ export class Choices {
     return this.#next(async () => {
       await this.#api.saveSettings({ ...this.now, ...change })
       this.now = { ...this.now, ...change }
+      this.forgetful = false // everything was saved, also what failed before
     })
   }
 

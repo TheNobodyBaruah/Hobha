@@ -36,7 +36,7 @@ export interface Label {
 export const isAway = (name: Label | null, stage: Size): boolean =>
   name === null || name.x < 0 || name.y < 0 || name.x > stage.width || name.y > stage.height
 
-/** Above the speaker's name, or beside it if there is too little room. It is always whole. */
+/** Above the speaker's name, or beside it if there is too little room, or else below it. It is always whole. */
 export function bubbleSpot(name: Label | null, bubble: Size, stage: Size): Spot {
   const margin = 8
   if (!name) return { left: margin, top: margin, tail: null }
@@ -51,9 +51,11 @@ export function bubbleSpot(name: Label | null, bubble: Size, stage: Size): Spot 
   }
   const away = name.width / 2 + 10
   const beside = name.x < stage.width / 2 ? name.x + away : name.x - away - bubble.width
+  const fits = beside === inside(beside, bubble.width, stage.width)
   return {
     left: inside(beside, bubble.width, stage.width),
-    top: inside(name.y - bubble.height / 2, bubble.height, stage.height),
+    // On a narrow stage it would cover the name there, so it goes below it.
+    top: inside(fits ? name.y - bubble.height / 2 : name.y + above, bubble.height, stage.height),
     tail: null,
   }
 }

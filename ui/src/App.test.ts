@@ -788,6 +788,15 @@ test('stg-08 a choice that cannot be saved counts all the same, and the page say
   press('3D')
   await see('Hobha could not save it.')
   expect(canvas()).not.toBeNull()
+  // The next setting that is saved takes the choice along.
+  delete answers['PUT /api/settings']
+  press('Settings')
+  await see('Key saved')
+  choose('Less movement', 'less')
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: '3d', movement: 'less' })))
+  await vi.waitFor(() => expect(document.querySelector('select')!.disabled).toBe(false))
+  press('Conversation')
+  expect(shown()).not.toContain('could not save')
 })
 
 /** Chooses from a list on the page for settings. */
