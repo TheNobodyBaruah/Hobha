@@ -14,7 +14,7 @@ use hobha_sandbox::{File, Files, Ran, State};
 use hobha_server::*;
 use hobha_store::NewSession;
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, PretendSandbox};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -151,10 +151,6 @@ async fn tool_03_bash_is_dangerous_and_denied_at_first() {
     assert_eq!(tools_offered(&events), [""; 0]);
     assert!(results(&events)[0].1);
     assert_eq!(home.sandbox.commands(), [""; 0]);
-    let agent = json!({ "role": "speaker", "name": "Sam", "avatar": "dewdrop", "provider": null,
-        "system_prompt": "", "model": "mock", "thinking": "default", "grants": { "bash": "allow" } });
-    let refused = home.api.post("/api/agents", agent).await;
-    assert_ne!(refused.status(), StatusCode::CREATED);
 }
 
 #[tokio::test]

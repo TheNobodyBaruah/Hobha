@@ -196,7 +196,7 @@ async fn sec_03_hand_made_requests_give_no_permission() {
     let script = vec![reads(json!({})), MockReply::says("No.")];
     let (api, mock) = start(script).await;
     let mut new = conversation(&[], None);
-    new["agents"][0]["grants"] = json!({ "bash": "allow" });
+    new["agents"][0]["grants"] = json!({ "no_such_tool": "allow" });
     let refused = problem(api.post("/api/sessions", new).await, StatusCode::CONFLICT).await;
     assert_eq!(refused.reason, Reason::UnknownTool);
     let mut new = conversation(&[], None);
@@ -211,7 +211,7 @@ async fn sec_03_hand_made_requests_give_no_permission() {
     let session = api.create(conversation(&[file], None)).await;
     let (id, sam) = (session.id, session.agents[0].id);
     let grants = path(id, "/grants");
-    let forged = json!({ "agent": sam, "tool": "bash", "mode": "allow" });
+    let forged = json!({ "agent": sam, "tool": "no_such_tool", "mode": "allow" });
     let refused = problem(put(&api, &grants, forged).await, StatusCode::CONFLICT).await;
     assert_eq!(refused.reason, Reason::UnknownTool);
     let nobody = json!({ "agent": Uuid::new_v4(), "tool": "read_document", "mode": "allow" });
@@ -275,6 +275,7 @@ async fn tool_02_the_view_has_the_grants_as_they_are_now() {
             ("web_search", false, GrantMode::Ask, false), // there is no service yet
             ("fetch_page", false, GrantMode::Ask, true),
             ("write_file", true, GrantMode::Deny, true),
+            ("bash", true, GrantMode::Deny, false), // there is no Docker in this test
         ]
     );
     let session = api.create(conversation(&[], Some("ask"))).await;
@@ -298,9 +299,15 @@ async fn tool_02_a_saved_agent_keeps_its_grants() {
     };
     let saved = api.post("/api/agents", agent("read_document")).await;
     assert_eq!(saved.status(), StatusCode::CREATED);
-    let refused = api.post("/api/agents", agent("bash")).await;
-    let refused = problem(refused, StatusCode::CONFLICT).await;
-    assert_eq!(refused.reason, Reason::UnknownTool);
+    for (tool, reason) in [
+        ("no_such_tool", Reason::UnknownTool),
+        ("bash", Reason::DangerousTool),
+        ("write_file", Reason::DangerousTool),
+    ] {
+        let refused = api.post("/api/agents", agent(tool)).await;
+        let refused = problem(refused, StatusCode::CONFLICT).await;
+        assert_eq!(refused.reason, reason, "{tool}");
+    }
     let agents: Value = api.get("/api/agents").await.json().await.unwrap();
     assert_eq!(agents[0]["grants"], json!({ "read_document": "ask" }));
 }

@@ -225,8 +225,9 @@ async fn tool_10_the_user_chooses_a_search_service() {
     assert_eq!(saved.as_deref(), Some("tvly-secret"));
     let shown = api.get("/api/web-search").await.text().await.unwrap();
     assert_eq!(shown, r#"{"service":{"name":"tavily"}}"#);
-    let tools = api.get("/api/tools").await.text().await.unwrap();
-    assert!(!tools.contains(r#""works":false"#), "{tools}");
+    let tools: Vec<ToolView> = api.get("/api/tools").await.json().await.unwrap();
+    let search = tools.iter().find(|tool| tool.name == "web_search");
+    assert!(search.unwrap().works);
     // The other settings do not change it, and without a new key the old one stays.
     let choices: Value = api.get("/api/settings").await.json().await.unwrap();
     let request = api.request(Method::PUT, "/api/settings").json(&choices);
