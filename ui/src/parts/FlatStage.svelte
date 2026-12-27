@@ -8,7 +8,6 @@
   import { seats } from '../stage/seats'
   import { bubble } from '../words'
   import Creature from './Creature.svelte'
-  import UserFace from './UserFace.svelte'
 
   interface Props {
     talk: Talk
@@ -40,7 +39,7 @@
     </svg>
   {/if}
   {#if talk.session?.settings.user_takes_part}
-    <div class="seat user"><UserFace size={64} /><span class="name">{talk.name('user')}</span></div>
+    <div class="seat user"><Creature avatar="user" size={64} /><span class="name">{talk.name('user')}</span></div>
   {/if}
   {#each seated as { agent, x, y } (agent.id)}
     <button

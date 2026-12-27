@@ -15,7 +15,6 @@
   import type { Author } from '../generated/Author'
   import type { Talk } from '../talk.svelte'
   import Creature from './Creature.svelte'
-  import UserFace from './UserFace.svelte'
 
   interface Props {
     talk: Talk
@@ -92,7 +91,7 @@
     data-seq={more.seq}
     onclick={() => agent && onfocus(agent)}
   >
-    {#if author === 'user'}<UserFace size={36} />{/if}
+    {#if author === 'user'}<Creature avatar="user" size={36} />{/if}
     <div class="words">
       <strong>{talk.name(author)}</strong>
       {#if more.to}<span class="soft">to {talk.name({ agent: more.to })}</span>{/if}

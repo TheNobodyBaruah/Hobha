@@ -1,31 +1,19 @@
 // Finished creatures (PRD section 7.8). The scripts in `assets/blender` make the files, and this reads them.
 
-import { type Group, MeshBasicMaterial, type Object3D, SkinnedMesh } from 'three'
+import { type Group, MeshBasicMaterial, SkinnedMesh } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import emberling from '../../../assets/models/emberling.glb?url'
-import petalmoth from '../../../assets/models/petalmoth.glb?url'
-import { type Alive, emberlingLives, petalmothLives, type Who } from './cast'
+import type { Who } from './cast'
 import type { Face } from './faces'
-import type { Figure } from './shapes'
+import { LIVES } from './lives'
+import { type Figure, partOf } from './shapes'
 import { skin, withoutOutline } from './toon'
 
-interface Finished {
-  file: string
-  /** `part` finds a bone by its name. `shine` is for everything that glows. */
-  alive: (part: (name: string) => Object3D, shine: (strength: number) => void) => Alive
-}
-
-export const FINISHED: Partial<Record<Who, Finished>> = {
-  emberling: {
-    file: emberling,
-    alive: (part, shine) => emberlingLives([part('ear_right'), part('ear_left')], shine, part('tail')),
-  },
-  petalmoth: {
-    file: petalmoth,
-    alive: (part) => petalmothLives([part('wing_right'), part('wing_left')], [part('antenna_right'), part('antenna_left')]),
-  },
-}
+const files = import.meta.glob<string>('../../../assets/models/*.glb', { query: '?url', import: 'default', eager: true })
+/** Where the model of each creature is. */
+export const FINISHED = Object.fromEntries(
+  Object.entries(files).map(([path, file]) => [path.slice(path.lastIndexOf('/') + 1, -'.glb'.length), file]),
+) as Partial<Record<Who, string>>
 
 /** The models that could be read. */
 const models = new Map<Who, Group>()
@@ -40,9 +28,9 @@ export async function read(file: ArrayBuffer): Promise<Group> {
  * the others are not touched by that.
  */
 export async function loadModels(get = async (file: string) => (await fetch(file)).arrayBuffer()): Promise<void> {
-  const all = Object.entries(FINISHED) as [Who, Finished][]
+  const all = Object.entries(FINISHED) as [Who, string][]
   await Promise.all(
-    all.map(async ([who, { file }]) => {
+    all.map(async ([who, file]) => {
       if (models.has(who)) return
       try {
         const model = await read(await get(file))
@@ -58,11 +46,7 @@ export async function loadModels(get = async (file: string) => (await fetch(file
 /** One figure of a model. Its shape is in the memory of the graphics card only once, however many sit there. */
 export function finished(who: Who, model: Group, face?: Face): Figure {
   const group = clone(model)
-  const part = (name: string) => {
-    const found = group.getObjectByName(name)
-    if (!found) throw new Error(`the model has no part ${name}`)
-    return found
-  }
+  const part = partOf(group)
   const glow = withoutOutline(new MeshBasicMaterial({ vertexColors: true }))
   const meshes: SkinnedMesh[] = []
   group.traverse((one) => one instanceof SkinnedMesh && meshes.push(one))
@@ -79,7 +63,7 @@ export function finished(who: Who, model: Group, face?: Face): Figure {
     body: part('body'),
     head: part('head'),
     arms: { left: part('arm_left'), right: part('arm_right') },
-    alive: FINISHED[who]!.alive(part, (strength) => glow.color.setScalar(strength)),
+    alive: LIVES[who](part, (strength) => glow.color.setScalar(strength)),
     dispose: () => {
       glow.dispose()
       for (const { skeleton } of meshes) skeleton.dispose()

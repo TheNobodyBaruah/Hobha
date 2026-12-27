@@ -9,7 +9,7 @@ import re
 import bpy
 import numpy as np
 
-from sculpt import cut, plate, round_normals, slope, surface, unit
+from sculpt import ball, box, cut, limb, plate, round_normals, slope, solid, surface, tube, unit
 
 # The same places as in `ui/src/stage/creature.ts`.
 STOOL = 0.46
@@ -57,6 +57,53 @@ class Figure:
         points = place(points)
         self.pieces.append(("skin", points, round_normals(points, faces), faces, colours, {bone: np.ones(len(points))}, None))
         print(f"  {bone}: {len(faces)} triangles")
+
+    def add_solid(self, corners, colour, bone, edge=0.012, kind="skin"):
+        """Stone, ice or metal with flat sides, around these corners."""
+        points, faces = solid(corners, edge)
+        self._add(kind, points, round_normals(points, faces), faces, colour, bone)
+
+    def add_tube(self, line, thick, colour, bone, closed=False, around=8, steps=6, kind="skin"):
+        """A wire through these points."""
+        self._add(kind, *tube(line, thick, closed, around, steps), colour, bone)
+
+    def _add(self, kind, points, normals, faces, colour, bone):
+        self.pieces.append((kind, points, normals, faces, np.full(len(faces), colour), {bone: np.ones(len(points))}, None))
+        print(f"  {bone}: {len(faces)} triangles")
+
+    def star(self, at, size, colour, bone, wide=0.17, deep=0.14, lean=0.0):
+        """A star with four rays that shines, made of two flat diamonds. `lean` tips it backwards."""
+        s, c = np.sin(lean), np.cos(lean)
+        for x, y in ((1, wide), (wide, 1)):
+            corners = np.array([(x, 0, 0), (-x, 0, 0), (0, y, 0), (0, -y, 0), (0, 0, deep), (0, 0, -deep)]) * size
+            self.add_solid(corners @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) + at, colour, bone, edge=size * 0.02, kind="glow")
+
+    def dot(self, at, size, colour, bone="head"):
+        """A small ball, for what is too small to be painted on the skin."""
+        at = np.array(at, float)
+        self.add(ball(at, size), colour, bone, at - np.max(size) * 1.7, at + np.max(size) * 1.7, grain=np.max(size) * 0.62)
+
+    def arms(self, colour, end, thick=0.08, grain=0.041):
+        """Two short arms that hang from the shoulders. `end` is the colour of the paws."""
+
+        def arm(side, name):
+            x, y, z = self.bones[f"arm_{name}"][1]
+            x = abs(x)
+            shape = limb((side * (x - 0.02), y, z, thick * 0.92), (side * (x + 0.065), y - 0.12, z + 0.03, thick), (side * (x + 0.095), y - 0.25, z + 0.06, thick * 0.97))
+            paw = lambda p: p[:, 1] - (y - 0.215) - 0.25 * (p[:, 2] - z - 0.05)
+            self.add(shape, colour, f"arm_{name}", *box(side, x - 0.17, x + 0.25, y - 0.42, y + 0.15, z - 0.16, z + 0.22), grain=grain, areas=[(paw, end)])
+
+        self.pair(arm)
+
+    def legs(self, colour, end, out=0.18, thick=0.105, grain=0.042):
+        """Two short legs on the stool that point forwards. `end` is the colour of the soles."""
+
+        def leg(side, _):
+            shape = limb((side * (out - 0.045), 0.55, 0.1, thick * 1.1), (side * (out - 0.01), 0.535, 0.28, thick), (side * out, 0.555, 0.42, thick * 0.95))
+            sole = lambda p: 0.4 - p[:, 2]
+            self.add(shape, colour, "feet", *box(side, out - 0.24, out + 0.18, 0.36, 0.74, -0.1, 0.6), grain=grain, areas=[(sole, end)])
+
+        self.pair(leg)
 
     def pair(self, make):
         """Something on both sides: `make` gets 1 and "left", then -1 and "right"."""
