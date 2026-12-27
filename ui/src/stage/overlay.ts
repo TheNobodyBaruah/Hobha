@@ -57,3 +57,39 @@ export function bubbleSpot(name: Label | null, bubble: Size, stage: Size): Spot 
     tail: null,
   }
 }
+
+/** Something on the flat stage: its middle and its size, in pixels. */
+export interface Box extends Size {
+  x: number
+  y: number
+}
+
+/** The middle of the bubble on the flat stage: on the table near its speaker, and never over the speaker's name. */
+export function flatSpot(speaker: Box, bubble: Size, stage: Size): { x: number; y: number } {
+  const gap = 8
+  const middle = { x: stage.width / 2, y: stage.height / 2 }
+  const inside = (value: number, size: number, all: number) =>
+    Math.max(size / 2 + gap, Math.min(all - size / 2 - gap, value))
+  const near = {
+    x: inside(middle.x + (speaker.x - middle.x) * 0.4, bubble.width, stage.width),
+    y: inside(middle.y + (speaker.y - middle.y) * 0.35, bubble.height, stage.height),
+  }
+  const away = { x: (speaker.width + bubble.width) / 2 + gap, y: (speaker.height + bubble.height) / 2 + gap }
+  // Where it could be instead: right beside the speaker, on each of the four sides.
+  const spots = [
+    near,
+    { x: speaker.x - away.x, y: near.y },
+    { x: speaker.x + away.x, y: near.y },
+    { x: near.x, y: speaker.y - away.y },
+    { x: near.x, y: speaker.y + away.y },
+  ]
+  const free = spots.filter(
+    ({ x, y }) =>
+      // Half a pixel, because adding and taking away again does not give exactly the same number.
+      (Math.abs(x - speaker.x) > away.x - 0.5 || Math.abs(y - speaker.y) > away.y - 0.5) &&
+      x === inside(x, bubble.width, stage.width) &&
+      y === inside(y, bubble.height, stage.height),
+  )
+  const far = ({ x, y }: { x: number; y: number }) => Math.hypot(x - near.x, y - near.y)
+  return free.sort((a, b) => far(a) - far(b))[0] ?? near // a tiny stage may have no room at all
+}

@@ -12,6 +12,7 @@ use hobha_domain::{
     SessionKind, SessionStatus, Settings, Thinking,
 };
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
@@ -94,6 +95,41 @@ pub struct AppSettings {
     pub user_name: Option<String>,
     /// Does Stop ask first (RUN-06)?
     pub confirm_stop: bool,
+    pub look: StageLook,
+    pub quality: Quality,
+    pub movement: Movement,
+}
+
+/// How the stage looks (STG-08).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StageLook {
+    /// The user has not chosen yet, so it depends on the computer.
+    #[default]
+    Usual,
+    #[serde(rename = "3d")]
+    Room,
+    Flat,
+}
+
+/// How finely the 3D room is drawn (STG-07).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Low,
+    Medium,
+    #[default]
+    High,
+}
+
+/// How much moves on the stage (UI-07).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Movement {
+    /// As the user's computer is set.
+    #[default]
+    System,
+    Less,
 }
 
 impl Default for AppSettings {
@@ -101,6 +137,9 @@ impl Default for AppSettings {
         AppSettings {
             user_name: None,
             confirm_stop: true,
+            look: StageLook::default(),
+            quality: Quality::default(),
+            movement: Movement::default(),
         }
     }
 }

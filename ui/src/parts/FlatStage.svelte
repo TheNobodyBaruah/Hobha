@@ -1,13 +1,16 @@
 <!--
   Everyone around the table, as flat avatars. It is for computers where 3D does not work or is slow. Like
-  the 3D room, it only shows what happens, and changes nothing (STG-06).
+  the 3D room, it only shows what happens, and changes nothing (STG-06). It says the same as the room (STG-08).
 -->
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'
   import type { Talk } from '../talk.svelte'
+  import { moodAt } from '../stage/moods'
+  import { flatSpot } from '../stage/overlay'
   import { seats } from '../stage/seats'
   import { bubble } from '../words'
   import Creature from './Creature.svelte'
+  import MoodSign from './MoodSign.svelte'
 
   interface Props {
     talk: Talk
@@ -24,18 +27,26 @@
   const seated = $derived(agents.map((agent, i) => ({ agent, ...places[i]! })))
   const size = $derived(agents.length > 6 ? 44 : 64)
   const speaking = $derived(seated.find((seat) => seat.agent.id === talk.spoken?.agent))
-  /** The bubble lies on the table, near its speaker, where it covers nobody. */
-  const place = $derived(
-    speaking && { x: 50 + (speaking.x - 50) * 0.4, y: MIDDLE + (speaking.y - MIDDLE) * 0.35 },
-  )
   const text = $derived(bubble(talk.spoken?.text ?? '') || '...')
+
+  // In pixels, as they are on the screen.
+  let stage = $state({ width: 0, height: 0 })
+  let said = $state({ width: 0, height: 0 })
+  let widths = $state<Record<AgentId, number>>({})
+  let heights = $state<Record<AgentId, number>>({})
+  const spot = $derived.by(() => {
+    if (!speaking) return null
+    const { agent, x, y } = speaking
+    const seat = { width: widths[agent.id] ?? 0, height: heights[agent.id] ?? 0 }
+    return flatSpot({ x: (x / 100) * stage.width, y: (y / 100) * stage.height, ...seat }, said, stage)
+  })
 </script>
 
-<div class="flat">
+<div class="flat" bind:clientWidth={stage.width} bind:clientHeight={stage.height}>
   <div class="table"></div>
-  {#if speaking && place}
+  {#if speaking && spot}
     <svg class="string" aria-hidden="true">
-      <line x1="{speaking.x}%" y1="{speaking.y}%" x2="{place.x}%" y2="{place.y}%" />
+      <line x1="{speaking.x}%" y1="{speaking.y}%" x2={spot.x} y2={spot.y} />
     </svg>
   {/if}
   {#if talk.session?.settings.user_takes_part}
@@ -47,15 +58,28 @@
       style:left="{x}%"
       style:top="{y}%"
       aria-label="Show the newest message of {agent.name}"
+      aria-describedby="doing-{agent.id}"
+      bind:offsetWidth={widths[agent.id]}
+      bind:offsetHeight={heights[agent.id]}
       onclick={() => onfocus(agent.id)}
     >
       <Creature avatar={agent.avatar} {size} />
       <span class="name">{agent.name}</span>
+      <MoodSign mood={moodAt(agent, talk.turn, talk.spoken)} id="doing-{agent.id}" />
     </button>
   {/each}
-  {#if place}
+  {#if spot}
     <!-- The chat already reads it out. -->
-    <div class="bubble" style:left="{place.x}%" style:top="{place.y}%" aria-hidden="true">{text}</div>
+    <div
+      class="bubble"
+      style:left="{spot.x}px"
+      style:top="{spot.y}px"
+      bind:offsetWidth={said.width}
+      bind:offsetHeight={said.height}
+      aria-hidden="true"
+    >
+      {text}
+    </div>
   {/if}
 </div>
 
@@ -124,7 +148,8 @@
     border-color: var(--accent);
   }
 
-  .out {
+  /* The name and the sign stay readable. */
+  .out > :global(img) {
     opacity: 0.4;
   }
 

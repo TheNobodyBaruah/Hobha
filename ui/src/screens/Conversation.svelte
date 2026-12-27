@@ -3,11 +3,11 @@
   import { onDestroy } from 'svelte'
   import type { Api } from '../api'
   import type { AgentId } from '../generated/AgentId'
-  import type { AppChoices } from '../generated/AppChoices'
+  import type { Choices } from '../choices.svelte'
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
   import ReplayBar from '../parts/ReplayBar.svelte'
-  import Stage, { type StageLook } from '../parts/Stage.svelte'
+  import Stage from '../parts/Stage.svelte'
   import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
@@ -15,14 +15,13 @@
   interface Props {
     api: Api
     talk: Talk
-    choices: AppChoices
+    choices: Choices
     /** How much of the width the chat has, in percent. */
     share: number
-    look: StageLook
     onleave: () => void
     reading?: Reading | null
   }
-  let { api, talk, choices = $bindable(), share = $bindable(), look = $bindable(), onleave, reading = null }: Props = $props()
+  let { api, talk, choices, share = $bindable(), onleave, reading = null }: Props = $props()
 
   let changing = $state(false)
   let thoughts = $state(false)
@@ -66,7 +65,7 @@
 </script>
 
 <div class="talk">
-  <TopBar bind:this={bar} {api} {talk} bind:choices bind:changing bind:thoughts {onleave} onback={reading?.onback} />
+  <TopBar bind:this={bar} {talk} {choices} bind:changing bind:thoughts {onleave} onback={reading?.onback} />
   {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
   {#if changing && canChange && talk.session}
     <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
@@ -94,7 +93,7 @@
       onpointermove={drag}
       onkeydown={key}
     ></div>
-    <Stage {talk} {focus} onfocus={fromStage} bind:look />
+    <Stage {talk} {focus} onfocus={fromStage} {choices} />
     {#if thoughts}<Thoughts {talk} onclose={closeThoughts} />{/if}
   </div>
 </div>

@@ -2,6 +2,47 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Quality settings and the simple view (M4.6)
+
+**The owner's decisions**
+
+- **High is the quality at the beginning** (STG-07), because it reached 60 frames per second on integrated graphics.
+- **Hobha only suggests a lower quality,** and never changes it by itself.
+- **"Less movement" is a setting** (UI-07): "as my computer says", which is the default, or "always". The 3D room stays, but
+  nobody waves or turns, and the camera does not glide.
+- **Linux still starts with the flat view** (STG-08). A note says once that 3D can be tried. After that, Hobha remembers.
+
+**The three qualities.** Creatures, faces and movements are the same in all of them.
+
+| | Outlines | Shadows | Dots for each dot of the page | Smooth edges |
+|---|---|---|---|---|
+| High | yes | soft | up to 2 | yes |
+| Medium | yes | simple | 1 | yes |
+| Low | no | none | 1 | no |
+
+**How it works**
+
+- **Another quality opens the room again.** Smooth edges can be chosen only when a room is opened, and one way for all
+  three is simpler than two. The camera then shows the whole table again.
+- **High looks as before.** three.js has replaced the kind of shadows that M4.2 asked for (`PCFSoftShadowMap`) with
+  `PCFShadowMap`, and used that one already. Now it is asked for by its name, so three.js no longer complains.
+- **A room is slow if it draws fewer than 25 pictures in each of five seconds, one after another** (`pace.ts`). 30 are
+  fine, because laptops that save power often draw only that many. Not counted are the first three seconds, a pause, a
+  hidden window, and everything before a gap of a second. So a computer that needs more than a second for one picture
+  gets no suggestion.
+- **"Leave it" counts until Hobha is closed.** It is not one of the choices that are remembered.
+- **Look, quality and movement are in the settings that existed already,** so there is no migration. Settings from before
+  get the defaults. A request that leaves one of them out is refused, so that nothing is changed unnoticed.
+- **All settings are saved together, so the page saves them one after another** (`choices.svelte.ts`). Otherwise two
+  quick choices could undo each other.
+- **If 3D cannot be opened, that is not saved.** It may work the next time, and the user did not choose the flat view.
+- **On the flat view, everyone has a small sign with a word** for what they do. It uses the same rules as the 3D room
+  (`moods.ts`). The signs for tools (Phase 5), and for firing, hit, silenced and eliminated (Phase 6) are ready.
+- **The bubble on the flat view never covers its speaker,** if there is room for both. It may cover a neighbour for a
+  moment, as in the 3D room.
+
+**No new packages.**
+
 ## 2026-12-27: A realistic look comes later (STG-16, M9.5)
 
 **The owner's decision:** the creatures also get a realistic look, close to pictures that the owner made. It is a

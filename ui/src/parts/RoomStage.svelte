@@ -5,6 +5,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { AgentId } from '../generated/AgentId'
+  import type { Movement } from '../generated/Movement'
+  import type { Quality } from '../generated/Quality'
   import { moodAt } from '../stage/moods'
   import type { Person, Stage } from '../stage/stage'
   import type { Talk } from '../talk.svelte'
@@ -14,10 +16,14 @@
     talk: Talk
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
+    /** The room has to be opened again to change it. */
+    quality: Quality
+    movement: Movement
     /** This computer cannot show it. */
     onfail: () => void
+    onslow: () => void
   }
-  let { talk, focus, onfocus, onfail }: Props = $props()
+  let { talk, focus, onfocus, quality, movement, onfail, onslow }: Props = $props()
 
   let canvas: HTMLCanvasElement
   let stage = $state.raw<Stage>()
@@ -26,7 +32,7 @@
   const takesPart = $derived(talk.session?.settings.user_takes_part ?? false)
   /** Changes only if someone else sits there, and not with every word that is said. */
   const people = $derived(JSON.stringify(agents.map(({ id, avatar }): Person => ({ id, avatar }))))
-  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+  const calm = () => movement === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches
   const pick = (id: string) => {
     if (id !== 'user') onfocus(id)
   }
@@ -38,7 +44,7 @@
     void (async () => {
       try {
         const { Stage } = await import('../stage/stage')
-        const opened = await Stage.open(canvas, { onpick: pick, calm })
+        const opened = await Stage.open(canvas, { onpick: pick, calm, quality, onslow: () => onslow() })
         if (gone) opened.dispose()
         else stage = opened
       } catch (error) {
