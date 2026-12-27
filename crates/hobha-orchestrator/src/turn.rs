@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use futures::StreamExt;
-use hobha_context::{Files, Offer, Place, build_prompt, named_sources, room_for_result};
+use hobha_context::{Files, Offer, Place, build_prompt, may_ask, named_sources};
 use hobha_domain::{
     AgentId, Author, CancelReason, EndReason, EventPayload, Seq, SessionStatus, Source, Thinking,
     Thought, WhyNoTools,
@@ -391,7 +391,7 @@ impl Actor {
             Some("The time is up. Answer now.")
         } else if progress.cost_limit_reached() || progress.cost_limit_fails() {
             Some("The limit for costs is reached. Answer now.")
-        } else if room_for_result(budget, turn.used).is_none() {
+        } else if !may_ask(budget, turn.used) {
             Some("There is no room for anything more to read. Answer now.")
         } else {
             None

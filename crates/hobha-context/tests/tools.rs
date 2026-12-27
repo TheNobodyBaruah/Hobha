@@ -319,13 +319,14 @@ fn ctx_04_the_limit_holds_with_tools() {
         table.starts(SAM);
         let mut used = 0;
         for n in 0..8 {
-            let Some(most) = room_for_result(table.budget, used) else {
+            if !may_ask(table.budget, used) {
                 assert!(n >= 2, "a small model can look at least twice");
                 break;
-            };
+            }
+            let most = room_for_result(table.budget, used).unwrap();
             let output = shorten_result(&"Tea leaves are green. ".repeat(20_000), most);
             step(&mut table, n, "", None, &[&output]);
-            used += call_and_result_size(&call("c", 0), &output);
+            used += asking_size(table.budget, "", &[call("c", 0)]) + result_size(&output);
             table.prompt(SAM); // it checks the size
         }
     }
@@ -338,6 +339,59 @@ fn ctx_04_the_limit_holds_with_tools() {
             .push_str("You like tea. ");
     }
     assert!(has_room(&table.setup, SAM, smallest, &[]));
+}
+
+/// An agent that writes a long file, and says a lot before it, is shown the start and the end of both.
+#[test]
+fn ctx_04_the_limit_holds_when_an_agent_writes_long_files() {
+    let file = |n: usize| format!("Start {n}. {}End {n}.", "Tea \"leaves\"\n".repeat(5_000));
+    for tokens_in_all in [4_096, 8_192, 200_000] {
+        let mut table = with_tools();
+        table.budget = Budget::new(None, Window::known(tokens_in_all));
+        for turn in 0..3 {
+            table.starts(SAM);
+            let mut used = 0;
+            for n in 0..8 {
+                if !may_ask(table.budget, used) {
+                    assert!(n >= 1);
+                    break;
+                }
+                let input = json!({ "file": "tea.md", "text": file(n), "more": [1, file(n)] });
+                let said = "I write a file. ".repeat(3_000);
+                table.add(EventPayload::ToolCallRequested {
+                    agent: SAM,
+                    turn: Seq(1),
+                    tool: "find".into(),
+                    input: input.clone(),
+                    id: format!("c{turn}{n}"),
+                    step: n as u32,
+                    said: said.clone(),
+                    too_late: false,
+                });
+                let call = ToolCall {
+                    input,
+                    ..call("c", 0)
+                };
+                used += asking_size(table.budget, &said, &[call]);
+                let most = room_for_result(table.budget, used).unwrap();
+                let output = shorten_result(&"Saved. ".repeat(20_000), most);
+                used += result_size(&output);
+                table.add(EventPayload::ToolCallFinished {
+                    agent: SAM,
+                    call: table.session.last_seq,
+                    output,
+                    failed: false,
+                    refused: false,
+                    sources: Vec::new(),
+                });
+                let prompt = text(&table.prompt(SAM)); // it checks the size
+                assert!(prompt.contains("tea.md") && prompt.contains("only for you"));
+                assert!(prompt.contains(&format!("Start {n}.")), "{tokens_in_all}");
+                assert!(prompt.contains(&format!("End {n}.")), "{tokens_in_all}");
+            }
+            table.says(Author::Agent(SAM), None, "It is saved.");
+        }
+    }
 }
 
 /// If a service says that it was too much, what the tools gave goes, and the agent answers without it.

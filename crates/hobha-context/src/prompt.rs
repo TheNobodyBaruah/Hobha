@@ -92,6 +92,7 @@ pub fn build_prompt(
         session,
         events,
         agent,
+        budget,
         frame.longest(),
         &frame.your_turn,
     );
