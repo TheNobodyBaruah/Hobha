@@ -24,6 +24,11 @@ Newest first. Each entry says what was decided and why.
   never be in its way. Only what stands free has to be hidden at times.
 - **Lamps, candles and screens are bright colours and not real lights.** Real ones would cost speed for every dot, and
   would make the creatures look different in each room.
+- **One moon and one sun** (owner's decision): only one window in Horror shows the moon, and only one in the living room
+  the evening sun.
+- **Two portraits, cut out of flat shapes in code** (`rooms/portraits.ts`), as the owner wished. In the living room hangs the
+  person of the user's figure, as a sunny poster. In Horror hangs a ghostly lady with long hair and glasses, who is made
+  up: the repository is public, so it shows no real person without their consent. No photo is in the repository.
 - **Nothing in the rooms moves.** So nothing has to be drawn during a pause, and "less movement" stays true.
 - **Furniture throws no shadow,** because shadows are drawn only around the table.
 - **The choice is on the Settings page,** and is saved with the others (`room`), so there is no migration. Older settings

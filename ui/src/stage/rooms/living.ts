@@ -3,6 +3,7 @@
 import { CircleGeometry, PlaneGeometry } from 'three'
 import { ball, cone, horn, plate, post, ring, type Point } from '../clay'
 import { bead, type Furniture, type Spot } from '../furniture'
+import { host, PORTRAIT } from './portraits'
 
 const OAK = 0xa9713f
 const DARK_OAK = 0x6e4429
@@ -41,8 +42,8 @@ function picture(spot: Spot, x: number, y: number, wide: number, high: number, p
   spot.shine(paper, [x, y, z + 0.066], [wide, high, 0.02])
 }
 
-/** A window with the evening behind it. `x` is its middle, and `y` its lower edge. */
-function eveningWindow(spot: Spot, x: number, y: number, wide: number, high: number): void {
+/** A window with the evening behind it. `x` is its middle, and `y` its lower edge. Only one of them can see the sun. */
+function eveningWindow(spot: Spot, x: number, y: number, wide: number, high: number, sunny = false): void {
   spot.box(WHITE, [x, y + high / 2, 0.08], [wide + 0.5, high + 0.5, 0.14])
   const bands = [0x6d6aa0, 0xa7749f, 0xdc8580, 0xf5a86a, 0xfccb78]
   for (const [i, colour] of bands.entries()) {
@@ -50,8 +51,10 @@ function eveningWindow(spot: Spot, x: number, y: number, wide: number, high: num
     spot.shine(colour, [x, y + high - part * (i + 0.5), 0.17], [wide, part, 0.01])
   }
   const sun = x + wide * 0.18
-  spot.light(new CircleGeometry(0.72, 40), 0xfde0a0, [sun, y + high * 0.36, 0.18])
-  spot.light(new CircleGeometry(0.52, 40), 0xfff3cf, [sun, y + high * 0.36, 0.184])
+  if (sunny) {
+    spot.light(new CircleGeometry(0.72, 40), 0xfde0a0, [sun, y + high * 0.36, 0.18])
+    spot.light(new CircleGeometry(0.52, 40), 0xfff3cf, [sun, y + high * 0.36, 0.184])
+  }
   // Hills, the nearest last.
   const hills = (colour: number, z: number, steps: [number, number][]) => {
     const line = steps.map(([part, up]): [number, number] => [x - wide / 2 + wide * part, y + high * up])
@@ -98,7 +101,7 @@ function lamp(spot: Spot, high: number): void {
 
 export function livingRoom(room: Furniture): void {
   const back = room.wall('back')
-  eveningWindow(back, 0, 1.75, 6.4, 3.7)
+  eveningWindow(back, 0, 1.75, 6.4, 3.7, true)
   // A low shelf with books below it.
   back.box(DARK_OAK, [0, 0.66, 0.08], [6.6, 1.26, 0.1])
   for (const y of [0.08, 1.24]) back.box(OAK, [0, y, 0.4], [6.7, 0.14, 0.74])
@@ -116,10 +119,8 @@ export function livingRoom(room: Furniture): void {
   for (const [i, colour] of [0x5a6b93, 0xe0a63f, 0xb5483c].entries()) {
     back.shine(colour, [-10.15 + i * 0.3, 3.1 + i * 0.08, 0.17], [0.2, 0.55 + i * 0.16, 0.01])
   }
-  picture(back, 7.6, 3.6, 2.1, 1.5, 0xf4e6cc)
-  for (const [x, y, size, colour] of [[-0.55, 0.1, 0.36, 0x5a6b93], [0.1, -0.12, 0.42, 0xe0a63f], [0.62, 0.2, 0.26, 0xb5483c]] as const) {
-    back.light(new CircleGeometry(size, 28), colour, [7.6 + x, 3.6 + y, 0.17 + size * 0.02])
-  } // prettier-ignore
+  picture(back, 7.4, 3.25, ...PORTRAIT, 0xf4e6cc)
+  host(back, [7.4, 3.25])
 
   // Books up to the top.
   const left = room.wall('left')

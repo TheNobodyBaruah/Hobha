@@ -3,6 +3,7 @@
 import { CircleGeometry, PlaneGeometry, SphereGeometry } from 'three'
 import { ball, cone, diamond, drop, plate, post, ring, type Point } from '../clay'
 import { bead, type Furniture, type Spot } from '../furniture'
+import { ghostLady, PORTRAIT } from './portraits'
 
 const WOOD = 0x54392f
 const OLD_WOOD = 0x3a2a28
@@ -156,15 +157,10 @@ export function horror(room: Furniture): void {
     back.light(new PlaneGeometry(0.2, 0.03), 0x7b3238, at(0, -0.16, 0.05), 1, [0, 0, 0.02])
     back.light(new CircleGeometry(0.07, 16), 0x63b0a0, at(0, -0.5, 0.05))
   })
-  tallWindow(back, -6.4, true)
+  tallWindow(back, -6.4, true) // the only one with the moon, because there is only one
   tallWindow(back, 6.4, false)
   tallWindow(back, 11.2, false)
-  picture(back, [-10.2, 3.5], [1.3, 1.6], 0.16, (at) => {
-    // An empty chair.
-    back.light(new PlaneGeometry(0.1, 0.9), 0x8a7a66, at(-0.24, -0.05, 0.03), 1, [0, 0, 0.16])
-    back.light(new PlaneGeometry(0.55, 0.1), 0x8a7a66, at(0, -0.14, 0.034), 1, [0, 0, 0.16])
-    back.light(new PlaneGeometry(0.1, 0.42), 0x8a7a66, at(0.23, -0.32, 0.03), 1, [0, 0, 0.16])
-  })
+  picture(back, [-10.2, 3.7], PORTRAIT, 0.09, () => ghostLady(back, [-10.2, 3.7], 0.09))
 
   // A clock that stands still at midnight, almost.
   const left = room.wall('left')
@@ -190,7 +186,7 @@ export function horror(room: Furniture): void {
     }
   }
   candle(left, [-2.6, 5.02, 0.42], 0.4)
-  tallWindow(left, 8, true)
+  tallWindow(left, 8, false)
   web(left, [-6.0, 4.85, 0.74], 1.2, -Math.PI / 2)
   picture(left, [0, 3.6], [1.5, 1.9], 0.12, (at) => {
     left.light(new CircleGeometry(0.45, 32), 0x7d8a72, at(0, -0.05, 0.03), [1, 1.15, 1])
@@ -214,7 +210,7 @@ export function horror(room: Furniture): void {
     candle(right, [x, 2.83, 0.3], 0.42)
   }
   tallWindow(right, -7.6, false)
-  tallWindow(right, 7.6, true)
+  tallWindow(right, 7.6, false)
   web(right, [-2.1, 5.35, 0.3], 1.5, -Math.PI / 2)
 
   const front = room.wall('front')
