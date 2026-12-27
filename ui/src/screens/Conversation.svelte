@@ -6,6 +6,7 @@
   import type { Choices } from '../choices.svelte'
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
+  import Question from '../parts/Question.svelte'
   import ReplayBar from '../parts/ReplayBar.svelte'
   import Stage from '../parts/Stage.svelte'
   import Thoughts from '../parts/Thoughts.svelte'
@@ -76,6 +77,11 @@
   </div>
   <!-- The chat shows it as well, but a narrow window may hide the chat. -->
   {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{talk.problem}</p>{/if}
+  {#if half === 'stage' && canChange && !reading && talk.question}
+    <div class="hidden-chat">
+      {#key talk.question.call}<Question {talk} question={talk.question} />{/key}
+    </div>
+  {/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
     <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->

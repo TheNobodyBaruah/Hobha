@@ -6,10 +6,13 @@
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
+  import type { ToolView } from '../generated/ToolView'
   import { lookAgain } from '../files'
   import AgentFields from '../parts/AgentFields.svelte'
   import FileFields from '../parts/FileFields.svelte'
   import LimitFields from '../parts/LimitFields.svelte'
+  import ToolGrid from '../parts/ToolGrid.svelte'
+  import { grantsToKeep } from '../tools'
 
   interface Props {
     api: Api
@@ -23,6 +26,7 @@
 
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
+  let tools = $state<ToolView[]>([])
   let problem = $state('')
   let termsKept = $state(false)
   let previews = $state<PromptPreview[] | null>(null)
@@ -37,9 +41,9 @@
 
   async function load() {
     try {
-      const both = await Promise.all([api.providers(), api.agents()])
-      ;[providers, saved] = both
-      fixProviders(draft, both[0])
+      const all = await Promise.all([api.providers(), api.agents(), api.tools()])
+      ;[providers, saved, tools] = all
+      fixProviders(draft, all[0])
     } catch (error) {
       problem = explain(error)
     }
@@ -63,9 +67,9 @@
   }
 
   async function keep(place: number) {
-    const { form, ...agent } = draft.agents[place]!
+    const { form, grants, ...agent } = draft.agents[place]!
     await attempt(async () => {
-      await api.addAgent(agent)
+      await api.addAgent({ ...agent, grants: grantsToKeep(grants, tools) })
       saved = await api.agents()
       justSaved.push(form)
     })
@@ -88,14 +92,14 @@
   const preview = () =>
     attempt(async () => {
       previews = null
-      const request = toRequest(draft, new Date())
+      const request = toRequest(draft, new Date(), tools)
       if (typeof request === 'string') problem = request
       else previews = await api.previewPrompts(request)
     })
 
   const start = () =>
     attempt(async () => {
-      const setup = toRequest(draft, new Date())
+      const setup = toRequest(draft, new Date(), tools)
       if (typeof setup === 'string') {
         problem = setup
         return
@@ -196,6 +200,26 @@
   {/if}
 
   <FileFields {api} files={draft.files} />
+
+  {#if tools.length > 0}
+    <section class="card" aria-label="Tools">
+      <h2>Tools</h2>
+      <p class="soft">
+        What each agent may use while it answers. An agent is not told about a tool that is denied. You can change this at
+        any time.
+        {#if draft.files.length === 0}“Read files” is of use only if you add files.{/if}
+      </p>
+      <ToolGrid
+        rows={draft.agents.map(({ form, name, grants }, place) => ({ id: form, name: name.trim() || `Agent ${place + 1}`, grants }))}
+        {tools}
+        missing={(tool) => tool.usual}
+        onset={(row, tool, mode) => {
+          const agent = draft.agents.find((agent) => agent.form === row.id)
+          if (agent) agent.grants[tool] = mode
+        }}
+      />
+    </section>
+  {/if}
 
   <section class="card">
     <fieldset>

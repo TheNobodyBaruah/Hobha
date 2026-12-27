@@ -8,6 +8,8 @@ import type { ProviderView } from './generated/ProviderView'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { Settings } from './generated/Settings'
 import type { TimeLimit } from './generated/TimeLimit'
+import type { ToolView } from './generated/ToolView'
+import { allGrants } from './tools'
 
 export const MOST_AGENTS = 10
 /** How many tokens an agent may read in one turn (CTX-04). */
@@ -140,8 +142,9 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     model: last?.model ?? '',
     thinking: 'default' as const,
     reads_at_most: null,
+    grants: {},
   }
-  const { name, system_prompt, provider, model, thinking, reads_at_most, avatar } = saved ?? blank
+  const { name, system_prompt, provider, model, thinking, reads_at_most, grants, avatar } = saved ?? blank
   draft.agents.push({
     form: ++forms,
     name,
@@ -150,6 +153,7 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     model,
     thinking,
     reads_at_most,
+    grants: { ...grants }, // a copy, or changing it here would change the saved agent on the screen
     avatar: free.includes(avatar) ? avatar : free[0]!, // AGT-03
   })
 }
@@ -239,7 +243,7 @@ export function toForm(settings: Settings): Limits {
 }
 
 /** What to send to Hobha, or what the user still has to fill in. Hobha itself checks everything else. */
-export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
+export function toRequest(draft: Draft, now: Date, tools: ToolView[] = []): NewSessionRequest | string {
   if (draft.topic.trim() === '') return 'Write a topic first.'
   for (const [place, agent] of draft.agents.entries()) {
     const who = agent.name.trim() || `Agent ${place + 1}`
@@ -265,7 +269,11 @@ export function toRequest(draft: Draft, now: Date): NewSessionRequest | string {
       thinking_off_all: draft.thinkingOffAll,
       ...limits,
     },
-    agents: draft.agents.map(({ form: _, ...agent }) => ({ role: 'speaker', ...agent })),
+    agents: draft.agents.map(({ form: _, grants, ...agent }) => ({
+      role: 'speaker',
+      ...agent,
+      grants: allGrants(grants, tools),
+    })),
     documents: ids(draft.files),
   }
 }

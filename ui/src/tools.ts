@@ -1,0 +1,83 @@
+// What agents may do with tools (PRD section 7.5), in words.
+
+import type { DecidedBy } from './generated/DecidedBy'
+import type { GrantMode } from './generated/GrantMode'
+import type { ToolView } from './generated/ToolView'
+import type { WhyNoTools } from './generated/WhyNoTools'
+import type { JsonValue } from './generated/serde_json/JsonValue'
+
+/** The mode of each tool, by its name. */
+export type Grants = Record<string, GrantMode>
+
+/** A tool that is not in here is shown with its own name. */
+const WORDS: Record<string, { name: string; does: string }> = {
+  read_document: { name: 'Read files', does: 'Looks up pages and searches in the files of the conversation.' },
+}
+export const toolName = (tool: string): string => WORDS[tool]?.name ?? tool
+export const toolDoes = (tool: string): string => WORDS[tool]?.does ?? ''
+
+export const MODES: Record<GrantMode, string> = { allow: 'Allow', ask: 'Ask me first', deny: 'Deny' }
+
+/** What a new agent may do. Nothing is chosen yet for a tool that is not in its grants. */
+export const modeOf = (grants: Grants, tool: ToolView): GrantMode => grants[tool.name] ?? tool.usual
+
+/** What to send for a new conversation. There, a tool without a grant is denied. */
+export const allGrants = (grants: Grants, tools: ToolView[]): Grants =>
+  Object.fromEntries(tools.map((tool) => [tool.name, modeOf(grants, tool)]))
+
+/** What is kept with a saved agent. A dangerous tool is allowed anew in each conversation (TOOL-03). */
+export const grantsToKeep = (grants: Grants, tools: ToolView[]): Grants =>
+  Object.fromEntries(
+    tools.filter((tool) => !tool.dangerous && grants[tool.name]).map((tool) => [tool.name, grants[tool.name]!]),
+  )
+
+export function grantChanged(agent: string, tool: string, mode: GrantMode): string {
+  const what = `“${toolName(tool)}”`
+  if (mode === 'allow') return `${agent} may now use ${what}.`
+  if (mode === 'ask') return `You are now asked before ${agent} uses ${what}.`
+  return `${agent} may not use ${what} any more.`
+}
+
+export const withoutTools = (agent: string, why: WhyNoTools): string =>
+  why === 'model_cannot'
+    ? `The model of ${agent} cannot use tools, so ${agent} takes part without them.`
+    : `${agent} reads too little at once to use tools, and takes part without them.`
+
+/** Every part of what a tool is asked for, one in each line. The user decides about it, so nothing is left out. */
+export function inputWords(input: JsonValue): string {
+  const words = (value: JsonValue | undefined) => (typeof value === 'string' ? value : JSON.stringify(value))
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return words(input) ?? ''
+  return Object.entries(input)
+    .map(([name, value]) => `${name}: ${words(value)}`)
+    .join('\n')
+}
+
+/** How a call went. */
+export interface Call {
+  agent: string
+  tool: string
+  input: string
+  is: 'running' | 'asking' | 'done' | 'failed' | 'refused' | 'stopped'
+  /** Who allowed it, if somebody was asked. */
+  by: DecidedBy | null
+  output: string
+}
+
+export function callState({ is, by, output }: Call): string {
+  switch (is) {
+    case 'running':
+      return by === 'user' ? 'You allowed it. Working…' : 'Working…'
+    case 'asking':
+      return 'Waiting for your answer.'
+    case 'done':
+      return by === 'user' ? 'Done. You allowed it.' : 'Done.'
+    case 'failed':
+      return 'It did not work.'
+    case 'refused':
+      if (by === 'user') return 'You refused it.'
+      if (by === 'no_answer') return 'Refused, because you did not answer in time.'
+      return `Refused: ${output}`
+    case 'stopped':
+      return 'Stopped.'
+  }
+}

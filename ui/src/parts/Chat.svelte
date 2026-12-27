@@ -16,7 +16,9 @@
   import { Follow } from '../follow.svelte'
   import type { Source } from '../generated/Source'
   import type { Talk } from '../talk.svelte'
+  import { callState, toolName, type Call } from '../tools'
   import Creature from './Creature.svelte'
+  import Question from './Question.svelte'
 
   interface Props {
     talk: Talk
@@ -38,7 +40,7 @@
 
   // Follows the newest words, unless the user has scrolled up to read.
   $effect(() => {
-    void [talk.lines.length, talk.turn?.text, talk.later.length]
+    void [talk.lines.length, talk.turn?.text, talk.later.length, talk.question]
     follow.keepUp()
   })
   // Begins at the message that the search has found.
@@ -114,12 +116,28 @@
   </li>
 {/snippet}
 
+{#snippet tool(call: Call, said: string)}
+  <li class="small soft">
+    {#if said}<p>{talk.name({ agent: call.agent })}: “{said}”</p>{/if}
+    {talk.name({ agent: call.agent })} uses “{toolName(call.tool)}”. {callState(call)}
+    {#if call.input || call.output}
+      <details>
+        <summary>Show more</summary>
+        {#if call.input}<p>{call.input}</p>{/if}
+        {#if call.output && call.is !== 'refused'}<p class="output">{call.output}</p>{/if}
+      </details>
+    {/if}
+  </li>
+{/snippet}
+
 <section class="chat" aria-label="Chat">
   <div class="list" role="log" aria-label="Messages" bind:this={list} {@attach follow.on}>
     <ol>
       {#each talk.lines as line (line.seq)}
         {#if line.author}
           {@render message(line.author, line.text, line)}
+        {:else if line.call}
+          {@render tool(line.call, line.text)}
         {:else}
           <li class="small soft">
             {line.text}
@@ -130,9 +148,9 @@
         {#if !talk.turn}<li class="small soft">Nobody has spoken yet.</li>{/if}
       {/each}
       {#if talk.turn}
-        {const { agent, text, missed, trouble } = $derived(talk.turn)}
+        {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
         {@render message({ agent }, missed ? `… ${text}` : text, {
-          state: trouble || (text || missed ? '' : 'thinking…'),
+          state: trouble || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
         })}
       {/if}
       {#each talk.later as { text, to }, n (n)}
@@ -143,6 +161,9 @@
   {#if !follow.atEnd}<button class="newest" onclick={() => follow.toEnd()}>Newest messages ↓</button>{/if}
 
   <div class="below">
+    {#if open && talk.question}
+      {#key talk.question.call}<Question {talk} question={talk.question} />{/key}
+    {/if}
     {#if picks}
       <div class="row" role="group" aria-label="Who speaks next?">
         <span class="soft">Next:</span>
@@ -275,6 +296,12 @@
   details p {
     text-align: left;
     white-space: pre-wrap;
+  }
+
+  .output {
+    margin-top: 0.5rem;
+    padding-left: 0.6rem;
+    border-left: 3px solid var(--line);
   }
 
   .face {

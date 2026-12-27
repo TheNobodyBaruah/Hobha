@@ -17,6 +17,7 @@ test('stg-05 the mood of an agent follows from its state and from the turn', () 
   expect(moodOf(sam, null)).toBe('idle')
   expect(moodOf(sam, { agent: 'sam', text: '' })).toBe('thinking')
   expect(moodOf(sam, { agent: 'sam', text: 'Tea' })).toBe('speaking')
+  expect(moodOf(sam, { agent: 'sam', text: '', tool: 'read_document' })).toBe('tool')
   expect(moodOf(sam, { agent: 'riya', text: 'Tea' })).toBe('listening')
   expect(moodOf(sam, { agent: 'riya', text: '' })).toBe('idle') // there is nothing to hear yet
   expect(moodOf({ id: 'sam', state: 'silenced' }, { agent: 'riya', text: 'Tea' })).toBe('silenced')
