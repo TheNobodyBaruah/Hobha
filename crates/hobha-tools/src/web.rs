@@ -427,7 +427,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// In the tests, only this one counts as public. The computer has the other ones that begin with 127 too.
+    /// In the tests, only this one counts as public. Linux and Windows have the other ones that begin with 127 too.
     fn only_one(ip: IpAddr) -> bool {
         ip == IpAddr::from([127, 0, 0, 1])
     }
@@ -512,8 +512,16 @@ pub(crate) mod tests {
     /// Each hop is checked, and nothing is even connected to.
     #[tokio::test]
     async fn sec_04_redirects_to_private_addresses_are_refused() {
-        let secret = TcpListener::bind("127.0.0.2:0").await.unwrap();
-        let port = secret.local_addr().unwrap().port();
+        // A Mac has only the first address that begins with 127. There, trying to connect would end with
+        // `Unreachable` and not with `Blocked`, so the test notices it as well.
+        let secret = if cfg!(target_os = "macos") {
+            None
+        } else {
+            Some(TcpListener::bind("127.0.0.2:0").await.unwrap())
+        };
+        let port = secret
+            .as_ref()
+            .map_or(8080, |secret| secret.local_addr().unwrap().port());
         for target in [
             format!("http://127.0.0.2:{port}/"),
             format!("//127.0.0.2:{port}/"),
@@ -535,8 +543,10 @@ pub(crate) mod tests {
                 assert_eq!(web.get(&target).await, Err(WebError::Blocked), "{target}");
             }
         }
-        let nobody = timeout(Duration::from_millis(50), secret.accept()).await;
-        assert!(nobody.is_err(), "somebody connected");
+        if let Some(secret) = secret {
+            let nobody = timeout(Duration::from_millis(50), secret.accept()).await;
+            assert!(nobody.is_err(), "somebody connected");
+        }
     }
 
     #[tokio::test]
