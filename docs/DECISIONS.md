@@ -18,8 +18,8 @@ Newest first. Each entry says what was decided and why.
 
 - **A theme is one description** (`theme.ts`): the colours, the light, and a function that puts the furniture into the room
   (`rooms/`). Seats, the shape of the table and the limits of the camera are not part of it.
-- **Everything is simple shapes in code,** joined into 20 to 30 pieces for each room. There are no new packages, files or
-  pictures, so the content security policy stays as strict as it is.
+- **Everything is simple shapes in code,** joined into 20 to 30 pieces for each room. There are no new packages. The
+  only picture file is the drawing below. It comes with the app, so the content security policy stays as strict as it is.
 - **What hangs on a wall is at most 0.8 m deep.** The camera always stays that far away from the walls, so these things can
   never be in its way. Only what stands free has to be hidden at times.
 - **Lamps, candles and screens are bright colours and not real lights.** Real ones would cost speed for every dot, and
