@@ -23,6 +23,10 @@ Newest first. Each entry says what was decided and why.
   can crash the library that reads it or keep it busy forever; there is a test for each. The process gets the file and
   its kind, never its name. It has two minutes and 1 GB of memory, because
   a small file can unpack into many gigabytes. There is only one at a time.
+- **Two repairs for PDF files,** in `pdf.rs`. `pdf-extract` misreads the widths of letters in files from browsers and
+  Word, and made "Str aße" of "Straße". And a PDF keeps some Hindi and Assamese vowels where they are drawn, before
+  their letter. In the middle of a word this cannot always be known, and a few joined letters are missing in the file
+  itself. The same text as DOCX, HTML or text is read without a mistake.
 - **Pieces have at most 1200 bytes and repeat up to 200 of the one before.** They never go over the end of a page, so
   that a piece can say its page number (CTX-05).
 - **Two searches, one ranking** (CTX-02). In the search for words, a word counts more if few pieces have it. Postgres's

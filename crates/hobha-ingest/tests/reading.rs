@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{bytes, docx, pdf, zipped};
+use common::{bytes, docx, pdf, pdf_with_ranges, zipped};
 use hobha_ingest::{Format, MOST_TEXT, Page, Unreadable, read};
 use lopdf::Object;
 use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
@@ -43,6 +43,28 @@ fn conv_03_a_pdf_is_read_page_by_page() {
     let file = bytes(pdf(&["The first page.", "", "The third page."]));
     let expected = [page(1, "The first page."), page(3, "The third page.")];
     assert_eq!(read(Format::Pdf, &file).unwrap(), expected);
+}
+
+#[test]
+fn conv_03_words_in_a_pdf_are_not_torn_apart() {
+    let file = bytes(pdf_with_ranges("Die Straße nach Toronto"));
+    let expected = [page(1, "Die Straße nach Toronto")];
+    assert_eq!(read(Format::Pdf, &file).unwrap(), expected);
+}
+
+#[test]
+fn conv_03_hindi_and_assamese_signs_go_behind_their_letter() {
+    // Some vowels are drawn before the letter that they are spoken after, and a PDF keeps what was drawn.
+    for (drawn, meant) in [
+        ("\u{93f}कराया", "किराया"),
+        ("\u{9bf}দনত থা\u{9c7}ক", "দিনত থাকে"),
+        ("\u{93f}स्थर", "स्थिर"),
+        ("किराया", "किराया"),
+        ("a \u{93f}", "a \u{93f}"),
+    ] {
+        let file = bytes(pdf_with_ranges(drawn));
+        assert_eq!(read(Format::Pdf, &file).unwrap(), [page(1, meant)]);
+    }
 }
 
 #[test]
