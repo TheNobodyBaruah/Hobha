@@ -13,6 +13,7 @@
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'
   import type { Author } from '../generated/Author'
+  import { Follow } from '../follow.svelte'
   import type { Talk } from '../talk.svelte'
   import Creature from './Creature.svelte'
 
@@ -27,7 +28,7 @@
   let { talk, focus, onfocus, reading }: Props = $props()
 
   let list = $state<HTMLElement>()
-  let atEnd = $state(true)
+  const follow = new Follow()
 
   const session = $derived(talk.session)
   const open = $derived(!reading && !talk.replay && (session?.status === 'running' || session?.status === 'paused'))
@@ -37,7 +38,7 @@
   // Follows the newest words, unless the user has scrolled up to read.
   $effect(() => {
     void [talk.lines.length, talk.turn?.text, talk.later.length]
-    if (list && atEnd) list.scrollTop = list.scrollHeight
+    follow.keepUp()
   })
   // Begins at the message that the search has found.
   // svelte-ignore state_referenced_locally
@@ -45,20 +46,13 @@
   $effect(() => {
     if (!list || !talk.complete || talk.startAt === null) return
     talk.startAt = null // only once, not at every look at this screen
-    atEnd = false
+    follow.atEnd = false
     list.querySelector(`[data-seq="${found}"]`)?.scrollIntoView?.({ block: 'center' })
   })
   // A replay fills the chat from the beginning, wherever the user was reading.
   $effect(() => {
-    if (talk.replay) atEnd = true
+    if (talk.replay) follow.atEnd = true
   })
-  const scrolled = () => {
-    if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
-  }
-  const toEnd = () => {
-    atEnd = true
-    if (list) list.scrollTop = list.scrollHeight
-  }
 
   /** Shows the newest message of an agent (UI-05). */
   export function jumpTo(agent: AgentId) {
@@ -72,7 +66,7 @@
 
   function send(event: Event) {
     event.preventDefault()
-    toEnd()
+    follow.toEnd()
     void talk.say()
   }
   function key(event: KeyboardEvent) {
@@ -113,7 +107,7 @@
 {/snippet}
 
 <section class="chat" aria-label="Chat">
-  <div class="list" role="log" aria-label="Messages" bind:this={list} onscroll={scrolled}>
+  <div class="list" role="log" aria-label="Messages" bind:this={list} {@attach follow.on}>
     <ol>
       {#each talk.lines as line (line.seq)}
         {#if line.author}
@@ -135,7 +129,7 @@
       {/each}
     </ol>
   </div>
-  {#if !atEnd}<button class="newest" onclick={toEnd}>Newest messages ↓</button>{/if}
+  {#if !follow.atEnd}<button class="newest" onclick={() => follow.toEnd()}>Newest messages ↓</button>{/if}
 
   <div class="below">
     {#if picks}
