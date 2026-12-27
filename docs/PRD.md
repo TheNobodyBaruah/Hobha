@@ -391,9 +391,10 @@ What each provider allows (check again when building the adapter):
 - STG-10 (P1) **Themes** for the room around the table: a living room, sci-fi and horror, beside the simple room. One choice for the whole app, which can be changed at any time and is remembered. The seats and the limits of the camera are the same in all of them, and every creature must be easy to see in each (owner's decision).
 - STG-11 (P0) **Proportions.** Small mascot creatures about 2.5 heads tall: big expressive head, round belly, stubby paws.
 - STG-12 (P0) **Three colours per creature:** one bold main colour, one soft neutral (belly or muzzle) and one bright accent (glow, gem or cheek dots). Colour is never the only cue. Several main colours look alike to people with colour blindness (Emberling and Pebblepuff, Dewdrop and Wispling, Petalmoth and Clankcub), so each head must be recognisable as a plain black shape at 40 pixels, and names are always shown.
-- STG-13 (P0) **Toon shading.** `MeshToonMaterial` with a 3-step `gradientMap` (nearest-neighbour filtering), plus a thin dark outline. Three.js ships `OutlineEffect` for this; it needs `WebGLRenderer` and draws each mesh a second time, so measure it in spike S2 and turn it off on Low quality. glTF files do not carry toon materials: the loader assigns them by material name.
+- STG-13 (P0) **Toon shading.** `MeshToonMaterial` with a 3-step `gradientMap` (nearest-neighbour filtering), plus a thin dark outline. Three.js ships `OutlineEffect` for this; it needs `WebGLRenderer` and draws each mesh a second time, so measure it in spike S2 and turn it off on Low quality. glTF files do not carry toon materials: the loader assigns them by material name. This is the drawn look; STG-16 adds a second one.
 - STG-14 (P0) **Swappable faces.** Eyes and mouth are flat textures on the face, picked from a shared layout so any creature can show any expression. Eyes and mouth change separately; the mouth has closed, half-open and open shapes and follows loudness (VOI-03).
 - STG-15 (P0) **Original designs only.** Do not use names, reference images, models or textures from any existing game, show or brand, in the files or in prompts to image or 3D tools. The owner compares each finished creature with well-known characters before approving it.
+- STG-16 (P1) **Realistic look,** beside the drawn one: soft fur, wet skin, stone, ice, metal and glossy eyes, close to the owner's pictures. It is a good game character and not a photo. The same ten creatures and the user, with the same states, seats and names. Eyes and mouth still show every expression of STG-14. The drawn look stays as a choice for slower computers, and STG-07 holds for both. The owner decides at M9.5 which look a new installation starts with (owner's decision).
 
 **The cast.** All ten share one two-legged seated skeleton, so body animations are made once. Ears, tails, wings and similar parts use a few extra bones per creature with their own small looping movement.
 
@@ -949,6 +950,12 @@ Each phase ends with something the owner can run.
 
 **Done when** 6 agents sharing one key run in overlap mode with no visible rate-limit error, and a user message or Stop interrupts all of them.
 
+### Before Phase 10: The realistic look
+
+- M9.5 Realistic creatures (STG-16). First one creature, moving in the real room, with its speed measured also while Hobha records. Compare building it in Blender with having a tool make a model from a picture; cost, licence and what happens to uploaded pictures are checked first, and the owner agrees before anything is uploaded. The owner approves this one before the others and the user's figure are made.
+
+**Done when** the user can switch between the drawn and the realistic look, a 10-agent conversation meets STG-07 in both, and the owner has compared every new design with well-known characters (STG-15).
+
 ### Phase 10: Release
 
 - M10.1 Installers for the main OSs, signed where possible; updates.
@@ -982,7 +989,7 @@ Each phase ends with something the owner can run.
 | R9 | Agents all start agreeing | Opening round, mixed models, private thoughts, distinct prompts |
 | R10 | Ten polished characters take a long time | Shared skeleton and face system, toon look, placeholders first, approve two before making eight |
 | R11 | Scope | Phases are ordered so that stopping after any of them leaves a usable app from Phase 2 on |
-| R12 | A creature ends up looking like a well-known character, which could lead to a claim on a public stream | STG-15, check at M4.4 and M4.5, redesign before release |
+| R12 | A creature ends up looking like a well-known character, which could lead to a claim on a public stream | STG-15, check at M4.4, M4.5 and M9.5, redesign before release |
 
 ---
 
@@ -1034,7 +1041,7 @@ that is unclear or that you disagree with. Wait for my reply.
 | Not only debates; the user sets the terms | CONV-01, CONV-02 |
 | Documents and resources | CONV-03, CTX-01 to CTX-05 |
 | Up to 10 agents | CONV-04, schema |
-| 10 unique avatars matched to agents | AGT-03, STG-11 to STG-15, the cast in section 7.8 |
+| 10 unique avatars matched to agents | AGT-03, STG-11 to STG-16, the cast in section 7.8 |
 | Shared tool list; add tools and MCP servers | TOOL-01, TOOL-07, TOOL-08 |
 | Different tools for different agents | TOOL-02, `tool_02_owner_example` |
 | `write` and `bash` off by default | TOOL-03, TOOL-05, TOOL-06 |

@@ -2,6 +2,19 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: A realistic look comes later (STG-16, M9.5)
+
+**The owner's decision:** the creatures also get a realistic look, close to pictures that the owner made. It is a
+milestone of its own, after Phase 9 and before the release.
+
+- **Why later:** nothing in Phases 5 to 9 needs it. The movements are separate from the models, so most of them can be
+  used again. Faces, the movement of the mouth and the light in the room will need new work.
+- **Why after recording (Phase 8):** speed is the main risk, and it can then be measured while Hobha records.
+- **What a trial on 2026-12-26 showed,** outside the project: fur, metal and stone are possible with the models of today.
+  Fur took about 19 times as much drawing for each creature. Its speed was not measured.
+- **The drawn look stays** as a choice for slower computers.
+- **The owner's pictures are not in the repository.** Nothing is uploaded to a service before the owner agrees.
+
 ## 2026-12-26: All creatures and the user finished (M4.5)
 
 **The owner's decisions**
