@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::*;
+use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_server::*;
 use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError};
-use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook};
+use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -136,7 +137,20 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
         secrets: Arc::new(Notebook::default()),
         clock: Arc::new(SystemClock),
         connect,
+        documents: Arc::new(MemoryStore::default()),
+        reader: Arc::new(ReadsHere),
+        model: Arc::new(PretendModel::default()),
         allowed_origins: vec![WINDOW.into()],
+    }
+}
+
+/// Without the separate process that the app uses.
+pub struct ReadsHere;
+
+#[async_trait::async_trait]
+impl ReadFile for ReadsHere {
+    async fn read(&self, name: &str, bytes: Vec<u8>) -> Result<Vec<Page>, Unreadable> {
+        read(Format::of(name)?, &bytes)
     }
 }
 
@@ -154,7 +168,7 @@ pub fn new_session(names: &[&str]) -> Value {
         user_takes_part: true,
         ..Settings::default()
     };
-    json!({ "topic": "Tea?", "terms": "", "user_name": null, "settings": settings,
+    json!({ "topic": "Tea?", "terms": "", "user_name": null, "settings": settings, "documents": [],
         "agents": agents.collect::<Vec<_>>() })
 }
 

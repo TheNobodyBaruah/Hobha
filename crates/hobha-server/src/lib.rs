@@ -5,6 +5,7 @@
 //! (SEC-02).
 
 mod api;
+mod documents;
 mod export;
 mod guard;
 mod models;
@@ -18,9 +19,11 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hobha_context::SearchModel;
 use hobha_domain::SessionId;
+use hobha_ingest::ReadFile;
 use hobha_orchestrator::{Clock, Connect, recover};
-use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
+use hobha_store::{Documents, EventStore, SavedItems, Secrets, StoreError};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -31,9 +34,10 @@ pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewAgentRequest,
-    NewSessionRequest, PickRequest, PromptPreview, ProviderRequest, ProviderView,
-    SavedAgentRequest, SayRequest, SessionView, ThinkingSupport, ThinkingView, Update,
+    AgentView, AppChoices, DocumentView, FoundMessage, FoundPiece, LibraryEntry, LibraryPage,
+    NewAgentRequest, NewSessionRequest, PickRequest, PromptPreview, ProviderRequest, ProviderView,
+    SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView, SessionView,
+    ThinkingSupport, ThinkingView, Update,
 };
 
 use guard::Guard;
@@ -49,6 +53,11 @@ pub struct Options {
     pub secrets: Arc<dyn Secrets>,
     pub clock: Arc<dyn Clock>,
     pub connect: Arc<dyn Connect>,
+    pub documents: Arc<dyn Documents>,
+    /// Turns files into text.
+    pub reader: Arc<dyn ReadFile>,
+    /// Finds pieces of documents by their meaning.
+    pub model: Arc<dyn SearchModel>,
     /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
     pub allowed_origins: Vec<String>,
 }
@@ -72,15 +81,18 @@ pub struct Server {
 }
 
 impl Server {
-    /// Pauses whatever a crash left running, and then listens on a free port.
+    /// Pauses whatever a crash left running, forgets files that no conversation uses, and then listens on a
+    /// free port.
     pub async fn start(options: Options) -> Result<Server, StartError> {
         let token = Token::random()?;
         recover(options.store.clone(), options.clock.clone()).await?;
+        options.documents.drop_unused_documents().await?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let host = listener.local_addr()?.to_string();
         let (closing, is_closing) = watch::channel(false);
         let guard = Guard::new(token.clone(), host.clone(), options.allowed_origins.clone());
         let rooms = Arc::new(Rooms::new(options, is_closing.clone()));
+        tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
         let app = api::router(rooms.clone(), Arc::new(guard));
         let task = tokio::spawn(async move {

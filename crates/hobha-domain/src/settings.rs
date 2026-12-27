@@ -140,6 +140,7 @@ pub enum SetupRefused {
     UsersLabel,
     /// AGT-03.
     SameAvatar,
+    TooManyDocuments,
 }
 
 impl fmt::Display for SetupRefused {
@@ -158,6 +159,7 @@ impl fmt::Display for SetupRefused {
             SetupRefused::SameName => "Two of you have the same name.",
             SetupRefused::UsersLabel => "An agent cannot be called \"the user\".",
             SetupRefused::SameAvatar => "An avatar can only be used once.",
+            SetupRefused::TooManyDocuments => "A conversation can have at most 20 files.",
         })
     }
 }

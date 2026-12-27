@@ -32,6 +32,7 @@ pub fn draft(speakers: usize) -> NewSession {
         user_name: None,
         settings: Settings::default(),
         agents: agents.collect(),
+        documents: Vec::new(),
         at: time(0),
     }
 }

@@ -107,6 +107,7 @@ beforeEach(() => {
     'GET /api/settings': () => chosen(),
     'GET /api/providers': () => [nvidia],
     'GET /api/agents': () => [],
+    'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
     'GET /api/sessions?state=running': () => library(),
     'GET /api/sessions?state=ending': () => library(),
     'GET /api/sessions?state=paused': () => library(),
@@ -114,7 +115,7 @@ beforeEach(() => {
   vi.mocked(connect).mockReset().mockResolvedValue(connection)
   vi.stubGlobal('fetch', async (address: string, { method, body, headers }: any) => {
     const what = `${method} ${address.replace(connection.address, '')}`
-    asked.push({ what, body: body && JSON.parse(body), headers })
+    asked.push({ what, body: typeof body === 'string' ? JSON.parse(body) : body, headers })
     const answer = await answers[what]?.(asked.at(-1)!.body)
     if (answer instanceof Response) return answer
     return answer === undefined ? new Response(null, { status: 204 }) : Response.json(answer)
@@ -319,6 +320,110 @@ test('u1 a conversation is set up, started, watched and stopped', async () => {
   // After the connection was lost, it goes on after the last event it has seen.
   await vi.waitFor(() => expect(times('GET /api/sessions/s1/events?after=3')).toBe(1), 3000)
   await see('Ended')
+})
+
+/** Chooses files in the window's own dialog. */
+function chooseFiles(...files: File[]) {
+  const field = document.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.defineProperty(field, 'files', { value: files, configurable: true })
+  Object.defineProperty(field, 'value', { value: '', writable: true, configurable: true })
+  field.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+}
+const file = (id: string, more = {}) => ({ id, name: `${id}.txt`, pieces: 4, read: 0, ...more })
+/** The same signs as in a real address. */
+const adding = (name: string) => `POST /api/documents?${new URLSearchParams({ name })}`
+
+test('conv-03 files are read, shown, removed and sent along with the setup', async () => {
+  let finish!: (answer: unknown) => void
+  answers[adding('tea & more.txt')] = () => new Promise((resolve) => (finish = resolve))
+  answers[adding('scan.pdf')] = () => refuse('unreadable', 'This file has no text.')
+  answers[adding('copy.txt')] = () => file('d1')
+  answers['GET /api/documents/d1'] = () => file('d1')
+  answers['POST /api/sessions'] = () => refuse('unknown_document', 'One of the files is not in Hobha any more.')
+  await fillIn()
+  chooseFiles(new File(['Tea'], 'tea & more.txt'), new File(['x'], 'scan.pdf'), new File(['Tea'], 'copy.txt'))
+  await see('tea & more.txt Hobha is reading it')
+  press('Start')
+  await see('still reading your files')
+
+  // It goes on while the user looks at something else.
+  press('Settings')
+  finish(file('d1', { name: 'tea & more.txt' }))
+  await vi.waitFor(() => expect(times(adding('copy.txt'))).toBe(1))
+  press('New conversation')
+  await see('tea & more.txt Ready')
+  await see('scan.pdf This file has no text.')
+  await see('copy.txt This file is in the list already.')
+  await see('Files (1 of 20)')
+  press('Start')
+  await see('One of your files cannot be used')
+  press('Remove scan.pdf')
+  press('Remove copy.txt')
+  expect(asked.some((one) => one.what.startsWith('DELETE'))).toBe(false) // the first one still needs it
+
+  answers['GET /api/documents/d1'] = () => Response.json({ reason: 'not_found', message: '', agent: null }, { status: 404 })
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('button.main')!.disabled).toBe(false))
+  press('Start')
+  await see('Hobha has forgotten this file')
+  expect(asked.find((one) => one.what === 'POST /api/sessions')!.body.documents).toEqual(['d1'])
+  const sent = asked.find((one) => one.what === adding('scan.pdf'))!
+  expect(sent.headers).toMatchObject({ Authorization: 'Bearer secret-token', 'Content-Type': 'application/octet-stream' })
+})
+
+test('conv-03 too many and too large files are not even sent', async () => {
+  await fillIn()
+  const large = new File([], 'large.pdf')
+  Object.defineProperty(large, 'size', { value: 50 * 1024 * 1024 + 1 })
+  const many = Array.from({ length: 21 }, (_, n) => {
+    answers[adding(`${n}.txt`)] = () => file(`d${n}`)
+    answers[`GET /api/documents/d${n}`] = () => file(`d${n}`)
+    return new File(['x'], `${n}.txt`)
+  })
+  chooseFiles(large, ...many)
+  await see('large.pdf This file is larger than 50 MB.')
+  await see('20.txt A conversation can have at most 20 files.')
+  await see('19.txt Ready')
+  expect(times(adding('large.pdf')) + times(adding('20.txt'))).toBe(0)
+  answers['DELETE /api/documents/d3'] = () => undefined
+  press('Remove 3.txt')
+  await vi.waitFor(() => expect(times('DELETE /api/documents/d3')).toBe(1))
+  await see('Files (19 of 20)')
+})
+
+test('ctx-02 the search model is downloaded only when the user agrees, and results are plain text', async () => {
+  answers[adding('tea.txt')] = () => file('d1')
+  answers['GET /api/documents/d1'] = () => file('d1')
+  let by_meaning = false
+  const piece = { document: 'd1', name: 'tea.txt', page: 3, text: '<img src=x> Assam' }
+  answers['POST /api/documents/search'] = () => ({ pieces: by_meaning ? [piece] : [], by_meaning })
+  await fillIn()
+  expect(shown()).not.toContain('huggingface.co')
+  chooseFiles(new File(['x'], 'tea.txt'))
+  await see('135 MB from huggingface.co')
+  type('Search in these files', 'chai')
+  press('Search')
+  await see('Nothing was found. This looked only for the same words.')
+  expect(times('POST /api/search-model')).toBe(0)
+
+  const model = { is_here: false, size: 135_000_000, so_far: 27_000_000 as number | null, problem: null as string | null }
+  answers['GET /api/search-model'] = () => model
+  press('Download it')
+  await see('Downloading the search model: 27 of 135 MB')
+  expect(times('POST /api/search-model')).toBe(1)
+  Object.assign(model, { is_here: true, so_far: null })
+  answers['GET /api/documents/d1'] = () => file('d1', { read: 1 })
+  await vi.waitFor(() => expect(shown()).toContain('has read 25% of it'), 3000)
+
+  by_meaning = true
+  press('Search')
+  await see('tea.txt, page 3 <img src=x> Assam')
+  expect(document.querySelector('[src=x]')).toBeNull() // SEC-06
+  expect(shown()).not.toContain('only for the same words')
+  model.problem = 'The search model could not be used.'
+  await vi.waitFor(() => expect(shown()).toContain('could not be used'), 3000)
+  press('Try again')
+  expect(times('POST /api/search-model')).toBe(2)
 })
 
 test('u5 a page that loads again finds the running conversation and its Stop button', async () => {

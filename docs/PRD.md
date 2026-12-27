@@ -288,7 +288,7 @@ Based on the owner's sketch (`docs/wireframe.png`).
 
 - CONV-01 (P0) The user sets a **topic** and free-text **terms** that apply to everyone.
 - CONV-02 (P0) Format templates fill in the terms and a suggested floor policy: open conversation, debate, panel, interview, brainstorm, story, custom. Every template is editable. No part of the engine may assume the conversation is a debate.
-- CONV-03 (P0) The user can attach PDF, DOCX, HTML, Markdown and text files, and web links.
+- CONV-03 (P0) The user can attach PDF, DOCX, HTML, Markdown and text files, and web links. At most 20 files of 50 MB each. Web links come with M5.4, together with the protection for addresses.
 - CONV-04 (P0) From 1 to **10** agents. The backend refuses an eleventh. With only one agent, the user must be taking part.
 - CONV-05 (P0) The user chooses **observe** or **take part**, and can switch at any time.
 - CONV-06 (P1) Before starting, show an estimated token count and cost for the chosen limits.
@@ -805,7 +805,9 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part |
 | `PUT /api/sessions/{id}/grants` | Tool grants |
 | `POST /api/approvals/{call_id}` | Allow or refuse a tool call or a shot |
-| `POST /api/sessions/{id}/documents` | Attach |
+| `POST /api/documents?name=` · `GET/DELETE /api/documents/{id}` | Read a file, before a conversation exists · how far the search model is · forget it, unless a conversation uses it. `POST /api/sessions` then names the files it uses |
+| `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
+| `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
 | `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/recordings/start` · `/stop` | Recording |
@@ -908,7 +910,7 @@ Each phase ends with something the owner can run.
 - M5.1 Reading files; chunks; embeddings; hybrid search.
 - M5.2 Prompt building with budgets; summaries.
 - M5.3 Tool registry, grants, approvals, log, grants grid.
-- M5.4 `read_document`, `recall`, `web_search`, `fetch_page`, `write_file`.
+- M5.4 `read_document`, `recall`, `web_search`, `fetch_page`, `write_file`; web links as documents.
 - M5.5 MCP servers and HTTP tools.
 - M5.6 `bash` in a container.
 

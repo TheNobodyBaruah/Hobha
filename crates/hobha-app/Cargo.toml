@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 hobha-domain.workspace = true
+hobha-embed.workspace = true
+hobha-ingest.workspace = true
 hobha-orchestrator.workspace = true
 hobha-server.workspace = true
 hobha-store.workspace = true

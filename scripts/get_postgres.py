@@ -74,14 +74,31 @@ def build_unix(source: Path, postgres: Path):
     run("make", "-C", source, "install", *options)
 
 
+def find_studio() -> str:
+    """The folder of Visual Studio, as Windows writes it."""
+    drive = "/mnt/c" if platform.system() == "Linux" else "C:"
+    vswhere = f"{drive}/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    return output(vswhere, "-latest", "-products", "*", "-property", "installationPath")
+
+
+def copy_cpp_runtime(folder: Path, *names):
+    """Microsoft's C++ runtime. Many computers have it from another program, but not all. Microsoft allows apps
+    to bring these files along."""
+    studio = find_studio()
+    studio = Path(output("wslpath", "-u", studio) if platform.system() == "Linux" else studio)
+    runtimes = sorted(studio.glob("VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"))
+    if not runtimes:
+        sys.exit(f"Microsoft's C++ runtime is not in {studio}")
+    for name in names:
+        shutil.copy(runtimes[-1] / f"{name}.dll", folder)
+
+
 def build_windows(source: Path, postgres: Path):
     inside_wsl = platform.system() == "Linux"
-    drive = "/mnt/c" if inside_wsl else "C:"
     def name(path: Path):  # as Windows writes it
         return output("wslpath", "-w", path) if inside_wsl else path
 
-    vswhere = f"{drive}/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-    studio = output(vswhere, "-latest", "-products", "*", "-property", "installationPath")
+    studio = find_studio()
     (source / "build_hobha.bat").write_text(
         f'call "{studio}\\VC\\Auxiliary\\Build\\vcvars64.bat" || exit /b 1\n'
         f'set "PGROOT={name(postgres)}"\n'
@@ -93,14 +110,8 @@ def build_windows(source: Path, postgres: Path):
     cmd = "/mnt/c/Windows/System32/cmd.exe" if inside_wsl else "cmd"
     run(cmd, "/d", "/c", ".\\build_hobha.bat", cwd=source)
 
-    # Postgres needs Microsoft's C++ runtime. Many computers have it from another program, but not all, and
-    # Postgres then ends without a message. Microsoft allows apps to bring these files along.
-    folder = Path(output("wslpath", "-u", studio) if inside_wsl else studio)
-    runtimes = sorted(folder.glob("VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"))
-    if not runtimes:
-        sys.exit(f"Microsoft's C++ runtime is not in {folder}")
-    for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
-        shutil.copy(runtimes[-1] / dll, postgres / "bin")
+    # Without these, Postgres ends without a message.
+    copy_cpp_runtime(postgres / "bin", "vcruntime140", "vcruntime140_1", "msvcp140")
 
 
 def main():

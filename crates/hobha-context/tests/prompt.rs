@@ -47,6 +47,7 @@ impl Table {
             user_name: None,
             settings: Settings::default(),
             agents: agents.into(),
+            documents: Vec::new(),
             at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
         };
         let events = vec![setup.first_event()];

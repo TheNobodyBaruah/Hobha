@@ -80,6 +80,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         user_name: None,
         settings,
         agents: agents.collect(),
+        documents: Vec::new(),
         at: TestClock::START,
     }
 }

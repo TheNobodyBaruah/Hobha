@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::{env, fs};
 
-use hobha_app::{App, Connection, ConversationId, Database, Failure, OpenProblem, Setup};
+use hobha_app::{
+    App, Connection, ConversationId, Database, DocumentTools, Failure, OpenProblem, Setup,
+};
 use hobha_testkit::{Notebook, with_database};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -45,6 +47,11 @@ fn app(database: Database, secrets: &Arc<Notebook>) -> App {
         database,
         secrets: secrets.clone(),
         allowed_origins: vec!["tauri://localhost".into()],
+        documents: DocumentTools {
+            program: PathBuf::new(),
+            runtime: PathBuf::new(),
+            model: PathBuf::new(),
+        },
     })
 }
 

@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -7,8 +7,8 @@ use hobha_domain::{
     Event, EventPayload, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
-    AppSettings, EventStore, Found, NewSession, SavedAgent, SavedItems, SavedProvider, Search,
-    StoreError,
+    AppSettings, Document, Documents, EventStore, Found, Meaning, NewDocument, NewSession, Piece,
+    SavedAgent, SavedItems, SavedProvider, Search, StoreError, Unread,
 };
 use uuid::Uuid;
 
@@ -19,6 +19,23 @@ pub struct MemoryStore {
     app_settings: Mutex<AppSettings>,
     providers: Mutex<Vec<SavedProvider>>,
     agents: Mutex<Vec<SavedAgent>>,
+    /// Oldest first.
+    documents: Mutex<Vec<SavedDocument>>,
+}
+
+#[derive(Debug)]
+struct SavedDocument {
+    title: String,
+    sha256: String,
+    id: Uuid,
+    pieces: Vec<SavedPiece>,
+}
+
+#[derive(Debug)]
+struct SavedPiece {
+    piece: Piece,
+    /// The model, and what it made of the piece.
+    meaning: Option<(String, Vec<f32>)>,
 }
 
 #[derive(Debug)]
@@ -33,6 +50,11 @@ impl EventStore for MemoryStore {
     async fn create(&self, new: &NewSession) -> Result<Event, StoreError> {
         for agent in &new.agents {
             self.check_provider(agent.provider)?;
+        }
+        let documents = self.documents.lock().unwrap();
+        let is_here = |id| documents.iter().any(|document| document.id == id);
+        if !new.documents.iter().copied().all(is_here) {
+            return Err(StoreError::UnknownDocument);
         }
         let first = new.first_event();
         let events = vec![first.clone()];
@@ -150,12 +172,16 @@ impl EventStore for MemoryStore {
     }
 
     async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
+        let mut documents = self.documents.lock().unwrap();
         let mut saved = self.saved.lock().unwrap();
         let found = saved.get(&id).ok_or(StoreError::NotFound)?;
         if UNFINISHED.contains(&found.session.status) {
             return Err(StoreError::StillRunning);
         }
-        saved.retain(|_, other| other.setup.id != id && other.setup.parent != Some(id));
+        let goes = |setup: &NewSession| setup.id == id || setup.parent == Some(id);
+        let gone = saved.extract_if(|_, other| goes(&other.setup));
+        let used: Vec<Uuid> = gone.flat_map(|(_, gone)| gone.setup.documents).collect();
+        documents.retain(|document| !used.contains(&document.id) || is_used(&saved, document.id));
         Ok(())
     }
 
@@ -234,7 +260,167 @@ impl SavedItems for MemoryStore {
     }
 }
 
+#[async_trait]
+impl Documents for MemoryStore {
+    async fn add_document(&self, new: &NewDocument) -> Result<Uuid, StoreError> {
+        let mut documents = self.documents.lock().unwrap();
+        if let Some(there) = documents.iter().find(|there| there.sha256 == new.sha256) {
+            return Ok(there.id);
+        }
+        let pieces = new.pieces.iter().map(|piece| SavedPiece {
+            piece: Piece {
+                id: Uuid::new_v4(),
+                document: new.id,
+                title: new.title.clone(),
+                page: piece.page,
+                text: piece.text.clone(),
+            },
+            meaning: None,
+        });
+        documents.push(SavedDocument {
+            title: new.title.clone(),
+            sha256: new.sha256.clone(),
+            id: new.id,
+            pieces: pieces.collect(),
+        });
+        Ok(new.id)
+    }
+
+    async fn document(&self, id: Uuid, model: &str) -> Result<Document, StoreError> {
+        let documents = self.documents.lock().unwrap();
+        let found = documents.iter().find(|document| document.id == id);
+        let found = found.ok_or(StoreError::NotFound)?;
+        let read = found.pieces.iter().filter(|piece| piece.is_read(model));
+        Ok(Document {
+            id,
+            title: found.title.clone(),
+            pieces: u32::try_from(found.pieces.len()).unwrap(),
+            read: u32::try_from(read.count()).unwrap(),
+        })
+    }
+
+    async fn drop_document(&self, id: Uuid) -> Result<(), StoreError> {
+        let mut documents = self.documents.lock().unwrap();
+        let saved = self.saved.lock().unwrap();
+        documents.retain(|document| document.id != id || is_used(&saved, id));
+        Ok(())
+    }
+
+    async fn drop_unused_documents(&self) -> Result<(), StoreError> {
+        let mut documents = self.documents.lock().unwrap();
+        let saved = self.saved.lock().unwrap();
+        documents.retain(|document| is_used(&saved, document.id));
+        Ok(())
+    }
+
+    async fn unread_pieces(&self, model: &str, most: u32) -> Result<Vec<Unread>, StoreError> {
+        let unread = self.in_documents(None, |piece| {
+            (!piece.is_read(model)).then(|| Unread {
+                piece: piece.piece.id,
+                text: piece.piece.text.clone(),
+            })
+        });
+        Ok(unread.into_iter().take(most as usize).collect())
+    }
+
+    async fn save_meanings(&self, model: &str, read: &[Meaning]) -> Result<(), StoreError> {
+        let mut documents = self.documents.lock().unwrap();
+        let pieces = documents
+            .iter_mut()
+            .flat_map(|document| &mut document.pieces);
+        for piece in pieces {
+            if let Some(new) = read.iter().find(|new| new.piece == piece.piece.id) {
+                piece.meaning = Some((model.to_owned(), new.numbers.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts only how many of the words are in a piece, which is simpler than the real one.
+    async fn find_by_words(
+        &self,
+        documents: &[Uuid],
+        question: &str,
+        most: u32,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        let words = |text: &str| -> HashSet<String> {
+            let text = text.to_lowercase();
+            let words = text.split(|letter: char| !letter.is_alphanumeric());
+            words
+                .filter(|word| !word.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let asked = words(question);
+        let found = self.in_documents(Some(documents), |piece| {
+            let shared = words(&piece.piece.text).intersection(&asked).count();
+            (shared > 0).then_some((piece.piece.id, shared as f32))
+        });
+        Ok(best(found, most))
+    }
+
+    async fn find_by_meaning(
+        &self,
+        documents: &[Uuid],
+        model: &str,
+        question: &[f32],
+        most: u32,
+    ) -> Result<Vec<Uuid>, StoreError> {
+        let length = |numbers: &[f32]| numbers.iter().map(|n| n * n).sum::<f32>().sqrt();
+        let found = self.in_documents(Some(documents), |piece| {
+            let (_, numbers) = piece.meaning.as_ref().filter(|(by, _)| by == model)?;
+            let same: f32 = numbers.iter().zip(question).map(|(a, b)| a * b).sum();
+            Some((piece.piece.id, same / (length(numbers) * length(question))))
+        });
+        Ok(best(found, most))
+    }
+
+    async fn pieces(&self, ids: &[Uuid]) -> Result<Vec<Piece>, StoreError> {
+        let all = self.in_documents(None, |piece| Some(piece.piece.clone()));
+        let wanted = |id: &Uuid| all.iter().find(|piece| piece.id == *id).cloned();
+        Ok(ids.iter().filter_map(wanted).collect())
+    }
+}
+
+impl SavedPiece {
+    fn is_read(&self, model: &str) -> bool {
+        self.meaning.as_ref().is_some_and(|(by, _)| by == model)
+    }
+}
+
+/// The ones with the most points first.
+fn best(mut found: Vec<(Uuid, f32)>, most: u32) -> Vec<Uuid> {
+    found.sort_by(|one, other| other.1.total_cmp(&one.1));
+    found
+        .into_iter()
+        .take(most as usize)
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn is_used(saved: &HashMap<SessionId, Saved>, document: Uuid) -> bool {
+    saved
+        .values()
+        .any(|saved| saved.setup.documents.contains(&document))
+}
+
 impl MemoryStore {
+    /// What `take` makes of the pieces of these documents, or of all of them.
+    fn in_documents<T>(
+        &self,
+        these: Option<&[Uuid]>,
+        take: impl Fn(&SavedPiece) -> Option<T>,
+    ) -> Vec<T> {
+        let documents = self.documents.lock().unwrap();
+        let wanted = documents
+            .iter()
+            .filter(|document| these.is_none_or(|these| these.contains(&document.id)));
+        wanted
+            .flat_map(|document| &document.pieces)
+            .filter_map(take)
+            .collect()
+    }
+
     fn check_provider(&self, id: Option<Uuid>) -> Result<(), StoreError> {
         let providers = self.providers.lock().unwrap();
         match id {

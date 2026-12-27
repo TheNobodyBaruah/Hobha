@@ -17,6 +17,9 @@ export function clock(milliseconds: number, up = false): string {
   return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`
 }
 
+/** Without the unit. */
+export const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(0)
+
 export function amount(seconds: number): string {
   if (seconds < 100) return `${seconds} seconds`
   return `${Math.round(seconds / 60)} minutes`

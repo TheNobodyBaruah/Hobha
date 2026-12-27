@@ -1,5 +1,7 @@
 //! Conversations in Postgres.
 
+mod documents;
+
 use std::io::ErrorKind;
 use std::time::Duration;
 
@@ -105,6 +107,20 @@ impl EventStore for PgStore {
             .execute(&mut *tx)
             .await
             .map_err(no_provider)?;
+        }
+        for (place, document) in (0_i32..).zip(&new.documents) {
+            sqlx::query(
+                "INSERT INTO session_documents (session_id, document_id, place) VALUES ($1, $2, $3)",
+            )
+            .bind(new.id.0)
+            .bind(document)
+            .bind(place)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| match constraint(&error) {
+                Some("session_documents_document_id_fkey") => StoreError::UnknownDocument,
+                _ => error.into(),
+            })?;
         }
         insert_event(&mut tx, &first).await?;
         tx.commit().await?;
@@ -220,6 +236,12 @@ impl EventStore for PgStore {
                 thinking: from_text(agent.try_get("thinking")?)?,
             });
         }
+        let documents = sqlx::query_scalar(
+            "SELECT document_id FROM session_documents WHERE session_id = $1 ORDER BY place",
+        )
+        .bind(id.0)
+        .fetch_all(&self.pool)
+        .await?;
         Ok(NewSession {
             id,
             kind: from_text(row.try_get("kind")?)?,
@@ -229,6 +251,7 @@ impl EventStore for PgStore {
             user_name,
             settings,
             agents,
+            documents,
             at: row.try_get("created_at")?,
         })
     }
@@ -277,18 +300,29 @@ impl EventStore for PgStore {
     }
 
     async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
-        // The tables say what goes with it: `ON DELETE CASCADE`.
+        let mut tx = self.pool.begin().await?;
+        // Its after-talks go too, so their documents count as well.
+        let documents: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT document_id FROM session_documents JOIN sessions ON id = session_id
+             WHERE id = $1 OR parent_id = $1",
+        )
+        .bind(id.0)
+        .fetch_all(&mut *tx)
+        .await?;
+        // The tables say what else goes with it: `ON DELETE CASCADE`.
         let deleted = sqlx::query(
             "DELETE FROM sessions WHERE id = $1 AND status NOT IN ('running', 'ending')",
         )
         .bind(id.0)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if deleted.rows_affected() == 0 {
+            tx.rollback().await?;
             self.session(id).await?; // fails if it does not exist
             return Err(StoreError::StillRunning);
         }
-        Ok(())
+        documents::drop_unused(&mut tx, Some(&documents)).await?;
+        Ok(tx.commit().await?)
     }
 
     async fn app_settings(&self) -> Result<AppSettings, StoreError> {

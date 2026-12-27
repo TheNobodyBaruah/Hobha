@@ -1,0 +1,41 @@
+[package]
+name = "hobha-embed"
+description = "The search model that runs on this computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+hobha-context.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+
+# ONNX Runtime runs the model. On Linux and macOS it becomes a part of Hobha. Microsoft's own files for these two
+# report to Microsoft how they are used, so never take those.
+[target.'cfg(not(windows))'.dependencies]
+fastembed = { workspace = true, features = ["ort-download-binaries-rustls-tls"] }
+ort.workspace = true
+
+# On Windows it is a file next to Hobha, from `scripts/get_onnxruntime.py`. As a part of Hobha it would need
+# other files that not every computer has, and without them Hobha would not even start.
+[target.'cfg(windows)'.dependencies]
+fastembed = { workspace = true, features = ["ort-load-dynamic"] }
+ort = { workspace = true, features = ["load-dynamic"] }
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+# It starts itself as the process with the model, so it needs a `main` of its own.
+[[test]]
+name = "runtime"
+harness = false
+
+[lints]
+workspace = true

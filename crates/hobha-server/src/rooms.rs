@@ -10,6 +10,7 @@ use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
+use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::{Options, closed};
 
@@ -20,6 +21,7 @@ pub struct Rooms {
     pub store: Arc<dyn EventStore>,
     pub saved: Arc<dyn SavedItems>,
     pub secrets: Arc<dyn Secrets>,
+    pub library: Arc<Library>,
     /// Held while a provider or its key changes, because that takes several steps.
     pub changing_providers: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
@@ -49,6 +51,11 @@ impl Rooms {
             store: options.store,
             saved: options.saved,
             secrets: options.secrets,
+            library: Arc::new(Library::new(
+                options.documents,
+                options.reader,
+                options.model,
+            )),
             changing_providers: tokio::sync::Mutex::default(),
             clock: options.clock,
             connect: options.connect,
@@ -199,9 +206,10 @@ impl Rooms {
 mod tests {
     use chrono::Utc;
     use hobha_domain::{Avatar, EndReason, Event, EventPayload, Role, SessionKind, Settings};
+    use hobha_ingest::Reader;
     use hobha_orchestrator::{Providers, SystemClock};
     use hobha_store::{NewAgent, NewSession};
-    use hobha_testkit::{MemoryStore, Notebook};
+    use hobha_testkit::{MemoryStore, Notebook, PretendModel};
     use uuid::Uuid;
 
     use super::*;
@@ -240,6 +248,7 @@ mod tests {
                 user_name: None,
                 settings: Settings::default(),
                 agents: Avatar::ALL[..2].iter().copied().map(agent).collect(),
+                documents: Vec::new(),
                 at: Utc::now(),
             };
             let first = store.create(&new).await.unwrap();
@@ -270,6 +279,9 @@ mod tests {
             secrets: Arc::new(Notebook::default()),
             clock: Arc::new(SystemClock),
             connect: Arc::new(Nobody),
+            documents: Arc::new(MemoryStore::default()),
+            reader: Arc::new(Reader::new("none".into())),
+            model: Arc::new(PretendModel::default()),
             allowed_origins: Vec::new(),
         };
         let rooms = Arc::new(Rooms::new(options, closing));

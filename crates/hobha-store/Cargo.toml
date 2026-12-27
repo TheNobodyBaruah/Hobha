@@ -16,11 +16,10 @@ sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 ts-rs.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 hobha-testkit.workspace = true
-uuid = { workspace = true, features = ["v4"] }
 
 [lints]
 workspace = true

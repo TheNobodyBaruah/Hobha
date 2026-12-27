@@ -27,5 +27,9 @@ fn prd_10_the_typescript_types_are_written() {
     AppChoices::export_all(&config).unwrap();
     LibraryPage::export_all(&config).unwrap();
     Update::export_all(&config).unwrap();
+    DocumentView::export_all(&config).unwrap();
+    SearchRequest::export_all(&config).unwrap();
+    SearchView::export_all(&config).unwrap();
+    SearchModelView::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }

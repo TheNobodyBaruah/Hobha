@@ -10,4 +10,8 @@ user_name: string | null, settings: Settings,
 /**
  * In the order they sit.
  */
-agents: Array<NewAgentRequest>, };
+agents: Array<NewAgentRequest>, 
+/**
+ * Files that were added before, at most 20 (CONV-03).
+ */
+documents: Array<string>, };

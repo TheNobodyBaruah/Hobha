@@ -193,6 +193,7 @@
 
 <style>
   main {
+    position: relative; /* or the hidden labels inside would make the whole window scroll as well */
     flex: 1;
     min-height: 0;
     overflow: auto;

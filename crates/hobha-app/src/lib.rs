@@ -3,11 +3,14 @@
 
 mod secrets;
 
+use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::SessionId;
+use hobha_embed::{LocalModel, SEARCH_MODEL};
+use hobha_ingest::{READ_DOCUMENT, Reader};
 use hobha_orchestrator::SystemClock;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
@@ -42,6 +45,39 @@ pub struct Setup {
     /// Where the database's password and the providers' keys are kept (SEC-01).
     pub secrets: Arc<dyn Secrets>,
     pub allowed_origins: Vec<String>,
+    pub documents: DocumentTools,
+}
+
+/// What reading and searching documents needs.
+pub struct DocumentTools {
+    /// Hobha's own program. It is started a second time as a helper, see [`was_helper`].
+    pub program: PathBuf,
+    /// The folder with ONNX Runtime, on Windows. On the other systems it is a part of Hobha.
+    pub runtime: PathBuf,
+    /// Where the search model goes when the user downloads it.
+    pub model: PathBuf,
+}
+
+/// If this program was started as a helper, does that work and says `true`. Then it has to end.
+///
+/// A broken file can crash whoever reads it, and the search model does not give its memory back. So both have a
+/// process of their own.
+#[must_use]
+pub fn was_helper() -> bool {
+    let mut given = env::args_os().skip(1);
+    let Some(work) = given.next() else {
+        return false;
+    };
+    // If this fails, whoever waits for the answer notices that it is missing.
+    if work == READ_DOCUMENT {
+        let kind = given.next().unwrap_or_default();
+        let _ = hobha_ingest::answer(kind.to_str());
+    } else if work == SEARCH_MODEL {
+        let _ = hobha_embed::answer(given);
+    } else {
+        return false;
+    }
+    true
 }
 
 /// How the window reaches the local API. The token opens everything, so never print this.
@@ -203,6 +239,7 @@ impl App {
                 return Err(Failure::Store(error));
             }
         };
+        let tools = &self.setup.documents;
         let options = Options {
             store: store.clone(),
             clock: Arc::new(SystemClock),
@@ -212,6 +249,13 @@ impl App {
                 keychain_limit: KEYCHAIN_LIMIT,
             }),
             saved: store.clone(),
+            documents: store.clone(),
+            reader: Arc::new(Reader::new(tools.program.clone())),
+            model: Arc::new(LocalModel::new(
+                tools.program.clone(),
+                tools.runtime.clone(),
+                tools.model.clone(),
+            )),
             secrets: self.setup.secrets.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };
