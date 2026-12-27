@@ -288,7 +288,7 @@ Based on the owner's sketch (`docs/wireframe.png`).
 
 - CONV-01 (P0) The user sets a **topic** and free-text **terms** that apply to everyone.
 - CONV-02 (P0) Format templates fill in the terms and a suggested floor policy: open conversation, debate, panel, interview, brainstorm, story, custom. Every template is editable. No part of the engine may assume the conversation is a debate.
-- CONV-03 (P0) The user can attach PDF, DOCX, HTML, Markdown and text files, and web links. At most 20 files of 50 MB each. Web links come with M5.4, together with the protection for addresses.
+- CONV-03 (P0) The user can attach PDF, DOCX, HTML, Markdown and text files, and web links. At most 20 files and links together, of 50 MB each (10 MB for a web page). A link is read once, when it is added, with the same protection as `fetch_page` (SEC-04). After that it is treated like a file.
 - CONV-04 (P0) From 1 to **10** agents. The backend refuses an eleventh. With only one agent, the user must be taking part.
 - CONV-05 (P0) The user chooses **observe** or **take part**, and can switch at any time.
 - CONV-06 (P1) Before starting, show an estimated token count and cost for the chosen limits.
@@ -348,12 +348,12 @@ What each provider allows (check again when building the adapter):
 - TOOL-02 (P0) **Grants are per agent.** Each agent × tool cell is Allow, Ask me first, or Deny. The setup screen shows this as a grid.
 - TOOL-03 (P0) `write_file` and `bash` are **Deny** for everyone until the user turns them on, and the UI explains the risk when they do. New user-added tools also start at Deny.
 - TOOL-04 (P0) The backend checks the grant on every call. A tool an agent does not have is not even mentioned to its model.
-- TOOL-05 (P0) `write_file` works only inside the conversation's workspace folder.
+- TOOL-05 (P0) `write_file` works only inside the conversation's workspace folder. The folder is in Hobha's own app data, and a button in the conversation opens it. Agents may replace files there. At most 100 files of 1 MB, only text (`txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `toml`, `tex`, `log`), and no folders inside. `read_document` reads them too.
 - TOOL-06 (P0) `bash` runs only inside a container (Docker or Podman) with no network, memory and time limits, and only the workspace mounted. If no container runtime is found, `bash` is unavailable. It never runs directly on the user's computer.
 - TOOL-07 (P0) The user can add **MCP servers** (local command or HTTP address) and choose which of their tools to enable. Adding a local one shows the exact command and asks for confirmation, because it runs a program on their computer. If a tool's description changes later, it must be approved again.
 - TOOL-08 (P1) The user can add a simple HTTP tool with a form: name, description, address, parameters.
 - TOOL-09 (P0) At most 8 tool calls per turn, a timeout on each, and a log of every call and decision.
-- TOOL-10 (P0) Web search sits behind a `WebSearch` trait. Start with Tavily, then add SearXNG as the self-hosted option.
+- TOOL-10 (P0) Web search sits behind a `WebSearch` trait, with Tavily and, self-hosted, SearXNG. The user chooses one in Settings. Until then agents are not offered `web_search`, and the grid says why. Searches do not count towards the cost limit.
 
 **Named acceptance test, `tool_02_owner_example`:** Agent 1 has `web_search` Allow and `write_file` Deny. Agent 2 has the reverse. Agent 1 can search and its attempt to write is refused. Agent 2 can write and its attempt to search is refused. Both refusals hold when the request is sent straight to the backend, and both are logged. The test uses pretend tools with these names. "Sent straight to the backend" means a model that calls a tool it was never offered, and hand-made requests for grants and approvals. No address of the local API runs a tool.
 
@@ -375,7 +375,7 @@ What each provider allows (check again when building the adapter):
 - HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused.
 - HIST-06 (P1) **Replay** plays an ended conversation on the stage and in the chat from its events, with speed control, jumping to any place, and no model calls. Waits longer than 60 seconds are cut to 60 (owner's decision).
 - HIST-07 (P1) Export as JSON, with the agents' thoughts and instructions. Keys, the addresses of services and hidden data from providers are never in the file. The user chooses the place in the system's own window.
-- HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. Recordings on disk are kept unless the user ticks a box.
+- HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. That includes the files that its agents wrote, and the question says how many there are. Recordings on disk are kept unless the user ticks a box.
 
 ### 7.8 The 3D stage
 
@@ -796,7 +796,8 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `GET/POST/PATCH/DELETE /api/agents`, `/api/providers`, `/api/mcp-servers` | Manage saved items. Keys can be set, never read |
 | `GET /api/providers/{id}/thinking?model=` | What a model can do about its thinking (THK-06) |
 | `GET/PUT /api/settings` | The user's choices for the whole app, such as their name and the model that writes summaries |
-| `GET /api/tools` | Tool list |
+| `GET /api/tools` | Tool list, and which of them work now |
+| `GET/PUT /api/web-search` | Who searches the web for the agents (TOOL-10). A key can be set, never read |
 | `POST /api/sessions` · `GET /api/sessions?query=&state=` | Create a draft · list and search |
 | `POST /api/prompt-preview` | What each agent of a new conversation would be told. Saves nothing |
 | `GET /api/sessions/{id}` · `DELETE /api/sessions/{id}` | Open · delete |
@@ -807,6 +808,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `PUT /api/sessions/{id}/grants` | Tool grants |
 | `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call or a shot. `call` is the number of its event, which is unique only in its conversation |
 | `POST /api/documents?name=` · `GET/DELETE /api/documents/{id}` | Read a file, before a conversation exists · how far the search model is · forget it, unless a conversation uses it. `POST /api/sessions` then names the files it uses |
+| `POST /api/documents/link` | Read a web page as a document (CONV-03) |
 | `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
 | `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
 | `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
