@@ -25,21 +25,25 @@ hobha-testkit = { path = "crates/hobha-testkit" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 async-stream = "0.3.6"
 async-trait = "0.1.92"
+# A limit for the memory of the process that reads files.
+cap = "0.1.2"
 chrono = { version = "0.4.46", default-features = false, features = ["serde"] }
 dotenvy = "0.15.7"
 # The tree that scraper uses. It must be the same version.
 ego-tree = "0.11.0"
 encoding_rs = "0.8.44"
-# Without its own downloads: Hobha asks the user first, and checks what it gets. ONNX Runtime is a file next to
-# the program, from scripts/get_onnxruntime.py, so that Hobha starts without it.
-fastembed = { version = "8.1.2", default-features = false, features = ["fancy-regex", "ort-load-dynamic"] }
+# Without its own downloads: Hobha asks the user first, and checks what it gets. Where ONNX Runtime comes from
+# depends on the system, see `crates/hobha-embed/Cargo.toml`.
+fastembed = { version = "8.1.2", default-features = false, features = ["fancy-regex"] }
+# Only for tests.
+flate2 = "1"
 futures = "0.3.34"
 getrandom = "0.4.4"
 keyring = "4.2.0"
 # The same version as in pdf-extract. Only tests use it, to write PDF files.
 lopdf = { version = "0.42", default-features = false }
 # The version that fastembed needs.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false }
 pdf-extract = "0.12.1"
 quick-xml = "0.43.0"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }

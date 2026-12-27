@@ -74,11 +74,12 @@ jobs:
         run: python3 scripts/get_postgres.py target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: onnxruntime
+        if: matrix.os == 'windows-latest'
         with:
           path: target/onnxruntime
-          key: onnxruntime-${{ matrix.os }}-${{ hashFiles('scripts/get_onnxruntime.py') }}
+          key: onnxruntime-${{ hashFiles('scripts/get_onnxruntime.py') }}
       - name: Prepare ONNX Runtime
-        if: steps.onnxruntime.outputs.cache-hit != 'true'
+        if: matrix.os == 'windows-latest' && steps.onnxruntime.outputs.cache-hit != 'true'
         run: python3 scripts/get_onnxruntime.py target
       # Without the examples, because Windows cannot replace the one that is running.
       - run: >-

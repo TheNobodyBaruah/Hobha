@@ -1,10 +1,10 @@
 //! The search model that runs on this computer. Only this crate knows which library does the work.
 
 mod files;
+mod process;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::thread::available_parallelism;
 
 use async_trait::async_trait;
@@ -13,26 +13,21 @@ use fastembed::{
 };
 use hobha_context::{Embedder, ModelProblem, SearchModel};
 
-use ort::environment::Environment;
+use ort::environment::EnvironmentBuilder;
+use process::Helper;
 
 pub use files::{ModelFile, Source};
+pub use process::{SEARCH_MODEL, answer};
 
 /// Longer texts are cut off by the model.
 const MOST_TOKENS: usize = 512;
 /// More texts at once are hardly faster, and need more memory.
 const TOGETHER: usize = 8;
-/// The name of ONNX Runtime's file.
-const RUNTIME: &str = if cfg!(windows) {
-    "onnxruntime.dll"
-} else if cfg!(target_os = "macos") {
-    "libonnxruntime.dylib"
-} else {
-    "libonnxruntime.so"
-};
-
 /// `multilingual-e5-small`, made smaller. `docs/DECISIONS.md` compares it with the original.
 pub struct LocalModel {
-    /// The folder with ONNX Runtime.
+    /// It must call [`answer`] when it is started with [`SEARCH_MODEL`].
+    program: PathBuf,
+    /// The folder with ONNX Runtime. Only Windows needs it.
     runtime: PathBuf,
     /// Where the model is, or will be.
     home: PathBuf,
@@ -41,18 +36,19 @@ pub struct LocalModel {
 
 impl LocalModel {
     #[must_use]
-    pub fn new(runtime: PathBuf, home: PathBuf) -> LocalModel {
-        LocalModel::from(runtime, home, Source::usual())
+    pub fn new(program: PathBuf, runtime: PathBuf, home: PathBuf) -> LocalModel {
+        LocalModel {
+            program,
+            runtime,
+            home,
+            source: Source::usual(),
+        }
     }
 
     /// For tests, which have their own files.
     #[must_use]
-    pub fn from(runtime: PathBuf, home: PathBuf, source: Source) -> LocalModel {
-        LocalModel {
-            runtime,
-            home,
-            source,
-        }
+    pub fn with_source(self, source: Source) -> LocalModel {
+        LocalModel { source, ..self }
     }
 }
 
@@ -75,31 +71,39 @@ impl SearchModel for LocalModel {
     }
 
     fn open(&self) -> Result<Box<dyn Embedder>, ModelProblem> {
-        // Half of the processor stays free for everything else.
-        let threads = available_parallelism().map_or(1, |all| (all.get() / 2).clamp(1, 6));
-        Ok(Box::new(Open::read(&self.runtime, &self.home, threads)?))
+        let helper = Helper::start(&self.program, &self.runtime, &self.home)?;
+        Ok(Box::new(helper))
     }
 }
 
-/// ONNX Runtime can be started only once in a program, so the first one stays for good.
-static STARTED: Mutex<Option<Environment>> = Mutex::new(None);
+/// Opens the model in this process, which can be done only once. The app uses [`LocalModel`].
+pub fn open_here(runtime: &Path, home: &Path) -> Result<Box<dyn Embedder>, ModelProblem> {
+    // Half of the processor stays free for everything else.
+    let threads = available_parallelism().map_or(1, |all| (all.get() / 2).clamp(1, 6));
+    Ok(Box::new(Open::read(runtime, home, threads)?))
+}
 
-fn start(library: &Path) -> Result<Environment, ModelProblem> {
-    let mut started = STARTED.lock().map_err(broken)?;
-    if let Some(started) = &*started {
-        return Ok(started.clone());
+#[cfg(not(windows))]
+fn load(_: &Path) -> Result<EnvironmentBuilder, ModelProblem> {
+    Ok(ort::init())
+}
+
+#[cfg(windows)]
+fn load(folder: &Path) -> Result<EnvironmentBuilder, ModelProblem> {
+    // Windows does not look for these in the folder of the file that needs them. Once they are loaded, it
+    // finds them. If one is missing here, the computer may have its own.
+    for needed in ["vcruntime140", "vcruntime140_1", "msvcp140", "msvcp140_1"] {
+        let _ = ort::util::preload_dylib(folder.join(needed).with_extension("dll"));
     }
-    let runtime = ort::init_from(library).map_err(broken)?;
-    // On Windows, Microsoft's library reports how it is used, unless it is told not to.
-    let runtime = runtime.with_telemetry(false).build().map_err(broken)?;
-    Ok(started.insert(runtime).clone())
+    ort::init_from(folder.join("onnxruntime.dll")).map_err(broken)
 }
 
 struct Open(TextEmbedding);
 
 impl Open {
     fn read(runtime: &Path, home: &Path, threads: usize) -> Result<Open, ModelProblem> {
-        let runtime = start(&runtime.join(RUNTIME))?;
+        // The one for Windows can tell Windows how it is used, unless it is told not to.
+        let runtime = load(runtime)?.with_telemetry(false).build();
         let read = |name: &str| {
             fs::read(home.join(name)).map_err(|error| broken(format!("{name}: {error}")))
         };
@@ -112,7 +116,7 @@ impl Open {
         let model = UserDefinedEmbeddingModel::new(read("model.onnx")?, tokenizer)
             .with_pooling(Pooling::Mean);
         let options = InitOptionsUserDefined::new()
-            .with_environment(runtime)
+            .with_environment(runtime.map_err(broken)?)
             .with_max_length(MOST_TOKENS)
             .with_intra_threads(threads);
         let open = TextEmbedding::try_new_from_user_defined(model, options);

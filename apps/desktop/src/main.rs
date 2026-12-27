@@ -65,8 +65,8 @@ async fn export_conversation(
 }
 
 fn main() {
-    // First of all, because this one never opens a window.
-    if hobha_app::read_document() {
+    // First of all, because a helper never opens a window.
+    if hobha_app::was_helper() {
         return;
     }
     let app = tauri::Builder::default()

@@ -3,10 +3,32 @@
 
 use std::io::{Cursor, Write};
 
+use flate2::{Compress, Compression, FlushCompress};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, Stream, dictionary};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
+
+/// A small PDF whose only page unpacks into 2 GB of spaces.
+pub fn bomb() -> Vec<u8> {
+    // After a "full flush", the same packed part can be repeated as often as one likes.
+    let spaces = vec![b' '; 16 << 20];
+    let mut part = Vec::with_capacity(1 << 20);
+    let mut packer = Compress::new(Compression::best(), false);
+    packer
+        .compress_vec(&spaces, &mut part, FlushCompress::Full)
+        .unwrap();
+    let mut packed = vec![0x78, 0xda]; // how such data begins
+    for _ in 0..128 {
+        packed.extend(&part);
+    }
+    let mut pdf = pdf(&["Tea."]);
+    let page = pdf.get_pages()[&1];
+    let content = pdf.get_page_contents(page)[0];
+    let packed = Stream::new(dictionary! { "Filter" => "FlateDecode" }, packed);
+    pdf.objects.insert(content, packed.into());
+    bytes(pdf)
+}
 
 /// A PDF with one line of text on each page.
 pub fn pdf(pages: &[&str]) -> Document {

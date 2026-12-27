@@ -1,5 +1,5 @@
 //! Tries a search model by hand, with real files: `cargo run --release -p hobha-embed --example compare --
-//! RUNTIME MODEL`, both of them folders. It is not a test, because tests never need a real model.
+//! RUNTIME MODEL`, both of them folders. RUNTIME matters only on Windows. It is not a test, because tests never need a real model.
 //!
 //! Each question has one passage that answers it, mostly in other words. They hide among passages of the
 //! project's own documents.
@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use std::{env, fs};
 
-use hobha_context::SearchModel;
-use hobha_embed::LocalModel;
+use hobha_embed::open_here;
 
 const ANSWERS: [(&str, &str); 24] = [
     (
@@ -118,7 +117,7 @@ fn main() {
     };
 
     let begun = Instant::now();
-    let mut model = LocalModel::new(folder(), folder()).open().unwrap();
+    let mut model = open_here(&folder(), &folder()).unwrap();
     println!(
         "opened in {:.1} s, {} MB",
         begun.elapsed().as_secs_f32(),

@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cap.workspace = true
 ego-tree.workspace = true
 encoding_rs.workspace = true
 pdf-extract.workspace = true
@@ -20,6 +21,7 @@ tokio = { workspace = true, features = ["io-util", "process"] }
 zip.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 lopdf.workspace = true
 
 # It starts itself as the process that reads files, so it needs a `main` of its own.

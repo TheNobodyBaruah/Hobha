@@ -42,7 +42,7 @@ async fn model(home: &Path, served: &'static str) -> LocalModel {
             sha256: LONGER,
         },
     ]);
-    LocalModel::from(PathBuf::new(), home.to_owned(), source)
+    LocalModel::new(PathBuf::new(), PathBuf::new(), home.to_owned()).with_source(source)
 }
 
 async fn refused(name: &str, served: &'static str) -> (ModelProblem, Vec<String>, bool) {
@@ -106,7 +106,8 @@ async fn ctx_01_a_missing_file_is_a_clear_problem() {
         size: 1,
         sha256: SMALL,
     };
-    let model = LocalModel::from(PathBuf::new(), home.clone(), Source(vec![nowhere]));
+    let model = LocalModel::new(PathBuf::new(), PathBuf::new(), home.clone())
+        .with_source(Source(vec![nowhere]));
     let problem = model.download(&|_| {}).await.unwrap_err();
     assert!(problem.message.contains("online"), "{problem}");
     // Without the program part that runs it, there is a message too, and no crash.

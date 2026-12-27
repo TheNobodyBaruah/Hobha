@@ -1,5 +1,6 @@
 //! Reading a file in a separate process.
 
+use std::alloc::System;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use cap::Cap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -19,6 +21,14 @@ pub const READ_DOCUMENT: &str = "--read-document";
 const READ_LIMIT: Duration = Duration::from_secs(120);
 /// In JSON, some letters need up to six times their space, but hardly ever all of them.
 const MOST_ANSWER: u64 = 3 * MOST_TEXT as u64;
+
+/// A small file can unpack into many gigabytes. With more than this, the process that reads it ends itself.
+const MOST_MEMORY: usize = 1024 * 1024 * 1024;
+
+/// Every program with this crate gets its memory through here. Only [`answer`] sets a limit, so nothing
+/// changes for the app itself.
+#[global_allocator]
+static MEMORY: Cap<System> = Cap::new(System, usize::MAX);
 
 /// Whatever can read a file.
 #[async_trait]
@@ -104,6 +114,8 @@ impl ReadFile for Reader {
 
 /// The other side of [`Reader`]: reads the file from the input, and writes the answer.
 pub fn answer(format: Option<&str>) -> io::Result<()> {
+    // The error is that more is in use already, which cannot be.
+    let _ = MEMORY.set_limit(MOST_MEMORY);
     std::panic::set_hook(Box::new(|_| {})); // nobody reads what a panic says here
     let format = serde_json::from_value(format.unwrap_or_default().into());
     let mut bytes = Vec::new();

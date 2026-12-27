@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_domain::SessionId;
-use hobha_embed::LocalModel;
-use hobha_ingest::{READ_DOCUMENT, Reader, answer};
+use hobha_embed::{LocalModel, SEARCH_MODEL};
+use hobha_ingest::{READ_DOCUMENT, Reader};
 use hobha_orchestrator::SystemClock;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
@@ -50,25 +50,33 @@ pub struct Setup {
 
 /// What reading and searching documents needs.
 pub struct DocumentTools {
-    /// Hobha's own program. It is started a second time for each file, see [`read_document`].
+    /// Hobha's own program. It is started a second time as a helper, see [`was_helper`].
     pub program: PathBuf,
-    /// The folder with ONNX Runtime.
+    /// The folder with ONNX Runtime, on Windows. On the other systems it is a part of Hobha.
     pub runtime: PathBuf,
     /// Where the search model goes when the user downloads it.
     pub model: PathBuf,
 }
 
-/// If this program was started to read one file, does that and says `true`. Then it has to end.
+/// If this program was started as a helper, does that work and says `true`. Then it has to end.
 ///
-/// A broken file can crash whoever reads it. So the window never does that itself.
+/// A broken file can crash whoever reads it, and the search model does not give its memory back. So both have a
+/// process of their own.
 #[must_use]
-pub fn read_document() -> bool {
-    let mut given = env::args().skip(1);
-    if given.next().as_deref() != Some(READ_DOCUMENT) {
+pub fn was_helper() -> bool {
+    let mut given = env::args_os().skip(1);
+    let Some(work) = given.next() else {
+        return false;
+    };
+    // If this fails, whoever waits for the answer notices that it is missing.
+    if work == READ_DOCUMENT {
+        let kind = given.next().unwrap_or_default();
+        let _ = hobha_ingest::answer(kind.to_str());
+    } else if work == SEARCH_MODEL {
+        let _ = hobha_embed::answer(given);
+    } else {
         return false;
     }
-    // If this fails, whoever waits for the answer notices that it is missing.
-    let _ = answer(given.next().as_deref());
     true
 }
 
@@ -243,7 +251,11 @@ impl App {
             saved: store.clone(),
             documents: store.clone(),
             reader: Arc::new(Reader::new(tools.program.clone())),
-            model: Arc::new(LocalModel::new(tools.runtime.clone(), tools.model.clone())),
+            model: Arc::new(LocalModel::new(
+                tools.program.clone(),
+                tools.runtime.clone(),
+                tools.model.clone(),
+            )),
             secrets: self.setup.secrets.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };

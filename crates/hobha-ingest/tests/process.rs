@@ -7,7 +7,7 @@ use std::env;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::{bytes, pdf};
+use common::{bomb, bytes, pdf};
 use hobha_ingest::{MOST_FILE, READ_DOCUMENT, ReadFile, Reader, Unreadable, answer};
 use lopdf::Object;
 
@@ -45,6 +45,12 @@ async fn main() {
     let refused = reader.read("circle.pdf", bytes(circle)).await;
     assert_eq!(refused, Err(Unreadable::Damaged));
     println!("ok: sec a file that crashes its reader does not crash Hobha");
+
+    let bomb = bomb();
+    assert!(bomb.len() < 4_000_000, "{}", bomb.len());
+    let refused = reader.read("bomb.pdf", bomb).await;
+    assert_eq!(refused, Err(Unreadable::Damaged));
+    println!("ok: sec a small file cannot fill the computer's memory");
 
     let deep = "<div>".repeat(200_000).into_bytes();
     let begun = Instant::now();

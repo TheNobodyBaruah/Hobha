@@ -2,6 +2,77 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-27: Documents and the search in them (M5.1)
+
+**The owner's decisions**
+
+- **Files are read when they are chosen,** and belong to a conversation once it is created. The PRD had an address that
+  attaches files to a conversation that exists already. Section 10 now has the new addresses.
+- **Agents do not read the files yet.** That comes with M5.2, and the screen says so. Until then the user can try the
+  search.
+- **Web links come with M5.4,** together with the protection for addresses.
+- **The same file is stored once,** and goes away with the last conversation that uses it. Files of a conversation that
+  never began go away at the next start.
+- **At most 20 files of 50 MB each.** Scanned files hold only pictures, and Hobha says that it cannot read them.
+- **The search model is not in the installer.** Hobha asks once and then downloads 135 MB. Without it, the search finds
+  only the same words.
+
+**How it works**
+
+- **A separate process reads each file.** Hobha starts itself with the hidden argument `--read-document`. A broken PDF
+  can crash the library that reads it or keep it busy forever; there is a test for each. The process gets the file and
+  its kind, never its name. It has two minutes and 1 GB of memory, because
+  a small file can unpack into many gigabytes. There is only one at a time.
+- **Pieces have at most 1200 bytes and repeat up to 200 of the one before.** They never go over the end of a page, so
+  that a piece can say its page number (CTX-05).
+- **Two searches, one ranking** (CTX-02). In the search for words, a word counts more if few pieces have it. Postgres's
+  own points do not know that, and in a whole question "the" and "is" would decide. Both lists are joined by their
+  places only ("reciprocal rank fusion"), because their points cannot be compared.
+- **The search for meaning compares every piece of the chosen documents,** without the index. The index looks among all
+  documents, and may then find nothing of the chosen ones. For 10 MB of text this takes 0.03 seconds, and the search for
+  words 0.2.
+- **The words are not changed to their basic form,** because that needs to know the language. "Guarantee" does not find
+  "guarantees" by words. Chinese has no spaces, so there only the search model helps.
+- **The search model runs in a process of its own** (`--search-model`), which ends after two minutes without work. It
+  needs about 650 MB of memory. Inside of Hobha, ONNX Runtime did not give all of it back: after opening and closing the
+  model six times, 1.3 GB were in use. And if the model crashes, Hobha goes on.
+- **The document tables are from the first migration.** `0003_documents.sql` adds the order of the files, and indexes
+  that make deleting fast.
+
+**The search model**
+
+- **`multilingual-e5-small`, in the small version** (118 MB instead of 470). Both were tried with 24 questions in seven
+  languages, hidden among 157 pieces of our own documents. The rule was fixed before: the small one wins if it finds at
+  most one answer fewer among its first three. It found 19, and the large one 18. It needs 0.7 GB of memory instead of
+  1.3, and 9 to 17 minutes for 10 MB of text on the owner's computer, instead of 28.
+- **Fixed files.** Each address names one state of the files at Hugging Face, and each file must have the size and the
+  SHA-256 checksum in `files.rs`. The page of the small version names no licence. The original is under the MIT licence.
+- **`cargo run --release -p hobha-embed --example compare` repeats the comparison.** It is not a test, because tests
+  never use a real model.
+
+**ONNX Runtime must not report to anybody**
+
+- **Microsoft's own files for Linux and macOS do.** They give the computer an ID, keep a small database in the user's
+  folder, and send events to Microsoft. A trial here tried to reach a server, and the sandbox stopped it. Turning this
+  off through the library is too late, because a first event may be gone already.
+- **So Linux and macOS use the build of the `ort` project,** which has no such part. It becomes a part of Hobha.
+- **Windows uses Microsoft's file,** next to Hobha, from `scripts/get_onnxruntime.py`. It has no such part. It can only
+  tell Windows itself, and Hobha turns that off. The build of the `ort` project would need files at the start that not
+  every computer has, and then Hobha would not open at all.
+- **Check all of this again before changing the version:** search the files for `events.data.microsoft`,
+  `OneDsTelemetry` and `OneCollector`.
+- **There is none for a Mac with an Intel processor.** The owner's Mac has an M4.
+
+**New dependencies**
+
+- `pdf-extract`, `zip`, `quick-xml`, `scraper` with `ego-tree`, and `encoding_rs` read PDF, DOCX, HTML and older texts.
+  `lopdf` only makes PDF files for tests; `pdf-extract` uses it too.
+- `fastembed` runs the model, with `ort` for ONNX Runtime. `ort` is a preview version, and `fastembed` needs exactly
+  this one. Only `hobha-embed` knows them. Everything else uses the traits `SearchModel` and `Embedder` in
+  `hobha-context`, so they are easy to replace.
+- `cap` limits the memory of the process that reads files, and `flate2` makes such a file for its test.
+- `sha2` makes the checksums.
+
 ## 2026-12-27: Themes for the room (M4.7)
 
 **The owner's decisions**
