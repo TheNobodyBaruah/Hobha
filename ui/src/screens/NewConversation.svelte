@@ -251,11 +251,19 @@
         An agent can remove one other agent and say why. The other one is out, and the one that fired only listens from then
         on. Nobody can fire at you. Without this, agents are not told that it exists.
       </p>
+      <label><input type="checkbox" bind:checked={draft.shots.mine} /> I may fire at agents</label>
+      <p class="soft">
+        While the conversation runs, you can remove agents, with a reason or without one. It costs you nothing: you can
+        still write, and fire again. Agents are told that you may do this.
+      </p>
     </fieldset>
+    {#if draft.shots.on || draft.shots.mine}
+      <p class="soft">You choose this now, and it cannot be changed later.</p>
+    {/if}
     {#if draft.shots.on}
       <p class="soft">
-        You choose this now, and it cannot be changed later. You are not asked before a shot, and no agent has to fire. An
-        agent whose model cannot use tools cannot fire.
+        You are not asked before an agent fires, and no agent has to. An agent whose model cannot use tools cannot fire.
+        These two numbers are only for agents:
       </p>
       <div class="pair">
         <label class="field">

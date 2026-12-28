@@ -1,10 +1,10 @@
-import { Box3, type BufferGeometry, Color, Group, Mesh, type MeshToonMaterial, type Object3D, Texture, Vector3 } from 'three'
+import { Box3, type BufferGeometry, Color, Group, Mesh, type MeshToonMaterial, type Object3D, Raycaster, Texture, Vector3 } from 'three'
 import { expect, test, vi } from 'vitest'
 import { AVATARS } from '../draft'
 import { bitAt, BOLTS, blaster } from './bolts'
 import { CAST, type Who } from './cast'
 import { Creature } from './creature'
-import { aimAt, arc, BEATS, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt } from './scene'
+import { aimAt, arc, BEATS, laserAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt, userAt } from './scene'
 import { seats, USER_PLACE } from './seats'
 import { STOOL } from './shapes'
 import { Shooting } from './shooting'
@@ -227,4 +227,92 @@ test('elm-07 the blaster never touches the target, also if that is the next one 
       expect(near.distanceTo(new Vector3(target.x, 0, target.z))).toBeGreaterThan(0.6)
     }
   }
+})
+
+test('elm-14 the user stands up and fires without a blaster, and is as before after it', () => {
+  expect(userAt(BEATS.fires, false)).toMatchObject({ mood: 'firing', stands: 1, turned: 1, blaster: 0, dim: 0, size: 1 })
+  for (const visits of [false, true]) {
+    const role = (time: number) => numbers(userAt(time, visits))
+    const [before, after] = [role(0), role(END)]
+    const rest = { ...nobody('idle'), size: visits ? 0 : 1 }
+    before.forEach((value, i) => expect(value).toBeCloseTo(numbers(rest)[i]!))
+    after.forEach((value, i) => expect(value).toBeCloseTo(numbers(rest)[i]!))
+    for (const [i, time] of times.entries()) {
+      if (i) role(time).forEach((value, n) => expect(Math.abs(value - role(times[i - 1]!)[n]!)).toBeLessThan(0.15))
+    }
+    expect(userAt(BEATS.fires, visits).size).toBe(1)
+  }
+})
+
+test('elm-14 the laser glows once, hits when the target does, and is over before that is gone', () => {
+  for (const what of ['glow', 'reach', 'strong'] as const) {
+    const all = times.map((time) => laserAt(time)[what])
+    const grows = all.map((value, i) => value > (all[i - 1] ?? 0))
+    expect(grows.filter((one, i) => one && !grows[i - 1]), what).toHaveLength(1)
+  }
+  expect(laserAt(BEATS.fires)).toMatchObject({ glow: 1, reach: 0, strong: 0 })
+  expect(laserAt(BEATS.hits)).toMatchObject({ reach: 1, strong: 1 })
+  expect(laserAt(BEATS.gone)).toMatchObject({ glow: 0, strong: 0 })
+})
+
+/** The user, some time after the beginning of a scene, and what flies. */
+function laser(target: { x: number; z: number }, time: number) {
+  const user = make('user', USER_PLACE)
+  const what = new Shooting({ avatar: 'user', creature: user, place: USER_PLACE }, target, [])
+  for (let i = 0; i < 20; i++) user.live({ ...still, time, mood: 'firing', empty: true }, 0, 1, userAt(time, true), aimAt(USER_PLACE, target))
+  what.show(time)
+  return { user, what }
+}
+
+test('elm-14 the laser goes from both eyes to the target, and touches nobody else at any table', () => {
+  let near = 0
+  for (let count = 2; count <= 10; count++) {
+    const places = seats(count)
+    // Every kind once in every seat, because some are wider than others.
+    for (const first of AVATARS.keys()) {
+      const others = places.map((place, i) => make(AVATARS[(first + i) % AVATARS.length]!, place))
+      for (const one of others) one.group.updateMatrixWorld(true)
+      for (const [i, target] of places.entries()) {
+        const { user, what } = laser(target, BEATS.hits)
+        what.group.updateMatrixWorld(true)
+        const beams = what.group.children.slice(0, 4)
+        const eyes = user.eyes()
+        for (const [b, beam] of beams.entries()) {
+          const [begins, ends] = [new Vector3(0, 0, 0), new Vector3(0, 1, 0)].map((one) => beam.localToWorld(one)) as [Vector3, Vector3]
+          expect(begins.distanceTo(eyes[b >> 1]!)).toBeLessThan(0.01)
+          expect(ends.distanceTo(new Vector3(target.x, 0.95, target.z))).toBeLessThan(0.01)
+          if (b % 2) continue // the same way, only thicker
+          const way = ends.clone().sub(begins)
+          const ray = new Raycaster(begins, way.clone().normalize(), 0, way.length())
+          for (const [n, other] of others.entries()) {
+            if (n === i) continue
+            if (ray.ray.distanceToPoint(new Vector3(places[n]!.x, 1.3, places[n]!.z)) < 0.8) near++
+            expect(ray.intersectObject(other.group), `${count} seats, at ${i}, through ${n}`).toHaveLength(0)
+          }
+        }
+        what.dispose()
+        user.dispose()
+      }
+    }
+  }
+  expect(near).toBeGreaterThan(0)
+}, 60_000)
+
+test('elm-14 the eyes are on the front of the face, and nothing of the laser stays', () => {
+  const { user, what } = laser({ x: 2, z: 1 }, BEATS.hits)
+  const [left, right] = user.eyes()
+  expect(left!.distanceTo(right!)).toBeCloseTo(0.27)
+  expect(left!.y).toBeGreaterThan(1.3)
+  expect(left!.y).toBeLessThan(user.top)
+  const seen = () => what.group.children.filter((one) => one.visible).length
+  expect(seen()).toBeGreaterThanOrEqual(7) // four beams, two eyes and where they meet
+  expect(user.hand.children).toHaveLength(0) // no blaster
+  what.show(BEATS.stands)
+  expect(seen()).toBe(0)
+  const freed = vi.fn()
+  const shapes = new Set<BufferGeometry>()
+  what.group.traverse((one) => one instanceof Mesh && shapes.add(one.geometry))
+  for (const shape of shapes) shape.addEventListener('dispose', freed)
+  what.dispose()
+  expect(freed).toHaveBeenCalledTimes(shapes.size)
 })

@@ -370,7 +370,7 @@ mod tests {
         let setup = setup();
         let mut all = conversation();
         all.push(EventPayload::ShotFired {
-            shooter: id(1),
+            shooter: Author::Agent(id(1)),
             target: id(3),
             reason: "He took the last biscuit.".into(),
         });
@@ -390,7 +390,7 @@ mod tests {
         store.create(&setup).await.unwrap();
         let mut all = conversation();
         all.push(EventPayload::ShotFired {
-            shooter: id(1),
+            shooter: Author::Agent(id(1)),
             target: id(3),
             reason: "He took the last biscuit.".into(),
         });

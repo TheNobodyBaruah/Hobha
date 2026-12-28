@@ -220,6 +220,8 @@ draft → running ⇄ paused
 | Silenced (fired a shot) | yes, to the end | no | no | no | yes, knows everything |
 | Eliminated (was shot) | up to the shot | no | no | no | yes, knows it up to the shot (Q3) |
 
+The user has no state. They may fire if the setup allows it (ELM-14), and never lose their voice.
+
 Active → Silenced and Active → Eliminated are the only changes, and both are permanent for that conversation.
 
 ### 5.3 Core events
@@ -434,7 +436,7 @@ Build the stage with **placeholder characters made of simple shapes in code firs
 
 An optional rule for a conversation. The weapon is a chunky, rounded, toy-like **Energy Blaster** in the shooter's colours. It must not look like a real gun, and there is no blood or injury.
 
-- ELM-01 (P0) The user turns Elimination on or off during setup. When off, agents are not told it exists.
+- ELM-01 (P0) The user turns Elimination on or off during setup. When off, agents are not told it exists. The user's own shots have a switch of their own (ELM-14).
 - ELM-02 (P0) When on, each active agent gets one extra action, `fire_at(target, reason)`. The rules are explained in plain terms in its prompt, including the price: *"You may remove one other agent from this conversation. If you do, you will not speak again until it is over."* Agents are never pushed to use it. An agent whose model cannot use tools cannot fire. The setup says so, and Hobha does not search its text for a shot.
 - ELM-03 (P0) A shot is valid only if the conversation is running, the shooter is active, the target is another active agent, and neither is the moderator. **The user can never be a target.** An invalid shot has no effect; the agent is told why.
 - ELM-04 (P0) A valid shot takes effect in one step, saved together:
@@ -447,9 +449,16 @@ An optional rule for a conversation. The weapon is a chunky, rounded, toy-like *
 - ELM-08 (P0) The chat shows who shot whom and the stated reason.
 - ELM-09 (P0) If fewer than two agents can still speak, the conversation ends with `not_enough_speakers`. Exception: if the user is taking part and one active agent remains, it continues. The moderator does not count.
 - ELM-10 (P0) A silenced agent makes no model calls while listening. It reads the whole thread when an after-talk opens.
-- ELM-11 (P1) Setup options: no shots in the first N rounds (default 2), and a maximum of shots per conversation (default no maximum). The user is not asked before a shot.
+- ELM-11 (P1) Setup options: no shots in the first N rounds (default 2), and a maximum of shots per conversation (default no maximum). The user is not asked before a shot. Both options are only about shots of agents, and shots of the user do not count towards the maximum (ELM-14).
 - ELM-12 (P0) Setup warns if there are fewer than 4 agents, since each shot removes two speakers.
 - ELM-13 (P1) If a model declines to use the action, that is its choice. Do not retry or rephrase to get around it.
+- ELM-14 (P0) **The user can fire at agents** (owner's decision), if they turned that on during setup. It is off by default, does not need shots between agents, and cannot be changed later.
+  - The user chooses an active agent that is not the moderator, may give a reason, and confirms. They pay no price: they can go on writing, and fire again. They can also fire while they only listen.
+  - It works only while the conversation is running. The target becomes **Eliminated** as in ELM-04. It is told that the user removed it, but not the reason (AFT-06). Nobody is silenced.
+  - If the target is speaking, thinking or using a tool, it is cut off at once, and its words so far are kept and marked "cut off". If another agent has the turn, or the scene of another shot goes on, the shot waits for the end of that. Until then the user can take it back. A shot that is no longer possible then has no effect.
+  - One plain sentence in the instructions of the agents says that the user may remove an agent.
+  - ELM-09 also counts after such a shot. The confirmation says so if the shot would end the conversation.
+  - In the scene (ELM-07) the user's figure has no blaster: a red laser comes out of its eyes. It is steady, and begins and ends softly. The flat view shows it as two red lines. If the user only listens, their figure is at the table just for the scene.
 
 ### 7.10 After-talks
 
@@ -809,6 +818,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/start` · `/pause` · `/resume` · `/stop` | Control |
 | `POST /api/sessions/{id}/messages` | User message, optional `to` agent |
 | `POST /api/sessions/{id}/floor` | User picks the next speaker |
+| `POST/DELETE /api/sessions/{id}/shot` | The user fires at an agent · takes back a shot that still waits (ELM-14) |
 | `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part |
 | `PUT /api/sessions/{id}/grants` | Tool grants |
 | `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call. `call` is the number of its event, which is unique only in its conversation |
@@ -932,6 +942,7 @@ Each phase ends with something the owner can run.
 - M6.2 Energy Blaster scene with ten elemental bolts, silenced and eliminated looks. It is silent until M7.1. After a shot the next turn waits about 4 seconds; Stop still works at once, and the time counts.
 - M6.3 After-talks with correct knowledge for each state.
 - M6.4 After-talks in the Library.
+- M6.5 The user can fire at agents (ELM-14).
 
 **Done when** U7 and U8 work. With the mock provider, tests prove: the target and the shooter never speak again; the shooter's after-talk includes messages sent after the shot; the eliminated agent's does not; the user cannot be targeted; two shots at once resolve correctly.
 

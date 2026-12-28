@@ -90,28 +90,13 @@ pub async fn ask(
     input: &[u8],
     heard: &mut Heard,
 ) -> io::Result<End> {
-    talk(program, arguments, input, heard, true).await
-}
-
-/// Like `ask`, but the program goes on if the future is dropped.
-pub async fn ask_to_the_end(program: &str, arguments: &[&str]) -> io::Result<End> {
-    talk(program, arguments, &[], &mut Heard::new(100, 0), false).await
-}
-
-async fn talk(
-    program: &str,
-    arguments: &[&str],
-    input: &[u8],
-    heard: &mut Heard,
-    ends_with_us: bool,
-) -> io::Result<End> {
     let mut command = Command::new(program);
     command
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(ends_with_us);
+        .kill_on_drop(true);
     if let Some(folders) = folders_for(program) {
         command.env("PATH", folders);
     }
@@ -137,6 +122,31 @@ async fn talk(
     Ok(End {
         code: status.code(),
         complaint: complaint.text().trim().to_owned(),
+    })
+}
+
+/// Starts a program and waits for its end. This blocks, so it is for a thread of its own. That thread goes on even if the
+/// runtime ends, and with it all tasks.
+pub fn ask_and_block(program: &str, arguments: &[&str]) -> io::Result<End> {
+    let mut command = std::process::Command::new(program);
+    command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if let Some(folders) = folders_for(program) {
+        command.env("PATH", folders);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(NO_WINDOW);
+    }
+    let output = command.output()?;
+    let complaint = String::from_utf8_lossy(&output.stderr);
+    Ok(End {
+        code: output.status.code(),
+        complaint: complaint.trim().chars().take(2_000).collect(),
     })
 }
 

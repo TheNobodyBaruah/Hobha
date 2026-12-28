@@ -3,7 +3,7 @@
 //! Other agents are models too, and may write anything. So every line that somebody else wrote is
 //! marked with `>`, and only Hobha writes lines without it (SEC-03).
 
-use hobha_domain::{AgentId, Role, Seq, ShotRules, Source, one_line};
+use hobha_domain::{AgentId, Author, Role, Seq, ShotRules, Source, one_line};
 use hobha_llm::{ChatMessage, ChatRole, ToolSpec};
 use hobha_store::NewSession;
 
@@ -381,12 +381,21 @@ fn shown(place: &Place) -> String {
 const FILES: &str = "
 - The user gave everyone files. Before each place in them stands its number in square brackets. When you use something from a place, copy that number with its brackets to the end of your sentence. Never write a number that does not stand before a place.";
 
+/// Only if the user has turned that on (ELM-14).
+const THE_USER_REMOVES: &str = "
+- The user may remove an agent from this conversation. Whoever is removed says nothing more.";
+
 /// The rules of elimination in plain terms, with the price, and without talking anybody into it (ELM-02). Nothing
 /// if this agent has no part in it, so that nobody hears of a rule that is off (ELM-01). It does not name the
 /// action, because small models would then use it before they have it.
 fn removing(rules: &ShotRules, role: Option<Role>) -> String {
+    let user = if rules.user_may_fire {
+        THE_USER_REMOVES
+    } else {
+        ""
+    };
     if !rules.enabled || role != Some(Role::Speaker) {
-        return String::new();
+        return user.to_owned();
     }
     let mut text = "
 
@@ -412,6 +421,7 @@ Removing an agent:
             "\n- At most {most} {agents} can be removed in all."
         ));
     }
+    text.push_str(user);
     text
 }
 
@@ -546,6 +556,13 @@ pub(crate) fn quote(text: &str) -> String {
 pub(crate) fn name(setup: &NewSession, agent: AgentId) -> String {
     let found = setup.agents.iter().find(|other| other.id == agent);
     found.map_or_else(|| "Someone".to_owned(), |agent| one_line(&agent.name))
+}
+
+pub(crate) fn author_name(setup: &NewSession, author: Author) -> String {
+    match author {
+        Author::User => user_label(setup),
+        Author::Agent(agent) => name(setup, agent),
+    }
 }
 
 /// Who a message of the user's is from. It always says that this is the user, so that an agent with

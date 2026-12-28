@@ -111,4 +111,8 @@ stored_input_tokens: number, output_tokens: number,
 /**
  * Millionths of a US dollar. `None` when the price is not known.
  */
-cost_micros: number | null, } } | { "kind": "ShotFired", "payload": { shooter: AgentId, target: AgentId, reason: string, } } | { "kind": "TimeWarning", "payload": { seconds_left: number, } } | { "kind": "SettingChanged", "payload": Setting } | { "kind": "SpeakerPicked", "payload": { agent: AgentId, } } | { "kind": "ModelChanged", "payload": { agent: AgentId, provider: string, model: string, } } | { "kind": "ToldTheRest", "payload": Record<symbol, never> });
+cost_micros: number | null, } } | { "kind": "ShotFired", "payload": { 
+/**
+ * The user pays no price for it (ELM-14).
+ */
+shooter: AgentId | "user", target: AgentId, reason: string, } } | { "kind": "TimeWarning", "payload": { seconds_left: number, } } | { "kind": "SettingChanged", "payload": Setting } | { "kind": "SpeakerPicked", "payload": { agent: AgentId, } } | { "kind": "ModelChanged", "payload": { agent: AgentId, provider: string, model: string, } } | { "kind": "ToldTheRest", "payload": Record<symbol, never> });

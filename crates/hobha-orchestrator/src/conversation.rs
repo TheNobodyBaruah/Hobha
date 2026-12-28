@@ -339,6 +339,18 @@ impl Conversation {
         self.ask(Request::Pick(agent)).await
     }
 
+    /// The user fires at an agent (ELM-14). If that agent has the turn, it is cut off. If another one has it, the shot
+    /// waits for the end of the turn, and can be taken back until then.
+    pub async fn fire(&self, target: AgentId, reason: &str) -> Result<(), Refused> {
+        let reason = reason.to_owned();
+        self.ask(Request::Fire { target, reason }).await
+    }
+
+    /// If there is no shot that waits, nothing changes.
+    pub async fn take_back_shot(&self) -> Result<(), Refused> {
+        self.ask(Request::TakeBackShot).await
+    }
+
     pub async fn change(&self, setting: Setting) -> Result<(), Refused> {
         self.ask(Request::Change(setting)).await
     }

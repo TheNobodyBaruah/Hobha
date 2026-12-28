@@ -316,7 +316,7 @@ fn ctx_04_one_huge_message_is_shortened_and_says_so() {
 fn ctx_03_what_is_still_true_stays() {
     let mut table = small(4_000);
     table.add(EventPayload::ShotFired {
-        shooter: TOM,
+        shooter: Author::Agent(TOM),
         target: RIYA,
         reason: "REASON".into(),
     });

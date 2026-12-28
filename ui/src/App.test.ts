@@ -54,7 +54,7 @@ let asked: { what: string; body: any; headers: Record<string, string> }[]
 
 const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
-  thinking_off_all: false, shots: { enabled: false, rounds_without_shots: 2, max_shots: null },
+  thinking_off_all: false, shots: { enabled: false, user_may_fire: false, rounds_without_shots: 2, max_shots: null },
 }
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {} })
 const session = (more = {}) => ({
@@ -1094,7 +1094,7 @@ test('elm-01 elm-11 elm-12 elimination is off at first, and warns below 4 agents
   type('Name', 'Agent #')
   press('Start')
   await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
-  expect(sent()).toEqual({ enabled: true, rounds_without_shots: 3, max_shots: 1 })
+  expect(sent()).toEqual({ enabled: true, user_may_fire: false, rounds_without_shots: 3, max_shots: 1 })
   await see('Conversation') // or it would open after this test, and disturb the next ones
 })
 
@@ -1214,6 +1214,146 @@ test('elm-07 hist-06 a replay shows the scene at any place, and stands still in 
   }
   press('End replay')
   expect(caption()).toBeUndefined()
+})
+
+test('elm-14 the setup has a switch of its own for the user', async () => {
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  await fillIn()
+  const box = [...document.querySelectorAll('label')].find((one) => one.textContent!.includes('I may fire at agents'))!
+  expect(box.querySelector('input')!.checked).toBe(false)
+  box.querySelector('input')!.click()
+  flushSync()
+  expect(shown()).toContain('it cannot be changed later')
+  expect(shown()).not.toContain('Rounds without shots') // these are only for agents
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
+  const { shots } = asked.find((one) => one.what === 'POST /api/sessions')!.body.settings
+  expect(shots).toEqual({ enabled: false, user_may_fire: true, rounds_without_shots: 2, max_shots: null })
+  await see('Conversation')
+})
+
+const mayFire = (more = {}) => ({ ...settings, shots: { ...settings.shots, user_may_fire: true }, ...more })
+const yours = (seq: number, target: string, reason = '') => event(seq, 'ShotFired', { shooter: 'user', target, reason }, new Date().toISOString())
+function aimAt(agent: string) {
+  press('Fire…')
+  const box = document.querySelector<HTMLSelectElement>('form.ask select')!
+  box.value = [...box.options].find((one) => one.textContent === agent)!.value
+  box.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+}
+const buttons = () => [...document.querySelectorAll('button')].map((one) => one.textContent!.trim())
+
+test('elm-14 the user chooses an agent, and can take the shot back until the speaker has finished', async () => {
+  const { send, now } = talking(session({ agents: three, settings: mayFire() }))
+  answers['POST /api/sessions/s1/shot'] = () => new Response(null, { status: 204 })
+  answers['DELETE /api/sessions/s1/shot'] = () => new Response(null, { status: 204 })
+  send(event(2, 'TurnStarted', { agent: 'a1' }))
+  await see('thinking…')
+  aimAt('Riya')
+  expect(shown()).toContain('Riya is then out for good.')
+  expect(shown()).not.toContain('This also ends the conversation')
+  type('Reason', '<b>Too loud.</b>')
+  press('Fire at Riya')
+  await see('You fire at Riya when Sam has finished.')
+  expect(asked.at(-1)).toMatchObject({ what: 'POST /api/sessions/s1/shot', body: { target: 'a2', reason: '<b>Too loud.</b>' } })
+  expect(buttons()).not.toContain('Fire…') // one at a time
+  press('Take back')
+  await vi.waitFor(() => expect(times('DELETE /api/sessions/s1/shot')).toBe(1))
+  await vi.waitFor(() => expect(buttons()).toContain('Fire…'))
+
+  aimAt('Riya')
+  press('Fire at Riya')
+  await see('You fire at Riya when Sam has finished.')
+  now({ agents: [three[0], { ...three[1], state: 'eliminated' }, three[2]], settings: mayFire(), last_seq: 3 })
+  send(yours(3, 'a2', '<b>Too loud.</b>'))
+  await see('You fired at Riya: “<b>Too loud.</b>” Riya is out.')
+  expect(shown()).not.toContain('only listens from now on')
+  expect(document.querySelector('[role=log] b, .caption b')).toBeNull() // SEC-06
+  expect(caption()).toBe('You fire at Riya “<b>Too loud.</b>”')
+  expect(buttons()).not.toContain('Take back')
+  expect(document.querySelector('.user .sign')!.textContent!.trim()).toBe('firing')
+  expect(document.querySelectorAll('.laser line')).toHaveLength(2)
+  expect(document.querySelector('textarea')).not.toBeNull() // no price: the user can still write
+  await vi.waitFor(() => expect(buttons()).toContain('Fire…'))
+})
+
+test('elm-14 there is a warning if the shot ends the conversation, and none if the user takes part and one is left', async () => {
+  const { now, send } = talking(session({ settings: mayFire({ user_takes_part: false }) }))
+  await see('Tea?')
+  aimAt('Riya')
+  expect(shown()).toContain('This also ends the conversation, because only one agent would be left.')
+  press('Cancel')
+  expect(document.querySelector('form.ask')).toBeNull()
+  now({ settings: mayFire(), last_seq: 2 })
+  send(event(2, 'SettingChanged', { name: 'user_takes_part', value: true }))
+  await see('Fire…')
+  await vi.waitFor(() => {
+    if (!document.querySelector('form.ask')) aimAt('Riya')
+    expect(shown()).not.toContain('This also ends the conversation')
+  })
+})
+
+test('elm-14 nobody can fire without the switch, in a pause, or after the end', async () => {
+  const { send, now } = talking()
+  await see('Tea?')
+  expect(buttons()).not.toContain('Fire…')
+  now({ settings: mayFire(), status: 'paused', last_seq: 2 })
+  send(event(2, 'SessionPaused', { interrupted: false, after_failures: false }))
+  await vi.waitFor(() => expect(buttons()).toContain('Fire…'))
+  const fire = () => [...document.querySelectorAll('button')].find((one) => one.textContent!.trim() === 'Fire…')
+  expect(fire()!.disabled).toBe(true)
+  now({ settings: mayFire(), status: 'ending', last_seq: 3 })
+  send(event(3, 'SessionEnding', { reason: 'user_stopped' }))
+  await vi.waitFor(() => expect(buttons()).not.toContain('Fire…'))
+})
+
+test('elm-14 a shot that waits is gone if it is refused, if an agent was faster, or at the end', async () => {
+  const { send, now } = talking(session({ agents: three, settings: mayFire() }))
+  send(event(2, 'TurnStarted', { agent: 'a3' }))
+  await see('thinking…')
+  answers['POST /api/sessions/s1/shot'] = () => refuse('agent_is_out', 'Nobody can fire at that agent any more.')
+  aimAt('Riya')
+  press('Fire at Riya')
+  await see('Nobody can fire at that agent any more.')
+  expect(buttons()).not.toContain('Take back')
+  answers['POST /api/sessions/s1/shot'] = () => new Response(null, { status: 204 })
+  aimAt('Riya')
+  press('Fire at Riya')
+  await see('You fire at Riya when Tom has finished.')
+  send(fires(3, new Date().toISOString()))
+  await see('Sam fired at Riya')
+  expect(buttons()).not.toContain('Take back')
+  aimAt('Tom')
+  press('Fire at Tom')
+  await see('You fire at Tom when this scene is over.')
+  now({ agents: afterwards, settings: mayFire(), status: 'paused', last_seq: 4 })
+  send(event(4, 'SessionPaused', { interrupted: false, after_failures: false }))
+  await see('You fire at Tom when the conversation goes on.')
+  send(event(5, 'SessionEnding', { reason: 'user_stopped' }))
+  await vi.waitFor(() => expect(buttons()).not.toContain('Take back'))
+})
+
+test('elm-14 who only listens is at the table just for the scene', async () => {
+  const { send, now } = talking(session({ agents: three, settings: mayFire({ user_takes_part: false }) }))
+  await see('Tea?')
+  press('3D')
+  await vi.waitFor(() => expect(room.played).not.toHaveLength(0))
+  const seen = () => room.did.filter((one) => one === 'name user').length
+  expect(seen()).toBe(0)
+  const tables = room.shown.length
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  now({ agents: [three[0], { ...three[1], state: 'eliminated' }, three[2]], settings: mayFire({ user_takes_part: false }), last_seq: 2 })
+  send(yours(2, 'a2'))
+  await vi.waitFor(() => expect(caption()).toBe('You fire at Riya'))
+  expect(room.played.at(-1)).toMatchObject({ scene: { shooter: 'user', target: 'a2' }, moods: { a1: 'idle', a2: 'hit' } })
+  expect(seen()).toBe(1)
+  expect(document.querySelector('.names')!.textContent).toContain('You')
+  vi.advanceTimersByTime(4100)
+  flushSync()
+  expect(caption()).toBeUndefined()
+  expect(document.querySelector('.names')!.textContent).not.toContain('You')
+  expect(room.shown).toHaveLength(tables) // nobody else had to sit down again
+  vi.useRealTimers()
 })
 
 test('elm-03 the chat says why a shot had no effect', async () => {

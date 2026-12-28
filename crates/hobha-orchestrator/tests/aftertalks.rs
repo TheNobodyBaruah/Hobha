@@ -29,6 +29,7 @@ async fn over() -> Table {
         user_takes_part: true,
         shots: ShotRules {
             enabled: true,
+            user_may_fire: true,
             rounds_without_shots: 0,
             max_shots: None,
         },
@@ -370,6 +371,21 @@ async fn aft_05_stop_does_not_lose_a_message() {
     );
 }
 
+/// Although the user was allowed to fire in the conversation.
+#[tokio::test(start_paused = true)]
+async fn elm_14_nobody_can_fire_in_an_aftertalk() {
+    let table = over().await;
+    let sam = MockProvider::default();
+    let after = After::with(&table, SAM, sam.clone()).await;
+    let setup = table.store.setup(after.id).await.unwrap();
+    assert_eq!(setup.settings.shots, ShotRules::default());
+    after.asks("So?").await;
+    let refused = after.talk.fire(after.agent, "").await;
+    assert!(matches!(refused, Err(Refused::NotInAftertalk)));
+    let prompt = format!("{:?}", sam.requests()[0]);
+    assert!(!prompt.contains("may remove an agent"), "{prompt}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn aft_05_an_aftertalk_can_never_end_or_get_a_limit() {
     let table = over().await;
@@ -583,7 +599,7 @@ async fn too_long() -> Table {
         add(says(RIYA, &format!("Tea {number}."))).await;
     }
     add(EventPayload::ShotFired {
-        shooter: agent(SAM),
+        shooter: Author::Agent(agent(SAM)),
         target: agent(TOM),
         reason: "Too loud.".into(),
     })

@@ -236,6 +236,12 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             Public,
         ),
         (
+            users_shot(2),
+            json!({ "kind": "ShotFired", "payload": {
+                "shooter": "user", "target": other, "reason": "It keeps repeating itself." } }),
+            Public,
+        ),
+        (
             E::TimeWarning { seconds_left: 60 },
             json!({ "kind": "TimeWarning", "payload": { "seconds_left": 60 } }),
             Public,

@@ -2,14 +2,56 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: The user can fire at agents (M6.5)
+
+**What the owner decided (ELM-14)**
+
+- **The user pays no price.** They can go on writing, and fire again.
+- **It has a switch of its own in the setup,** "I may fire at agents". It is off by default, works also when agents may
+  not fire at each other, and cannot be changed later.
+- **"Rounds without shots" and "Most shots" are only for agents.** Shots of the user are not counted.
+- **The agents are told in one sentence** that the user may remove an agent. Without the switch they are not.
+- **If the target has the turn, it is cut off at once.** If another agent has it, the shot waits, and can be taken back.
+- **The user can also fire while they only listen.** Their figure is then at the table just for the scene.
+- **A red laser from the eyes,** and not a blaster or a golden beam.
+
+**How it works**
+
+- **The shot is saved at one single place,** at the beginning of each step of the conversation, when nobody speaks. Until
+  then it is only remembered. So Stop, the time limit and a shot of an agent need no special rules: the shot is checked
+  again when it is saved, and has no effect if it is not possible any more.
+- **There is at most one that waits.** A second one takes its place. The page offers the next one only after the first.
+- **A shot that waits is forgotten when Hobha closes.** If only the page is loaded again, the shot still happens, but the
+  page does not show that it waits.
+- **In a pause the user cannot fire.** The scene belongs to a conversation that runs. A shot that already waits stays, and
+  is fired when the conversation goes on.
+- **A summary or search for the next turn is dropped when the user fires,** because it may be for the one who is hit.
+- **The shooter is saved as `"user"`, or as the id of the agent as before.** So older conversations and exports stay
+  readable, and no migration is needed.
+- **The target is told that the user removed it, but not why,** as after a shot of an agent. It hears the reason in the
+  after-talk (AFT-06), or that there was none.
+
+**The laser**
+
+- **Two straight beams go from the eyes to the target.** A test measures at every table, with every creature in every
+  seat, that they touch nobody else.
+- **Everything about it grows once and goes away once,** so it does not flicker (UI-07). With less movement, only the words
+  are shown, as in the scene of an agent.
+- **The flat view shows two red lines,** because there the scene has no other picture of who fired.
+
+**New address:** `POST` and `DELETE /api/sessions/{id}/shot`. They need the token like all others (SEC-02).
+
 ## 2026-12-28: No container is deleted while it is starting (TOOL-06)
 
-- **A container can only be deleted after its start has ended.** Before, an agent that was stopped during the start sent
-  the delete at once, and a second one after the start.
-- **Why:** on GitHub's computers one container still stayed after the last fix, on `main` too. Docker never refused, so
-  asking again did not help. Docker also answers "done" if there is no such container.
-- **What is not proven:** that Docker keeps a container which is deleted in the middle of its start. It fits what was
-  seen there, but in about 370 tries on the owner's PC it did not happen.
+- **A container can only be deleted after its start has ended,** and a thread of its own waits for that.
+- **Why:** on GitHub's computers one container still stayed after the last fix. Docker sometimes needs about 8 seconds for
+  a start there. A test that gave up its command after 6 seconds was over before that, and the task that should have
+  deleted the container ended with the test. The delete that was sent then came too early.
+- **What is proven:** with real containers and a start slowed by 7 seconds, the old code failed in the same three tests as
+  on GitHub, and the new code passed. Not proven is what exactly Docker did with the early delete there.
+- **The first attempt (#38) was not enough.** It waited for the end of the start too, but in a task, and not in a thread.
+- **In the app this was hardly possible,** because its runtime lives as long as Hobha. If Hobha closes during a start, the
+  container still ends by itself after 150 seconds.
 
 ## 2026-12-28: After-talks in the library (M6.4)
 

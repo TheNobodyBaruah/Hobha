@@ -23,6 +23,7 @@ fn prd_10_the_typescript_types_are_written() {
     PromptPreview::export_all(&config).unwrap();
     SayRequest::export_all(&config).unwrap();
     PickRequest::export_all(&config).unwrap();
+    ShotRequest::export_all(&config).unwrap();
     AftertalkRequest::export_all(&config).unwrap();
     Setting::export_all(&config).unwrap();
     ModelChoice::export_all(&config).unwrap();

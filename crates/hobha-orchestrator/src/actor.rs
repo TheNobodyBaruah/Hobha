@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::log::Log;
 use crate::room::Room;
+use crate::shots::Shot;
 use crate::{Connect, Live, Providers, Refused};
 
 /// RUN-08: when agents are told to wrap up.
@@ -61,6 +62,12 @@ pub enum Request {
         tool: String,
         mode: GrantMode,
     },
+    /// The user fires at an agent (ELM-14).
+    Fire {
+        target: AgentId,
+        reason: String,
+    },
+    TakeBackShot,
     /// AFT-07.
     ChangeModel {
         provider: Uuid,
@@ -95,6 +102,9 @@ pub struct Actor {
     pub(crate) grace_ends: Option<Instant>,
     /// When the scene of the last shot is over. `None` if nobody has fired, or once that was waited for.
     scene_ends: Option<Instant>,
+    /// The user has fired, and it is not saved yet (ELM-14). Only `go_on` saves it, at a moment when it is sure that the
+    /// conversation is running and nobody is speaking.
+    pub(crate) users_shot: Option<Shot>,
     /// What the last answer about a tool was.
     pub(crate) said_yes: bool,
     /// What the user wrote during a turn, and whom they picked. Saved after it, because the end of a
@@ -144,6 +154,7 @@ impl Actor {
             stop_now: false,
             grace_ends: None,
             scene_ends: None,
+            users_shot: None,
             said_yes: false,
             meanwhile: Vec::new(),
         }
@@ -205,6 +216,9 @@ impl Actor {
             }
             return Ok(());
         }
+        if self.fire_for_the_user().await? {
+            return Ok(());
+        }
         let progress = &self.log.progress;
         let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
         let cost_unknown = progress.cost_limit_fails();
@@ -259,8 +273,8 @@ impl Actor {
     }
 
     /// Waits for something that has to be done before a turn. The user and the clock are still heard, and
-    /// nobody is speaking. `None` if the conversation does not go on, or goes on with another model. Then the work is
-    /// dropped.
+    /// nobody is speaking. `None` if the conversation does not go on, or goes on with another model, or if the user has
+    /// fired: the work may be for the one who was hit. Then the work is dropped.
     pub(crate) async fn wait_for<T>(
         &mut self,
         work: impl Future<Output = T>,
@@ -280,7 +294,10 @@ impl Actor {
                     self.look_at_the_time().await?;
                 }
             }
-            if self.log.session.status != SessionStatus::Running || self.takeovers != takeovers {
+            // During the scene of a shot, the next one waits for the end of that (ELM-14).
+            let user_fires = self.users_shot.is_some() && self.scene_ends.is_none();
+            let runs = self.log.session.status == SessionStatus::Running;
+            if !runs || self.takeovers != takeovers || user_fires {
                 return Ok(None);
             }
         }
@@ -294,6 +311,11 @@ impl Actor {
             Request::Change(setting) => self.change(setting).await,
             Request::Approve { call, yes } => self.approve(call, yes).await,
             Request::Grant { agent, tool, mode } => self.grant(agent, tool, mode).await,
+            Request::Fire { target, reason } => self.take_aim(target, &reason),
+            Request::TakeBackShot => {
+                self.users_shot = None;
+                Ok(())
+            }
             Request::ChangeModel { provider, model } => {
                 self.change_model(provider, &model, in_turn).await
             }

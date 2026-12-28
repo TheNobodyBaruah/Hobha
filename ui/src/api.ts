@@ -32,6 +32,7 @@ import type { SearchView } from './generated/SearchView'
 import type { ServerWay } from './generated/ServerWay'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
+import type { ShotRequest } from './generated/ShotRequest'
 import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
@@ -152,6 +153,9 @@ export class Api {
   say = (id: string, message: SayRequest): Promise<void> =>
     this.#ask('POST', `/api/sessions/${id}/messages`, message)
   pick = (id: string, agent: AgentId): Promise<void> => this.#ask('POST', `/api/sessions/${id}/floor`, { agent })
+  /** ELM-14. */
+  fire = (id: string, shot: ShotRequest): Promise<void> => this.#ask('POST', `/api/sessions/${id}/shot`, shot)
+  takeBack = (id: string): Promise<void> => this.#ask('DELETE', `/api/sessions/${id}/shot`)
   change = (id: string, setting: Setting): Promise<void> =>
     this.#ask('PATCH', `/api/sessions/${id}/settings`, setting)
 

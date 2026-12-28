@@ -102,8 +102,8 @@ export interface Draft extends Limits {
   takesPart: boolean
   floor: FloorPolicy
   thinkingOffAll: boolean
-  /** Elimination (ELM-01, ELM-11). The numbers count only when it is on. */
-  shots: { on: boolean; rounds: number | null; most: number | null }
+  /** Elimination (ELM-01, ELM-11). The numbers count only when it is on. `mine`: the user may fire (ELM-14). */
+  shots: { on: boolean; mine: boolean; rounds: number | null; most: number | null }
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
   saved: { id: string; request: string } | null
 }
@@ -122,7 +122,7 @@ export function newDraft(): Draft {
     takesPart: false,
     floor: template.floor,
     thinkingOffAll: false,
-    shots: { on: false, rounds: ROUNDS_WITHOUT_SHOTS, most: null },
+    shots: { on: false, mine: false, rounds: ROUNDS_WITHOUT_SHOTS, most: null },
     limit: 'none',
     minutes: 60,
     clock: '',
@@ -234,13 +234,13 @@ export function toLimits(limits: Limits, now: Date): LimitSettings | string {
   }
 }
 
-function toShots({ on, rounds, most }: Draft['shots']): ShotRules | string {
-  if (!on) return { enabled: false, rounds_without_shots: ROUNDS_WITHOUT_SHOTS, max_shots: null }
+function toShots({ on, mine, rounds, most }: Draft['shots']): ShotRules | string {
+  if (!on) return { enabled: false, user_may_fire: mine, rounds_without_shots: ROUNDS_WITHOUT_SHOTS, max_shots: null }
   if (!whole(rounds, 0)) return 'The rounds without shots must be a whole number, or 0.'
   if (most !== null && !whole(most, 1)) {
     return 'The number of shots must be a whole number above 0. Leave it empty for no limit.'
   }
-  return { enabled: true, rounds_without_shots: rounds!, max_shots: most }
+  return { enabled: true, user_may_fire: mine, rounds_without_shots: rounds!, max_shots: most }
 }
 
 /** The other way round: the form for a conversation that runs. */

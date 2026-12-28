@@ -119,7 +119,7 @@ export function moment(events: Event[], count: number, takesPartAtTheEnd: boolea
     else if (event.kind === 'SessionEnding') status = 'ending'
     else if (event.kind === 'SessionEnded') status = 'ended'
     else if (event.kind === 'ShotFired') {
-      out[event.payload.shooter] = 'silenced'
+      if (event.payload.shooter !== 'user') out[event.payload.shooter] = 'silenced' // the user pays no price (ELM-14)
       out[event.payload.target] = 'eliminated'
     } else if (event.kind === 'SettingChanged' && event.payload.name === 'user_takes_part') takesPart = event.payload.value
   }

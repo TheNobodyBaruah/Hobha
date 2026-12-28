@@ -114,11 +114,13 @@ impl Screen {
                 shooter,
                 target,
                 reason,
-            } => format!(
-                "[{} fired at {}: {reason}]",
-                self.name(*shooter),
-                self.name(*target)
-            ),
+            } => {
+                let shooter = match shooter {
+                    Author::User => "You".to_owned(),
+                    Author::Agent(agent) => self.name(*agent).to_owned(),
+                };
+                format!("[{shooter} fired at {}: {reason}]", self.name(*target))
+            }
             EventPayload::TimeWarning { seconds_left } => {
                 format!("[About {seconds_left} seconds are left]")
             }

@@ -22,7 +22,7 @@ async fn over(api: &Api, store: &MemoryStore) -> SessionView {
     for payload in [
         EventPayload::SessionStarted {},
         EventPayload::ShotFired {
-            shooter: sam,
+            shooter: Author::Agent(sam),
             target: tom,
             reason: "Too loud.".into(),
         },

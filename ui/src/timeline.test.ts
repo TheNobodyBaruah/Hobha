@@ -117,3 +117,8 @@ test('hist-06 elm-07 a fast replay shows every scene at its own speed, and misse
   expect(advance(line, 9900, 40, 8)).toBeCloseTo(10_000 + 27.5) // it stops at the beginning, and goes on slowly
   expect(advance(line, 0, 1e6, 8)).toBeGreaterThan(line.length)
 })
+
+test('elm-14 a shot of the user puts only the target out', () => {
+  const fired = events([0, 'SessionStarted'], [5, 'ShotFired', { ...shot, shooter: 'user', reason: '' }])
+  expect(moment(fired, 2, true).out).toEqual({ riya: 'eliminated' })
+})

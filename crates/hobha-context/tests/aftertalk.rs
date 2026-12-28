@@ -18,7 +18,7 @@ const SECRETS: [&str; 4] = ["Too loud", "Poor Tom", "Milk first", "the whole sto
 
 fn shot(shooter: AgentId, target: AgentId, reason: &str) -> EventPayload {
     EventPayload::ShotFired {
-        shooter,
+        shooter: Author::Agent(shooter),
         target,
         reason: reason.into(),
     }
@@ -225,6 +225,34 @@ fn aft_06_the_rest_is_told_with_the_reason() {
     // The summary is about the same messages.
     knows_not(text, &["the whole story"]);
     assert_eq!(text.matches("Poor Tom.").count(), 1);
+}
+
+/// ELM-14: the agent talks with the one who removed it. It learns why only when it is told the rest.
+#[test]
+fn elm_14_whoever_was_removed_by_the_user_hears_the_reason_later() {
+    for reason in ["Too loud.", ""] {
+        let mut before = conversation();
+        before.add(EventPayload::ShotFired {
+            shooter: Author::User,
+            target: RIYA,
+            reason: reason.into(),
+        });
+        before.says(Author::User, None, "That was me.");
+        let mut talk = asked(talk_with(RIYA, before));
+        let text = talk.all_text(ME);
+        knows(&text, "[Kim (the user) removed you from the conversation.]");
+        knows(&text, "Nobody has told you why you were removed");
+        knows_not(&text, &["That was me."]);
+        talk.add(EventPayload::ToldTheRest {});
+        talk.says(Author::User, None, "And now?");
+        let text = talk.all_text(ME);
+        knows(&text, "That was me.");
+        if reason.is_empty() {
+            knows(&text, "Kim (the user) gave no reason.");
+        } else {
+            knows(&text, "The reason that Kim (the user) gave:]\n> Too loud.");
+        }
+    }
 }
 
 #[test]

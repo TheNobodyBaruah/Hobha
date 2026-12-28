@@ -82,6 +82,7 @@ impl EventStore for PgStore {
             "last_speaker_seconds": new.settings.last_speaker_seconds,
             "waiting_counts": new.settings.waiting_counts,
             "shots": {
+                "user_may_fire": new.settings.shots.user_may_fire,
                 "rounds_without_shots": new.settings.shots.rounds_without_shots,
                 "max_shots": new.settings.shots.max_shots,
             },

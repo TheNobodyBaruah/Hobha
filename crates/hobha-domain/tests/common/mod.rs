@@ -83,7 +83,16 @@ pub fn participant(number: u128, role: Role) -> Participant {
 
 pub fn shot(shooter: u128, target: u128) -> EventPayload {
     EventPayload::ShotFired {
-        shooter: agent(shooter),
+        shooter: Author::Agent(agent(shooter)),
+        target: agent(target),
+        reason: "It keeps repeating itself.".into(),
+    }
+}
+
+/// A shot of the user.
+pub fn users_shot(target: u128) -> EventPayload {
+    EventPayload::ShotFired {
+        shooter: Author::User,
         target: agent(target),
         reason: "It keeps repeating itself.".into(),
     }

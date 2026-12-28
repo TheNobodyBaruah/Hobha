@@ -87,6 +87,31 @@ export function shooterAt(time: number): Role {
   }
 }
 
+/** The user fires without a blaster, and is neither silenced nor dimmed (ELM-14). `visits`: is there just for this. */
+export function userAt(time: number, visits: boolean): Role {
+  const { stands, jumps, turned } = shooterAt(time)
+  return {
+    ...nobody(time < BEATS.sits ? 'firing' : 'idle'),
+    stands,
+    jumps,
+    turned,
+    size: visits ? soft(time, 0, 0.3) - soft(time, SCENE / 1000 - 0.25, SCENE / 1000) : 1,
+  }
+}
+
+/** The laser from the eyes of the user (ELM-14). It never flickers: everything grows once and goes away once. */
+export function laserAt(time: number): { glow: number; reach: number; strong: number } {
+  const { stands, fires, hits, dizzy } = BEATS
+  const over = 1 - soft(time, dizzy + 0.15, dizzy + 0.6)
+  return {
+    /** Of the eyes, before it fires. */
+    glow: soft(time, stands, fires) * over,
+    /** How much of the way it has gone. */
+    reach: part(time, fires, hits),
+    strong: soft(time, fires, fires + 0.2) * over,
+  }
+}
+
 export function targetAt(time: number): Role {
   const { hits, dizzy, gone } = BEATS
   return {

@@ -34,6 +34,8 @@
   const takesPart = $derived(talk.session?.settings.user_takes_part ?? false)
   /** Changes only if someone else sits there, and not with every word that is said. */
   const people = $derived(JSON.stringify(agents.map(({ id, avatar }): Person => ({ id, avatar }))))
+  /** Who only listens is on the stool just for the scene of their own shot (ELM-14). */
+  const userSeen = $derived(takesPart || talk.scene?.shooter === 'user')
   const calm = () => movement === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches
   const pick = (id: string) => {
     if (id !== 'user') onfocus(id)
@@ -87,7 +89,7 @@
 ></canvas>
 {#if stage}
   <div class="names">
-    {#if takesPart}<span class="name" {@attach above('user')}>{talk.name('user')}</span>{/if}
+    {#if userSeen}<span class="name" {@attach above('user')}>{talk.name('user')}</span>{/if}
     {#each agents as agent (agent.id)}
       <button
         class={[

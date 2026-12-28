@@ -105,6 +105,14 @@ pub enum Refused {
     EmptyMessage,
     #[error("that agent cannot answer")]
     AgentCannotAnswer,
+    /// The setup does not allow it (ELM-14).
+    #[error("in this conversation you cannot fire at agents")]
+    UserMayNotFire,
+    #[error("the conversation is paused. Continue it first")]
+    Paused,
+    /// It was shot, or has fired, or is the moderator.
+    #[error("nobody can fire at that agent any more")]
+    AgentIsOut,
     /// There is no open question about this call. Maybe it was answered already, or the time for it was over.
     #[error("nobody is waiting for this answer any more")]
     NotAsked,
