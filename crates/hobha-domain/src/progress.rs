@@ -114,6 +114,10 @@ impl Progress {
                     self.failed_in_a_row += 1;
                     self.finish_turn(*agent, event.seq);
                 }
+                Some(CancelReason::Fired) => {
+                    self.failed_in_a_row = 0;
+                    self.finish_turn(*agent, event.seq);
+                }
                 Some(CancelReason::Stopped) | None => self.finish_turn(*agent, event.seq),
             },
             EventPayload::MessageCommitted {
@@ -158,7 +162,7 @@ impl Progress {
             | EventPayload::ToolsLeftOut { .. }
             | EventPayload::SummaryCreated { .. }
             | EventPayload::MessagesLeftOut { .. }
-            | EventPayload::ShotFired { .. } => {}
+            | EventPayload::ShotFired { .. } => {} // `next_speaker` looks at who can still speak
         }
         self.last_event = Some(event.at);
         self.count_round(session);

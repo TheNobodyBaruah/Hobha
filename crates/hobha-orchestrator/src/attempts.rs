@@ -30,6 +30,8 @@ pub enum TurnItem {
     Summary(String),
     /// What the model needs back with this reply (THK-04).
     Data(Value),
+    /// It begins to ask for a tool. The calls come later, in the same order.
+    CallBegins,
     /// It asks for a tool. Nothing may be done before `Finished`, because the reply can still break off.
     Call(ToolCall),
     Usage(Usage),
@@ -68,6 +70,7 @@ pub fn attempts(
                     Some(Ok(StreamItem::ThoughtDelta(thought))) => yield TurnItem::Thought(thought),
                     Some(Ok(StreamItem::SummaryDelta(summary))) => yield TurnItem::Summary(summary),
                     Some(Ok(StreamItem::ReasoningData(data))) => yield TurnItem::Data(data),
+                    Some(Ok(StreamItem::CallBegins)) => yield TurnItem::CallBegins,
                     Some(Ok(StreamItem::ToolCall(call))) => {
                         said_something = true;
                         yield TurnItem::Call(call);

@@ -173,8 +173,11 @@ impl Reader for Reply {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => self.count(&event["message"]["usage"]),
             "content_block_start" => {
-                self.blocks
-                    .insert(index, take(&mut event, "/content_block"));
+                let block = take(&mut event, "/content_block");
+                if block["type"] == "tool_use" {
+                    items.push(StreamItem::CallBegins);
+                }
+                self.blocks.insert(index, block);
             }
             "content_block_delta" => items.extend(self.add(index, &event["delta"])),
             "message_delta" => {

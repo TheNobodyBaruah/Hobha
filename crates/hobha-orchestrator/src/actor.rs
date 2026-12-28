@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use hobha_domain::{
-    AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seq,
-    SessionStatus, Setting, SetupRefused, Source, TimeLimit, control, enough_speakers,
+    AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seat,
+    Seq, SessionStatus, Setting, SetupRefused, Source, TimeLimit, control, enough_speakers,
     interruption,
 };
 use hobha_store::{NewAgent, StoreError};
@@ -189,7 +189,11 @@ impl Actor {
             self.log.record(pause).await?;
             return Ok(());
         }
-        // Asked after the pause, because the end is final and a paused limit can still be raised.
+        // Asked after the pause, because the end is final. Until then a limit can still be raised, and the user can
+        // still join the last agent.
+        if self.too_few_speakers() {
+            return Ok(self.end(EndReason::NotEnoughSpeakers).await?);
+        }
         if progress.turns_used_up() {
             return Ok(self.end(EndReason::TurnLimit).await?);
         }
@@ -292,7 +296,9 @@ impl Actor {
                 }
                 self.providers = self.connect.connect(&self.log.setup).await;
                 let mut seats = self.log.session.seats.iter();
-                if let Some(seat) = seats.find(|seat| !self.providers.contains_key(&seat.id)) {
+                let missing =
+                    |seat: &&Seat| seat.can_speak() && !self.providers.contains_key(&seat.id);
+                if let Some(seat) = seats.find(missing) {
                     return Err(Refused::NoProvider(seat.id));
                 }
                 self.room.forget_sizes();
@@ -340,7 +346,7 @@ impl Actor {
         self.record_after_turn(picked, in_turn).await
     }
 
-    fn check_can_speak(&self, agent: AgentId) -> Result<(), Refused> {
+    pub(crate) fn check_can_speak(&self, agent: AgentId) -> Result<(), Refused> {
         match self.log.session.seat(agent) {
             Some(seat) if seat.can_speak() => Ok(()),
             _ => Err(Refused::AgentCannotAnswer),

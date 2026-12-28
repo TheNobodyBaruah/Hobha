@@ -18,6 +18,7 @@ use hobha_tools::{Mode, Toolbox};
 use tokio::time::{sleep, timeout};
 
 use crate::actor::{Actor, Halt};
+use crate::shots::FIRE_AT;
 use crate::{Connect, Live, Refused};
 
 /// A model on this computer may need a minute for a summary. After this the conversation goes on without one.
@@ -182,7 +183,8 @@ impl Actor {
             }
         }
         // Asked again, because the user may have changed a grant during the search.
-        tools.retain(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny);
+        let policy = &self.log.policy;
+        tools.retain(|tool| tool.name == FIRE_AT || policy.mode(&agent, &tool.name) != Mode::Deny);
         self.take_turn(agent, &found, tools).await
     }
 
@@ -326,6 +328,7 @@ async fn read(
             StreamItem::ThoughtDelta(_)
             | StreamItem::SummaryDelta(_)
             | StreamItem::ReasoningData(_)
+            | StreamItem::CallBegins
             | StreamItem::ToolCall(_) => {} // it was told about none
         }
     }

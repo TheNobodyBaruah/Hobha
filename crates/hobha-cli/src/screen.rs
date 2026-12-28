@@ -110,6 +110,15 @@ impl Screen {
             EventPayload::SessionStarted {} | EventPayload::SessionResumed {} => {
                 "[Running]".to_owned()
             }
+            EventPayload::ShotFired {
+                shooter,
+                target,
+                reason,
+            } => format!(
+                "[{} fired at {}: {reason}]",
+                self.name(*shooter),
+                self.name(*target)
+            ),
             EventPayload::TimeWarning { seconds_left } => {
                 format!("[About {seconds_left} seconds are left]")
             }

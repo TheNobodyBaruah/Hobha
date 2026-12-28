@@ -137,6 +137,18 @@ fn reply(service: Service, whole: bool) -> String {
     }
 }
 
+/// The same answer, with these events before its last ones.
+fn with_last(whole: &str, last: usize, more: &[Value]) -> String {
+    let (_, body) = whole.split_once("\r\n\r\n").unwrap();
+    let mut parts: Vec<Value> = body
+        .split("\n\n")
+        .filter_map(|event| serde_json::from_str(event.strip_prefix("data: ")?).ok())
+        .collect();
+    let place = parts.len() - last;
+    parts.splice(place..place, more.iter().cloned());
+    events(&parts)
+}
+
 fn calls_of(items: &Items) -> Vec<ToolCall> {
     let calls = items.iter().filter_map(|item| match item {
         Ok(StreamItem::ToolCall(call)) => Some(call.clone()),
@@ -185,6 +197,45 @@ async fn tool_01_all_formats_give_the_same_calls() {
         assert_eq!(calls_of(&items), expected, "{service:?}");
         let done = Ok(StreamItem::Done(StopReason::UsesTools));
         assert_eq!(items.last(), Some(&done), "{service:?}");
+    }
+}
+
+/// ELM-05: only what was said before a certain call may count, so it must be known where each one began.
+#[tokio::test]
+async fn elm_05_it_is_known_which_words_came_before_a_call() {
+    let with_more = |service| {
+        let whole = reply(service, true);
+        let more = match service {
+            Service::OpenAi => {
+                json!({ "type": "response.output_text.delta", "delta": "And more." })
+            }
+            Service::Anthropic => {
+                let start = json!({ "type": "content_block_start", "index": 4,
+                    "content_block": { "type": "text", "text": "" } });
+                let delta = json!({ "type": "content_block_delta", "index": 4,
+                    "delta": { "type": "text_delta", "text": "And more." } });
+                return with_last(&whole, 2, &[start, delta]);
+            }
+            Service::Gemini => json!({ "candidates": [{ "content":
+                { "role": "model", "parts": [{ "text": "And more." }] } }] }),
+            _ => json!({ "choices": [{ "delta": { "content": "And more." } }] }),
+        };
+        with_last(&whole, 1, &[more])
+    };
+    for service in ALL {
+        let (items, _) = talk(service, with_more(service), with_tools("m")).await;
+        let mut said = String::new();
+        let mut before_calls = Vec::new();
+        for item in &items {
+            match item {
+                Ok(StreamItem::TextDelta(text)) => said.push_str(text),
+                Ok(StreamItem::CallBegins) => before_calls.push(said.clone()),
+                _ => {}
+            }
+        }
+        assert_eq!(said, "Let me look.And more.", "{service:?}");
+        assert_eq!(before_calls, ["Let me look."; 2], "{service:?}");
+        assert_eq!(calls_of(&items).len(), 2, "{service:?}");
     }
 }
 

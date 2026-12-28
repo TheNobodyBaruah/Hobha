@@ -64,8 +64,8 @@ impl EventStore for PgStore {
         sqlx::query(
             "INSERT INTO sessions
                (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
-                thinking_off_all)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                thinking_off_all, elimination)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
@@ -81,9 +81,14 @@ impl EventStore for PgStore {
             "cost_limit_micros": new.settings.cost_limit_micros,
             "last_speaker_seconds": new.settings.last_speaker_seconds,
             "waiting_counts": new.settings.waiting_counts,
+            "shots": {
+                "rounds_without_shots": new.settings.shots.rounds_without_shots,
+                "max_shots": new.settings.shots.max_shots,
+            },
             "user_name": new.user_name,
         }))
         .bind(new.settings.thinking_off_all)
+        .bind(new.settings.shots.enabled)
         .execute(&mut *tx)
         .await
         .map_err(|error| match constraint(&error) {
@@ -216,7 +221,7 @@ impl EventStore for PgStore {
         // None of this changes after the conversation is created, so two separate reads agree.
         let row = sqlx::query(
             "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
-                    thinking_off_all
+                    thinking_off_all, elimination
              FROM sessions WHERE id = $1",
         )
         .bind(id.0)
@@ -229,12 +234,13 @@ impl EventStore for PgStore {
             Some(name) => serde_json::from_value(name.clone())?,
             None => None, // conversations from before M2.1
         };
-        let settings = Settings {
+        let mut settings = Settings {
             user_takes_part: row.try_get("user_takes_part")?,
             floor_policy: from_text(row.try_get("floor_policy")?)?,
             thinking_off_all: row.try_get("thinking_off_all")?,
             ..serde_json::from_value(saved)?
         };
+        settings.shots.enabled = row.try_get("elimination")?;
 
         let mut grants: HashMap<Uuid, Grants> = HashMap::new();
         let rows =

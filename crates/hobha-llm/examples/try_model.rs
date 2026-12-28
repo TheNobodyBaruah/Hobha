@@ -125,6 +125,7 @@ async fn ask(
                 println!("It needs this reply back as it was.");
                 answer.reasoning = Some(data);
             }
+            StreamItem::CallBegins => {}
             StreamItem::ToolCall(call) => println!("It asks for {}: {}", call.name, call.input),
             StreamItem::Done(reason) => println!("Stopped because: {reason:?}"),
         }

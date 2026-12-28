@@ -197,12 +197,21 @@ fn elm_04_eliminated_agent_is_not_told_the_reason() {
     assert_eq!(read(&log, 4), "who and why");
 }
 
-/// The shooter's words from before the shot are saved after it, and must still be accepted.
+/// They are saved before the shot, so the agent that is shot has heard them, as everybody else has.
 #[test]
-fn elm_05_words_from_before_the_shot_are_kept() {
+fn elm_05_words_from_before_the_shot_are_heard_by_everyone() {
     let mut log = Log::running(4);
+    let turn = EventPayload::TurnStarted {
+        agent: agent(1),
+        tools: Vec::new(),
+    };
+    log.add(turn).unwrap();
+    let words = log.add(message(1, "I have heard enough.")).unwrap();
     log.shoot(1, 2);
-    assert!(log.add(message(1, "I have heard enough.")).is_ok());
+    for number in [2, 3] {
+        let seat = log.session.seat(agent(number)).unwrap();
+        assert_eq!(seat.read(&words), Reading::All(&words.payload));
+    }
 }
 
 #[test]
@@ -305,6 +314,80 @@ fn elm_11_no_more_shots_than_the_user_allowed() {
     assert_eq!(check(&log, &rules, 1, 2), Ok(()));
     log.shoot(1, 2);
     assert_eq!(check(&log, &rules, 3, 4), Err(ShotRefused::NoShotsLeft));
+}
+
+/// ELM-02: only an agent that could hit somebody now is told that it can.
+#[test]
+fn elm_02_who_may_fire_now() {
+    let may = |log: &Log, rules: &ShotRules, rounds, number| {
+        may_fire(&log.session, rules, rounds, agent(number))
+    };
+    let mut log = Log::running_with_moderator(4);
+    let usual = ShotRules {
+        max_shots: Some(1),
+        rounds_without_shots: 2,
+        ..on()
+    };
+    let off = ShotRules::default();
+    assert_eq!(may(&log, &off, 9, 1), Err(ShotRefused::RuleOff));
+    assert_eq!(may(&log, &usual, 1, 1), Err(ShotRefused::TooEarly));
+    assert_eq!(may(&log, &usual, 2, 1), Ok(()));
+    assert_eq!(
+        may(&log, &usual, 2, 99),
+        Err(ShotRefused::ShooterCannotFire)
+    );
+    assert_eq!(
+        may(&log, &usual, 2, 50),
+        Err(ShotRefused::ShooterCannotFire)
+    );
+
+    log.shoot(1, 2);
+    for out in [1, 2] {
+        assert_eq!(
+            may(&log, &on(), 2, out),
+            Err(ShotRefused::ShooterCannotFire)
+        );
+    }
+    assert_eq!(may(&log, &on(), 2, 3), Ok(()));
+    assert_eq!(may(&log, &usual, 2, 3), Err(ShotRefused::NoShotsLeft));
+}
+
+/// The last agent is alone with the user and maybe the moderator, and may remove neither of them.
+#[test]
+fn elm_03_the_last_agent_has_nobody_to_fire_at() {
+    let mut log = Log::running_with_moderator(3);
+    log.shoot(1, 2);
+    let may = may_fire(&log.session, &on(), 0, agent(3));
+    assert_eq!(may, Err(ShotRefused::TargetNotAvailable));
+}
+
+#[test]
+fn elm_11_a_maximum_of_no_shots_at_all_is_refused() {
+    let check = |max_shots, rounds_without_shots| {
+        let shots = ShotRules {
+            enabled: true,
+            rounds_without_shots,
+            max_shots,
+        };
+        let settings = Settings {
+            shots,
+            ..Settings::default()
+        };
+        check_setup(&[Role::Speaker; 4], &settings)
+    };
+    assert_eq!(check(Some(0), 2), Err(SetupRefused::LimitIsZero));
+    assert_eq!(check(Some(1), 0), Ok(()));
+    assert_eq!(check(None, 2), Ok(()));
+}
+
+/// Q2. Conversations from before M6.1 say nothing about it.
+#[test]
+fn elm_01_old_settings_mean_off() {
+    let settings: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(settings.shots, ShotRules::default());
+    assert!(!settings.shots.enabled);
+    let some: ShotRules = serde_json::from_str(r#"{ "max_shots": 3 }"#).unwrap();
+    assert_eq!((some.enabled, some.rounds_without_shots), (false, 2));
 }
 
 /// PRD section 12: any sequence of shots leaves every agent in a valid state. This tries every

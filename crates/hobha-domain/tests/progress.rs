@@ -212,6 +212,37 @@ fn elm_04_agents_that_were_shot_or_fired_get_no_turn() {
     assert_eq!(run.next(4), [4, 1, 4, 1]);
 }
 
+/// A turn that ends with a shot has worked, also without a word.
+#[test]
+fn elm_04_a_turn_that_ends_with_a_shot_is_no_failure() {
+    let mut run = Run::new(Log::running(6), false);
+    run.cancelled_turn(1, CancelReason::Failed("no answer".into()));
+    run.cancelled_turn(2, CancelReason::Failed("no answer".into()));
+    assert_eq!(run.progress.failed_in_a_row, 2);
+    run.cancelled_turn(3, CancelReason::Fired);
+    run.add(shot(3, 4));
+    assert_eq!(run.progress.failed_in_a_row, 0);
+    assert_eq!(run.progress.open_turn, None);
+    assert_eq!(run.next(3), [5, 6, 1]);
+    assert_eq!(run.progress.rounds, 1);
+}
+
+/// The user asked both of them, and later picks somebody else.
+#[test]
+fn elm_04_whoever_is_out_is_no_longer_waited_for() {
+    let mut run = Run::new(Log::running(5), true);
+    run.add(EventPayload::SettingChanged(Setting::FloorPolicy(
+        FloorPolicy::UserPicks,
+    )));
+    run.user_says(Some(2));
+    run.user_says(Some(1));
+    run.add(shot(1, 2));
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+    run.add(EventPayload::SpeakerPicked { agent: agent(4) });
+    assert_eq!(run.next(1), [4]);
+    assert_eq!(run.decision(), FloorDecision::WaitForUser);
+}
+
 #[test]
 fn conv_04_one_agent_waits_for_the_user_after_speaking() {
     let mut run = Run::new(Log::running(1), true);

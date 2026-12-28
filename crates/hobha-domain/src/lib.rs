@@ -28,7 +28,7 @@ pub use settings::{
     FloorPolicy, MAX_AGENTS, Setting, Settings, SetupRefused, Thinking, TimeLimit,
     check_agent_name, check_setup, model_name, one_line,
 };
-pub use shot::{ShotRefused, ShotRules, check_shot};
+pub use shot::{ShotRefused, ShotRules, check_shot, may_fire};
 pub use status::{
     Control, ControlRefused, Outcome, SessionKind, SessionStatus, UNFINISHED, after_restart,
     control,

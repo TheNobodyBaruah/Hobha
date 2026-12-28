@@ -3,4 +3,4 @@
 /**
  * Why a turn ended without a message.
  */
-export type CancelReason = "stopped" | "interrupted" | { "failed": string };
+export type CancelReason = "stopped" | "interrupted" | "fired" | { "failed": string };

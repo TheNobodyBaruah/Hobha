@@ -10,6 +10,7 @@ mod calls;
 mod conversation;
 mod log;
 mod room;
+mod shots;
 mod turn;
 
 use chrono::{DateTime, Utc};
@@ -20,6 +21,8 @@ pub use conversation::{
     Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, Tools, WithoutTools, checked,
     create, recover, recover_one,
 };
+
+pub use shots::FIRE_AT;
 
 /// Tells the time. Tests use one they control.
 pub trait Clock: Send + Sync {

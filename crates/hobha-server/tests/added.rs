@@ -710,6 +710,7 @@ async fn tool_08_what_cannot_be_an_http_tool_is_refused() {
         // One of Hobha's own cannot be replaced, also not the one that comes later.
         (named("Web search"), Reason::NameTaken),
         (named("bash"), Reason::NameTaken),
+        (named("fire_at"), Reason::NameTaken), // an action of the conversation (ELM-02)
     ] {
         let refused = home.refused(Method::POST, "/api/http-tools", wrong).await;
         assert_eq!(refused, reason);

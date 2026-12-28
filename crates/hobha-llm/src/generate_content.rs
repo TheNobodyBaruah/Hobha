@@ -128,6 +128,9 @@ impl Reader for Reply {
                         StreamItem::TextDelta(text)
                     });
                 }
+                if part["functionCall"].is_object() {
+                    items.push(StreamItem::CallBegins);
+                }
                 self.add(part);
             }
         }

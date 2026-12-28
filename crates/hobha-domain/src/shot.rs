@@ -3,15 +3,18 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{AgentId, AgentState, Seat, Session, SessionStatus};
 
 /// The user's choices for one conversation (ELM-01, ELM-11).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default)]
 pub struct ShotRules {
     pub enabled: bool,
     /// How many rounds must be complete before anyone may fire.
     pub rounds_without_shots: u32,
+    /// `None` for no maximum.
     pub max_shots: Option<u32>,
 }
 
@@ -37,19 +40,58 @@ pub enum ShotRefused {
     TargetNotAvailable,
 }
 
-/// The text the agent is given when its shot has no effect (ELM-03).
-impl fmt::Display for ShotRefused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl ShotRefused {
+    /// The text the agent is given when its shot has no effect (ELM-03).
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
             ShotRefused::RuleOff => "Removing agents is not part of this conversation.",
             ShotRefused::NotRunning => "The conversation is not running.",
             ShotRefused::TooEarly => "It is too early to remove anyone.",
             ShotRefused::NoShotsLeft => "No more agents may be removed from this conversation.",
             ShotRefused::SelfTarget => "You cannot remove yourself.",
             ShotRefused::ShooterCannotFire => "You cannot remove anyone.",
-            ShotRefused::TargetNotAvailable => "That agent cannot be removed.",
-        })
+            ShotRefused::TargetNotAvailable => "There is no agent with this name to remove.",
+        }
     }
+}
+
+impl fmt::Display for ShotRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.words())
+    }
+}
+
+/// Could this agent hit anybody now? Only then is it told that it can (ELM-02).
+pub fn may_fire(
+    session: &Session,
+    rules: &ShotRules,
+    rounds_completed: u32,
+    shooter: AgentId,
+) -> Result<(), ShotRefused> {
+    if !rules.enabled {
+        return Err(ShotRefused::RuleOff);
+    }
+    if session.status != SessionStatus::Running {
+        return Err(ShotRefused::NotRunning);
+    }
+    if !session.seat(shooter).is_some_and(Seat::in_the_game) {
+        return Err(ShotRefused::ShooterCannotFire);
+    }
+    if rounds_completed < rules.rounds_without_shots {
+        return Err(ShotRefused::TooEarly);
+    }
+    if rules
+        .max_shots
+        .is_some_and(|max| shots_fired(session) >= max)
+    {
+        return Err(ShotRefused::NoShotsLeft);
+    }
+    let mut others = session.seats.iter().filter(|seat| seat.id != shooter);
+    if !others.any(Seat::in_the_game) {
+        return Err(ShotRefused::TargetNotAvailable);
+    }
+    Ok(())
 }
 
 /// Is this shot allowed? Changes nothing.
@@ -63,29 +105,11 @@ pub fn check_shot(
     shooter: AgentId,
     target: AgentId,
 ) -> Result<(), ShotRefused> {
-    if !rules.enabled {
-        return Err(ShotRefused::RuleOff);
-    }
-    if session.status != SessionStatus::Running {
-        return Err(ShotRefused::NotRunning);
-    }
+    may_fire(session, rules, rounds_completed, shooter)?;
     if shooter == target {
         return Err(ShotRefused::SelfTarget);
     }
-    let in_the_game = |agent| session.seat(agent).is_some_and(Seat::in_the_game);
-    if !in_the_game(shooter) {
-        return Err(ShotRefused::ShooterCannotFire);
-    }
-    if rounds_completed < rules.rounds_without_shots {
-        return Err(ShotRefused::TooEarly);
-    }
-    if rules
-        .max_shots
-        .is_some_and(|max| shots_fired(session) >= max)
-    {
-        return Err(ShotRefused::NoShotsLeft);
-    }
-    if !in_the_game(target) {
+    if !session.seat(target).is_some_and(Seat::in_the_game) {
         return Err(ShotRefused::TargetNotAvailable);
     }
     Ok(())

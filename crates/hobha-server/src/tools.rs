@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
-use hobha_orchestrator::Tools;
+use hobha_orchestrator::{FIRE_AT, Tools};
 use hobha_sandbox::{BASH, Bash};
 use hobha_store::{AddedTools, EventStore, NewSession, Secrets, StoreError, ToolRow};
 use hobha_tools::{
@@ -56,6 +56,7 @@ pub async fn taken_names(store: &dyn AddedTools) -> Result<Vec<String>, StoreErr
     let mut names = store.deleted_tools().await?;
     names.extend(store.added_tools().await?.into_iter().map(|tool| tool.name));
     names.extend(own().into_iter().map(|tool| tool.name));
+    names.push(FIRE_AT.to_owned()); // an action of the conversation (ELM-02)
     Ok(names)
 }
 

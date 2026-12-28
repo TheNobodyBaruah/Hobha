@@ -317,6 +317,11 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
             floor_policy: FloorPolicy::UserPicks,
             waiting_counts: false,
             thinking_off_all: time_limit.is_some(),
+            shots: ShotRules {
+                enabled: time_limit.is_some(),
+                rounds_without_shots: 5,
+                max_shots: time_limit.map(|_| 3),
+            },
         };
         store.create(&new).await.unwrap();
         // A later change is an event. The setup keeps what the conversation began with.
