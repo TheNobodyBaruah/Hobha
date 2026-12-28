@@ -264,6 +264,16 @@ pub enum EventPayload {
     SpeakerPicked {
         agent: AgentId,
     },
+    /// In an after-talk with an agent that was shot: from here on it also knows the reason, and what was said
+    /// after that (AFT-06).
+    ToldTheRest {},
+}
+
+/// AFT-06. `events` are those of an after-talk.
+#[must_use]
+pub fn was_told_the_rest(events: &[Event]) -> bool {
+    let mut events = events.iter();
+    events.any(|event| event.payload == EventPayload::ToldTheRest {})
 }
 
 impl EventPayload {
@@ -301,6 +311,7 @@ impl EventPayload {
             | E::MessagesLeftOut { .. }
             | E::UsageRecorded { .. }
             | E::SpeakerPicked { .. }
+            | E::ToldTheRest {}
             | E::SettingChanged(_) => Visibility::UserOnly,
         }
     }
@@ -341,6 +352,7 @@ impl EventPayload {
             | E::SessionEnded {}
             | E::SummaryCreated { .. }
             | E::TimeWarning { .. }
+            | E::ToldTheRest {}
             | E::SettingChanged(_) => None,
         }
     }

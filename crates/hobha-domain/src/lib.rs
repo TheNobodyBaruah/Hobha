@@ -17,7 +17,7 @@ mod status;
 pub use avatar::Avatar;
 pub use event::{
     Author, CancelReason, DecidedBy, EndReason, Event, EventPayload, Participant, Source, Thought,
-    Visibility, WhyNoTools,
+    Visibility, WhyNoTools, was_told_the_rest,
 };
 pub use grants::{GrantMode, Grants, grants_after};
 pub use ids::{AgentId, Seq, SessionId};

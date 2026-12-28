@@ -2,19 +2,21 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use hobha_context::{Place, reading_limit};
 use hobha_domain::{
-    AgentId, Control, Event, GrantMode, Role, Seq, SessionId, SessionStatus, Setting, SetupRefused,
-    TimeLimit, UNFINISHED, check_agent_name, check_setup, interruption, model_name, one_line,
+    AgentId, Control, Event, GrantMode, Grants, Role, Seq, SessionId, SessionKind, SessionStatus,
+    Setting, Settings, SetupRefused, TimeLimit, UNFINISHED, check_agent_name, check_setup,
+    interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
-use hobha_store::{EventStore, NewSession, StoreError};
+use hobha_store::{EventStore, NewAgent, NewSession, Parent, StoreError};
 use hobha_tools::{About, Toolbox};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::actor::{Actor, Command, Request};
-use crate::log::Log;
+use crate::log::{Log, read_before};
 use crate::{Clock, Live, Refused};
 
 /// How to reach each agent's model.
@@ -105,7 +107,48 @@ const COMMANDS: usize = 16;
 
 /// Checks and saves a new draft. The first event of a conversation is always made here.
 pub async fn create(store: &dyn EventStore, new: &NewSession) -> Result<(), Refused> {
+    if new.kind != SessionKind::Conversation {
+        return Err(Refused::NotInAftertalk);
+    }
     store.create(&checked(new)?).await?;
+    Ok(())
+}
+
+/// Makes an after-talk with one agent of a conversation that is over (AFT-01). Nothing else makes one, so it always
+/// has one agent, no limits and no shots. `ids` are for the after-talk and for its copy of the agent.
+pub async fn create_aftertalk(
+    store: &dyn EventStore,
+    parent: Parent,
+    ids: (SessionId, AgentId),
+    at: DateTime<Utc>,
+) -> Result<(), Refused> {
+    let before = read_before(store, parent).await?;
+    before.session.check_aftertalk(parent.agent)?;
+    let ended_with = before.setup.settings.after(&before.events);
+    let mut agents = before.setup.agents.into_iter();
+    let agent = agents.find(|agent| agent.id == parent.agent);
+    let agent = NewAgent {
+        id: ids.1,
+        // Also a moderator speaks for itself there.
+        role: Role::Speaker,
+        // Its tools are off until the user turns them on (AFT-05).
+        grants: Grants::new(),
+        ..agent.ok_or(Refused::UnknownAgent)?
+    };
+    let new = NewSession {
+        id: ids.0,
+        kind: SessionKind::Aftertalk,
+        parent: Some(parent),
+        settings: Settings {
+            user_takes_part: true,
+            thinking_off_all: ended_with.thinking_off_all,
+            ..Settings::default()
+        },
+        agents: vec![agent],
+        at,
+        ..before.setup
+    };
+    store.create(&new).await?;
     Ok(())
 }
 
@@ -204,6 +247,7 @@ pub async fn recover_one(
 #[derive(Clone)]
 pub struct Conversation {
     id: SessionId,
+    kind: SessionKind,
     store: Arc<dyn EventStore>,
     commands: mpsc::Sender<Command>,
     live: broadcast::Sender<Live>,
@@ -239,10 +283,12 @@ impl Conversation {
             SessionStatus::Running | SessionStatus::Ending => return Err(Refused::AlreadyOpen),
             SessionStatus::Ended => return Err(Refused::Over),
         }
+        let kind = log.session.kind;
         let (commands, inbox) = mpsc::channel(COMMANDS);
         tokio::spawn(Actor::new(log, connect, files, tools, inbox).run());
         Ok(Conversation {
             id,
+            kind,
             store,
             commands,
             live,
@@ -264,10 +310,15 @@ impl Conversation {
 
     /// Ends the conversation for good, and returns when it has ended (RUN-06). Stopping one that has
     /// already ended is not an error.
+    ///
+    /// An after-talk never ends, so there this only cuts off the answer, and returns at once.
     pub async fn stop(&self) -> Result<(), Refused> {
         match self.ask(Request::Control(Control::End)).await {
             Ok(()) | Err(Refused::Over) => {}
             Err(refused) => return Err(refused),
+        }
+        if self.kind == SessionKind::Aftertalk {
+            return Ok(());
         }
         self.closed().await;
         match self.store.session(self.id).await?.status {
@@ -302,6 +353,12 @@ impl Conversation {
     pub async fn grant(&self, agent: AgentId, tool: &str, mode: GrantMode) -> Result<(), Refused> {
         let tool = tool.to_owned();
         self.ask(Request::Grant { agent, tool, mode }).await
+    }
+
+    /// AFT-06: the agent of an after-talk was shot, and may now read the reason and what happened after that. It
+    /// answers only when the user writes something.
+    pub async fn tell_the_rest(&self) -> Result<(), Refused> {
+        self.ask(Request::TellTheRest).await
     }
 
     /// Everything that happens from now on. For what came before, read the events from the store.

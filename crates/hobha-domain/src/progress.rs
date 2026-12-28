@@ -7,7 +7,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::{
     AgentId, Author, CancelReason, Event, EventPayload, FloorPolicy, ReplayError, Seat, Seq,
-    Session, SessionStatus, Setting, Settings, TimeLimit, after_restart,
+    Session, SessionKind, SessionStatus, Setting, Settings, TimeLimit, after_restart,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +84,8 @@ impl Progress {
         let (first, rest) = events.split_at(events.len().min(1));
         let mut session = Session::replay(first)?;
         let mut progress = Progress::new(settings);
+        // There the user has the first word.
+        progress.answered = session.kind == SessionKind::Aftertalk;
         for event in rest {
             session.apply(event)?;
             progress.apply(&session, event);
@@ -162,6 +164,7 @@ impl Progress {
             | EventPayload::ToolsLeftOut { .. }
             | EventPayload::SummaryCreated { .. }
             | EventPayload::MessagesLeftOut { .. }
+            | EventPayload::ToldTheRest {}
             | EventPayload::ShotFired { .. } => {} // `next_speaker` looks at who can still speak
         }
         self.last_event = Some(event.at);

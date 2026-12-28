@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use hobha_context::Before;
 use hobha_domain::{
     AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seat,
-    Seq, SessionStatus, Setting, SetupRefused, Source, TimeLimit, control, enough_speakers,
-    interruption,
+    Seq, SessionKind, SessionStatus, Setting, SetupRefused, Source, TimeLimit, control,
+    enough_speakers, interruption, was_told_the_rest,
 };
 use hobha_store::{NewAgent, StoreError};
 use tokio::sync::{mpsc, oneshot};
@@ -59,6 +60,8 @@ pub enum Request {
         tool: String,
         mode: GrantMode,
     },
+    /// AFT-06.
+    TellTheRest,
     /// The app is closing.
     Leave,
 }
@@ -277,6 +280,7 @@ impl Actor {
             Request::Change(setting) => self.change(setting).await,
             Request::Approve { call, yes } => self.approve(call, yes).await,
             Request::Grant { agent, tool, mode } => self.grant(agent, tool, mode).await,
+            Request::TellTheRest => self.tell_the_rest(in_turn).await,
             Request::Leave => return Err(Halt::NobodyLeft), // it waits until the inbox closes
         };
         // Sending fails when the asker has stopped waiting, which is fine.
@@ -293,6 +297,9 @@ impl Actor {
     }
 
     async fn control(&mut self, request: Control, in_turn: bool) -> Result<(), Refused> {
+        if request == Control::End && self.is_aftertalk() {
+            return self.cut_off(in_turn).await;
+        }
         let (kind, status) = (self.log.session.kind, self.log.session.status);
         let outcome = control(kind, status, request)?;
         match request {
@@ -307,24 +314,7 @@ impl Actor {
         }
         let payload = match request {
             Control::Start | Control::Resume => {
-                if self
-                    .time_left()
-                    .is_some_and(|left| left <= TimeDelta::zero())
-                {
-                    return Err(Refused::LimitReached);
-                }
-                self.providers = self.connect.connect(&self.log.setup).await;
-                let mut seats = self.log.session.seats.iter();
-                let missing =
-                    |seat: &&Seat| seat.can_speak() && !self.providers.contains_key(&seat.id);
-                if let Some(seat) = seats.find(missing) {
-                    return Err(Refused::NoProvider(seat.id));
-                }
-                self.room.forget_sizes();
-                self.choose_writer(&*self.connect.clone()).await?;
-                if self.log.progress.settings.cost_limit_micros.is_some() {
-                    self.check_costs_are_known()?;
-                }
+                self.get_connected().await?;
                 if request == Control::Start {
                     EventPayload::SessionStarted {}
                 } else {
@@ -342,8 +332,67 @@ impl Actor {
         Ok(())
     }
 
+    /// Finds out how to reach the models, before a start and before going on.
+    async fn get_connected(&mut self) -> Result<(), Refused> {
+        if self
+            .time_left()
+            .is_some_and(|left| left <= TimeDelta::zero())
+        {
+            return Err(Refused::LimitReached);
+        }
+        self.providers = self.connect.connect(&self.log.setup).await;
+        let mut seats = self.log.session.seats.iter();
+        let missing = |seat: &&Seat| seat.can_speak() && !self.providers.contains_key(&seat.id);
+        if let Some(seat) = seats.find(missing) {
+            return Err(Refused::NoProvider(seat.id));
+        }
+        self.room.forget_sizes();
+        self.choose_writer(&*self.connect.clone()).await?;
+        if self.log.progress.settings.cost_limit_micros.is_some() {
+            self.check_costs_are_known()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_aftertalk(&self) -> bool {
+        self.log.session.kind == SessionKind::Aftertalk
+    }
+
+    /// Stop in an after-talk. Before a turn it pauses, because otherwise the agent would begin again. The next message
+    /// goes on by itself.
+    async fn cut_off(&mut self, in_turn: bool) -> Result<(), Refused> {
+        if in_turn {
+            self.stop_now = true;
+            return Ok(());
+        }
+        let next = self.log.progress.next_speaker(&self.log.session);
+        let will_speak = matches!(next, FloorDecision::Speak(_));
+        if self.log.session.status == SessionStatus::Running && will_speak {
+            let pause = EventPayload::SessionPaused {
+                interrupted: false,
+                after_failures: false,
+                cost_unknown: false,
+            };
+            self.log.record(pause).await?;
+        }
+        Ok(())
+    }
+
+    /// AFT-06. It works at any time, because no model is asked.
+    async fn tell_the_rest(&mut self, in_turn: bool) -> Result<(), Refused> {
+        let is_told = |payload: &EventPayload| *payload == EventPayload::ToldTheRest {};
+        let has_a_rest = self.log.before.as_ref().is_some_and(Before::has_a_rest);
+        if !has_a_rest || was_told_the_rest(&self.log.events) || self.meanwhile.iter().any(is_told)
+        {
+            return Err(Refused::NothingToTell);
+        }
+        self.record_after_turn(EventPayload::ToldTheRest {}, in_turn)
+            .await
+    }
+
     async fn say(&mut self, text: &str, to: Option<AgentId>, in_turn: bool) -> Result<(), Refused> {
-        self.check_open(false)?;
+        // There is nothing to press before writing in an after-talk.
+        self.check_open(self.is_aftertalk())?;
         if !self.log.progress.settings.user_takes_part {
             return Err(Refused::UserIsObserving);
         }
@@ -355,10 +404,21 @@ impl Actor {
             self.check_can_speak(agent)?;
         }
         let message = message(Author::User, text, to, false, Vec::new());
+        if self.is_aftertalk() && self.log.session.status != SessionStatus::Running {
+            let goes_on = match self.log.session.status {
+                SessionStatus::Draft => EventPayload::SessionStarted {},
+                _ => EventPayload::SessionResumed {},
+            };
+            self.get_connected().await?;
+            return Ok(self.log.record_together(vec![goes_on, message]).await?);
+        }
         self.record_after_turn(message, in_turn).await
     }
 
     async fn pick(&mut self, agent: AgentId, in_turn: bool) -> Result<(), Refused> {
+        if self.is_aftertalk() {
+            return Err(Refused::NotInAftertalk);
+        }
         self.check_open(false)?;
         self.check_can_speak(agent)?;
         let picked = EventPayload::SpeakerPicked { agent };
@@ -387,6 +447,9 @@ impl Actor {
 
     async fn change(&mut self, setting: Setting) -> Result<(), Refused> {
         self.check_open(true)?;
+        if self.is_aftertalk() && !setting.fits_an_aftertalk() {
+            return Err(Refused::NotInAftertalk);
+        }
         match setting {
             Setting::UserTakesPart(takes_part) => {
                 if !enough_speakers(&self.log.session.seats, takes_part) {

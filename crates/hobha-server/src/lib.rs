@@ -45,13 +45,14 @@ pub use guard::Token;
 pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
-    AgentView, AppChoices, ApprovalRequest, ApprovedTool, ConfirmRequest, DocumentView,
-    FoundMessage, FoundPiece, GrantRequest, HttpToolRequest, HttpToolView, LibraryEntry,
-    LibraryPage, LinkRequest, McpServerRequest, McpServerView, McpToolState, McpToolView,
-    McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest, NewVariable, NewWay,
-    PickRequest, PromptPreview, ProviderRequest, ProviderView, SandboxState, SandboxView,
-    SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView, SessionView,
-    ThinkingSupport, ThinkingView, ToolSource, ToolView, Update, WebSearchRequest, WebSearchView,
+    AftertalkRequest, AftertalkView, AgentView, AppChoices, ApprovalRequest, ApprovedTool,
+    ConfirmRequest, DocumentView, FoundMessage, FoundPiece, GrantRequest, HttpToolRequest,
+    HttpToolView, Knows, LibraryEntry, LibraryPage, LinkRequest, McpServerRequest, McpServerView,
+    McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest,
+    NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SandboxState,
+    SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView,
+    SessionView, ThinkingSupport, ThinkingView, ToolSource, ToolView, Update, WebSearchRequest,
+    WebSearchView,
 };
 
 use guard::Guard;

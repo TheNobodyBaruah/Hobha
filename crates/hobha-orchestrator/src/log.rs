@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, SubsecRound, Utc};
+use hobha_context::{Before, Story};
 use hobha_domain::{
     AgentId, Event, EventPayload, GrantMode, Progress, Seq, Session, SessionId, Visibility,
 };
-use hobha_store::{AppSettings, EventStore, NewSession, StoreError};
+use hobha_store::{AppSettings, EventStore, NewSession, Parent, StoreError};
 use hobha_tools::{GrantPolicy, Mode};
 use tokio::sync::broadcast;
 
@@ -17,6 +18,8 @@ pub struct Log {
     clock: Arc<dyn Clock>,
     live: broadcast::Sender<Live>,
     pub setup: NewSession,
+    /// Only for an after-talk: the conversation it follows. Nothing is ever added to that (AFT-04).
+    pub before: Option<Before>,
     pub events: Vec<Event>,
     pub session: Session,
     pub progress: Progress,
@@ -35,6 +38,10 @@ impl Log {
         let events = store.events(id).await?;
         let replayed = Progress::replay(setup.settings.clone(), &events);
         let (session, progress) = replayed.map_err(StoreError::Refused)?;
+        let before = match setup.parent {
+            Some(parent) => Some(read_before(&*store, parent).await?),
+            None => None,
+        };
         let mut policy = GrantPolicy::default();
         for agent in &setup.agents {
             for (tool, mode) in &agent.grants {
@@ -49,11 +56,22 @@ impl Log {
             clock,
             live,
             setup,
+            before,
             events,
             session,
             progress,
             policy,
         })
+    }
+
+    /// Everything that a prompt or a summary is made of.
+    pub fn story(&self) -> Story<'_> {
+        Story {
+            setup: &self.setup,
+            session: &self.session,
+            events: &self.events,
+            before: self.before.as_ref(),
+        }
     }
 
     pub async fn app_settings(&self) -> Result<AppSettings, StoreError> {
@@ -109,6 +127,17 @@ impl Log {
         self.events.push(event);
         Ok(())
     }
+}
+
+/// The conversation before an after-talk, as its agent has it.
+pub async fn read_before(store: &dyn EventStore, parent: Parent) -> Result<Before, StoreError> {
+    let events = store.events(parent.session).await?;
+    Ok(Before {
+        setup: store.setup(parent.session).await?,
+        session: Session::replay(&events).map_err(StoreError::Refused)?,
+        events,
+        agent: parent.agent,
+    })
 }
 
 fn take_in_grant(policy: &mut GrantPolicy<AgentId>, payload: &EventPayload) {

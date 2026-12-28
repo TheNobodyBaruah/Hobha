@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
+use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId, SessionKind};
 use hobha_orchestrator::{FIRE_AT, Tools};
 use hobha_sandbox::{BASH, Bash};
 use hobha_store::{AddedTools, EventStore, NewSession, Secrets, StoreError, ToolRow};
@@ -124,7 +124,8 @@ impl Tools for BuiltIn {
     fn has_a_use(&self, tool: &str, setup: &NewSession, events: &[Event]) -> bool {
         match tool {
             READ_DOCUMENT => !setup.documents.is_empty() || something_was_written(events),
-            RECALL => something_is_gone(events),
+            // In an after-talk only the user turns it on, and they know why.
+            RECALL => setup.kind == SessionKind::Aftertalk || something_is_gone(events),
             WEB_SEARCH | FETCH_PAGE | WRITE_FILE => true,
             BASH => self.commands.are_ready(),
             added => self.added.is_ready(added),

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use hobha_domain::{
-    Event, EventPayload, Seq, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
+    AgentId, Event, EventPayload, Seq, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
     AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, McpServer, Meaning,
@@ -74,6 +74,13 @@ impl EventStore for MemoryStore {
         let events = vec![first.clone()];
         let session = Session::replay(&events).map_err(StoreError::Refused)?;
         let mut saved = self.saved.lock().unwrap();
+        if let Some(parent) = new.parent {
+            let before = saved.get(&parent.session).ok_or(StoreError::NotFound)?;
+            let mut agents = before.setup.agents.iter();
+            if !agents.any(|agent| agent.id == parent.agent) {
+                return Err(StoreError::NotFound);
+            }
+        }
         if saved.contains_key(&new.id) {
             return Err(StoreError::AlreadyExists);
         }
@@ -138,6 +145,17 @@ impl EventStore for MemoryStore {
         Ok(found.iter().map(|saved| saved.setup.id).collect())
     }
 
+    async fn aftertalks(&self, of: SessionId) -> Result<Vec<(AgentId, SessionId)>, StoreError> {
+        let saved = self.saved.lock().unwrap();
+        let mut found: Vec<&NewSession> = saved.values().map(|saved| &saved.setup).collect();
+        found.sort_by_key(|setup| (setup.at, setup.id.0));
+        let aftertalks = found.into_iter().filter_map(|setup| {
+            let parent = setup.parent.filter(|parent| parent.session == of)?;
+            Some((parent.agent, setup.id))
+        });
+        Ok(aftertalks.collect())
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
         let words: Vec<String> = search
             .words
@@ -167,6 +185,7 @@ impl EventStore for MemoryStore {
         };
         let mut found: Vec<&Saved> = saved
             .values()
+            .filter(|saved| saved.setup.kind == SessionKind::Conversation)
             .filter(|saved| older_than.is_none_or(|last| place(saved) < last))
             .filter(|saved| {
                 search
@@ -192,7 +211,9 @@ impl EventStore for MemoryStore {
         if UNFINISHED.contains(&found.session.status) {
             return Err(StoreError::StillRunning);
         }
-        let goes = |setup: &NewSession| setup.id == id || setup.parent == Some(id);
+        let goes = |setup: &NewSession| {
+            setup.id == id || setup.parent.is_some_and(|parent| parent.session == id)
+        };
         let gone = saved.extract_if(|_, other| goes(&other.setup));
         let used: Vec<Uuid> = gone.flat_map(|(_, gone)| gone.setup.documents).collect();
         documents.retain(|document| !used.contains(&document.id) || is_used(&saved, document.id));

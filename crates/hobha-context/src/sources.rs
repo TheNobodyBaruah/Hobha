@@ -1,7 +1,8 @@
 //! What to look for in files, and which places in them a message names (CTX-01, CTX-05).
 
-use hobha_domain::{AgentId, Event, EventPayload, Source};
-use hobha_store::NewSession;
+use hobha_domain::{AgentId, EventPayload, Reading, Source};
+
+use crate::story::Story;
 
 /// How many of the newest messages the search looks at, and how much of each, in letters.
 const NEWEST: usize = 3;
@@ -9,15 +10,16 @@ const LONGEST: usize = 500;
 
 /// What to look for before a turn: the topic, and what was said last.
 #[must_use]
-pub fn search_question(setup: &NewSession, events: &[Event]) -> String {
-    let said = events
+pub fn search_question(story: &Story, agent: AgentId) -> String {
+    let moments = story.moments(agent);
+    let said = moments
         .iter()
         .rev()
-        .filter_map(|event| match &event.payload {
-            EventPayload::MessageCommitted { text, .. } => Some(text),
+        .filter_map(|moment| match moment.reading {
+            Reading::All(EventPayload::MessageCommitted { text, .. }) => Some(text),
             _ => None,
         });
-    let mut question = setup.topic.clone();
+    let mut question = story.setup.topic.clone();
     for text in said.take(NEWEST) {
         question.push('\n');
         question.extend(text.chars().take(LONGEST));
@@ -30,12 +32,8 @@ pub fn search_question(setup: &NewSession, events: &[Event]) -> String {
 /// A model may make up a number. So only those count that `agent` was given for this answer or by one of its
 /// tools, or that somebody named rightly before.
 #[must_use]
-pub fn named_sources(
-    text: &str,
-    given: &[Source],
-    events: &[Event],
-    agent: AgentId,
-) -> Vec<Source> {
+pub fn named_sources(text: &str, given: &[Source], story: &Story, agent: AgentId) -> Vec<Source> {
+    let moments = story.moments(agent);
     let mut named: Vec<Source> = Vec::new();
     // What stands between `[` and the next `]`, for each `[`.
     let brackets = text
@@ -49,13 +47,12 @@ pub fn named_sources(
         if named.iter().any(|source| source.number == number) {
             continue;
         }
-        let earlier = events.iter().filter_map(|event| match &event.payload {
-            EventPayload::MessageCommitted { sources, .. } => Some(sources),
-            EventPayload::ToolCallFinished {
-                agent: own,
-                sources,
-                ..
-            } if *own == agent => Some(sources),
+        let earlier = moments.iter().filter_map(|moment| match moment.reading {
+            Reading::All(
+                EventPayload::MessageCommitted { sources, .. }
+                // Only its own ones can be read.
+                | EventPayload::ToolCallFinished { sources, .. },
+            ) => Some(sources),
             _ => None,
         });
         let mut known = given.iter().chain(earlier.flatten());

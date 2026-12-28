@@ -14,14 +14,15 @@ mod shots;
 mod turn;
 
 use chrono::{DateTime, Utc};
-use hobha_domain::{AgentId, ControlRefused, Event, Seq, SetupRefused};
+use hobha_domain::{AftertalkRefused, AgentId, ControlRefused, Event, Seq, SetupRefused};
 use hobha_store::StoreError;
 
 pub use conversation::{
     Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, Tools, WithoutTools, checked,
-    create, recover, recover_one,
+    create, create_aftertalk, recover, recover_one,
 };
 
+pub use log::read_before;
 pub use shots::FIRE_AT;
 
 /// Tells the time. Tests use one they control.
@@ -88,6 +89,14 @@ pub enum Refused {
     Over,
     #[error("an after-talk cannot be ended")]
     AftertalkNeverEnds,
+    /// An after-talk is with the user and one agent, and never ends. So it has no limits, and nobody is picked.
+    #[error("this is not possible in an after-talk")]
+    NotInAftertalk,
+    #[error("the conversation is not over yet")]
+    NotOver,
+    /// The agent has heard everything, or was told it already.
+    #[error("there is nothing that this agent does not know")]
+    NothingToTell,
     #[error("another conversation is already running")]
     AnotherIsRunning,
     #[error("switch to taking part before writing")]
@@ -142,6 +151,16 @@ impl From<ControlRefused> for Refused {
             ControlRefused::AlreadyStarted => Refused::AlreadyStarted,
             ControlRefused::Over => Refused::Over,
             ControlRefused::AftertalkNeverEnds => Refused::AftertalkNeverEnds,
+        }
+    }
+}
+
+impl From<AftertalkRefused> for Refused {
+    fn from(refused: AftertalkRefused) -> Refused {
+        match refused {
+            AftertalkRefused::ConversationNotOver => Refused::NotOver,
+            AftertalkRefused::NotAConversation => Refused::NotInAftertalk,
+            AftertalkRefused::UnknownAgent => Refused::UnknownAgent,
         }
     }
 }

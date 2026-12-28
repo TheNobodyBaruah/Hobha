@@ -2,6 +2,41 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: After-talks (M6.3)
+
+**What the agent knows (AFT-02, AFT-06, ELM-04)**
+
+- **It is calculated from the saved events of the conversation each time,** with the same rule that decided during the
+  conversation what an agent may read. Nothing is copied into the after-talk, so there is no copy that could hold too much.
+- **An agent that was shot knows nothing after the shot, and not the reason.** Also what could give it away is left out:
+  summaries from after the shot, how many messages there were, and the reason in a new summary.
+- **"Let it read what happened next" is an event of the after-talk** (`ToldTheRest`). It asks no model. It cannot be taken
+  back, because the agent may already have talked about it.
+- **If the conversation is too long, a model writes a new summary for the after-talk.** That model gets only what the
+  agent knew. If it fails, the agent answers without the oldest messages, as in a conversation.
+- **The agent does not see again** its earlier thoughts, and what its tools answered in the conversation. It sees all that
+  was said, and its files.
+
+**How it works (AFT-01, AFT-04, AFT-05)**
+
+- **There is one after-talk with each agent of a conversation.** The button opens it again later. The backend takes care of
+  this, and not the database, so that it can be changed without a migration.
+- **An after-talk is a session of its own,** with the kind `aftertalk` and one agent. Migration `0009` says whose it is. It
+  has no limits and no shots, and nobody is picked. Only one function makes one, and the general one refuses the kind.
+- **It begins with the first message of the user, and never ends.** After Hobha was closed, the next message goes on by
+  itself. If the model cannot be reached at that moment, nothing is saved, and the message stays in the box.
+- **Stop cuts off the answer, and asks nothing before.** The page shows it only while there is an answer.
+- **It keeps "thinking off for all" of its conversation.** The user can change it, and turn on tools, already before the
+  first message.
+- **It has its own folder for files.** Files that agents wrote in the conversation cannot be read from there.
+- **`recall` searches the conversation and the after-talk,** and only what the agent may know at that moment.
+- **Deleting a conversation deletes its after-talks and their files,** also if one is open. If one folder cannot be deleted,
+  nothing is.
+- **The library does not show after-talks before M6.4.** Until then they are reached through their conversation.
+
+**New addresses:** `POST /api/sessions/{id}/aftertalks` opens the after-talk with an agent, and
+`POST /api/sessions/{id}/read-on` lets it read the rest. Both need the token like all others (SEC-02).
+
 ## 2026-12-28: The scene of a shot (M6.2)
 
 **How it works (ELM-07)**
@@ -1341,8 +1376,8 @@ while compiling, but that needs a database for every build, so the tests check t
 
 **Good to know**
 
-- `create` does not yet check that an after-talk has one agent and an ended parent, and nothing stored
-  says which of the parent's agents it is with. Both belong to M6.3, with a new migration if needed.
+- An after-talk has one agent and an ended parent. Since M6.3 `create_aftertalk` checks this, and is the only way to make
+  one.
 - Postgres keeps times to the microsecond, and Rust's clock can be finer.
 - Postgres refuses text containing the invisible "null" character. Text from models and from the user
   must have it removed before saving. `hobha-llm` does this for models; M1.4 does it for the user.

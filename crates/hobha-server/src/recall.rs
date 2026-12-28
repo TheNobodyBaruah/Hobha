@@ -4,8 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_domain::{AgentId, Author, Event, EventPayload, Reading, Seq, Session, SessionId};
-use hobha_store::{EventStore, NewSession, StoreError};
+use hobha_context::Before;
+use hobha_domain::{
+    AgentId, Author, Event, EventPayload, Reading, Seq, Session, SessionId, was_told_the_rest,
+};
+use hobha_orchestrator::read_before;
+use hobha_store::{EventStore, NewSession, Parent, StoreError};
 use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError};
 use serde::Deserialize;
 use serde_json::json;
@@ -21,6 +25,8 @@ pub struct Recall {
     library: Arc<Library>,
     session: SessionId,
     agent: AgentId,
+    /// For an after-talk: the conversation before it.
+    parent: Option<Parent>,
     /// What everybody is called.
     names: Vec<(AgentId, String)>,
     user_name: String,
@@ -38,14 +44,14 @@ impl Recall {
         setup: &NewSession,
         agent: AgentId,
     ) -> Recall {
-        let agents = setup.agents.iter();
         Recall {
             about: Recall::describe(),
             store,
             library,
             session: setup.id,
             agent,
-            names: agents.map(|agent| (agent.id, agent.name.clone())).collect(),
+            parent: setup.parent,
+            names: names(setup),
             user_name: setup.user_name.clone().unwrap_or("The user".into()),
         }
     }
@@ -72,36 +78,83 @@ impl Recall {
     async fn search(&self, words: &str) -> Result<String, StoreError> {
         let events = self.store.events(self.session).await?;
         let session = Session::replay(&events).map_err(StoreError::Refused)?;
-        let said = messages(&events);
-        let heard = heard(&session, &events, self.agent);
-        let texts: Vec<(Seq, String)> = said
-            .iter()
-            .map(|(seq, _, text)| (*seq, (*text).to_owned()))
-            .collect();
-        let found = self.library.recall(self.session, &texts, &heard, words);
+        let own = heard(&session, &events, self.agent);
         let mut answers = Vec::new();
-        for piece in found.await? {
-            let place = said.iter().position(|(seq, _, _)| *seq == piece.message);
-            let Some(place) = place else { continue };
-            let who = self.name(said[place].1);
-            let (number, all) = (place + 1, said.len());
-            answers.push(format!("{who}, message {number} of {all}:\n{}", piece.text));
+        if let Some(parent) = self.parent {
+            let before = read_before(&*self.store, parent).await?;
+            // Looked at anew each time, because the user can let it read the rest at any moment (AFT-06).
+            let heard = heard_before(&before, was_told_the_rest(&events));
+            let place = Place {
+                session: parent.session,
+                label: "In the conversation, ",
+                names: names(&before.setup),
+            };
+            answers = self.find(&place, &before.events, &heard, words).await?;
         }
+        let place = Place {
+            session: self.session,
+            label: if self.parent.is_some() {
+                "In this talk, "
+            } else {
+                ""
+            },
+            names: self.names.clone(),
+        };
+        answers.extend(self.find(&place, &events, &own, words).await?);
         if answers.is_empty() {
             return Ok("Nobody has said anything about that.".into());
         }
         Ok(answers.join("\n\n"))
     }
 
-    fn name(&self, author: Author) -> &str {
+    async fn find(
+        &self,
+        place: &Place,
+        events: &[Event],
+        heard: &[Seq],
+        words: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut said = messages(events);
+        let texts: Vec<(Seq, String)> = said
+            .iter()
+            .map(|(seq, _, text)| (*seq, (*text).to_owned()))
+            .collect();
+        let found = self.library.recall(place.session, &texts, heard, words);
+        // How many there are would tell an agent that was shot how long the others went on.
+        said.retain(|(seq, _, _)| heard.contains(seq));
+        let mut answers = Vec::new();
+        for piece in found.await? {
+            let at = said.iter().position(|(seq, _, _)| *seq == piece.message);
+            let Some(at) = at else { continue };
+            let who = self.name(place, said[at].1);
+            let (label, number, all) = (place.label, at + 1, said.len());
+            let text = piece.text;
+            answers.push(format!("{label}{who}, message {number} of {all}:\n{text}"));
+        }
+        Ok(answers)
+    }
+
+    fn name<'a>(&'a self, place: &'a Place, author: Author) -> &'a str {
         match author {
             Author::User => &self.user_name,
             Author::Agent(id) => {
-                let known = self.names.iter().find(|(agent, _)| *agent == id);
+                let known = place.names.iter().find(|(agent, _)| *agent == id);
                 known.map_or("Somebody", |(_, name)| name)
             }
         }
     }
+}
+
+/// Where something was said.
+struct Place {
+    session: SessionId,
+    label: &'static str,
+    names: Vec<(AgentId, String)>,
+}
+
+fn names(setup: &NewSession) -> Vec<(AgentId, String)> {
+    let agents = setup.agents.iter();
+    agents.map(|agent| (agent.id, agent.name.clone())).collect()
 }
 
 #[async_trait]
@@ -153,6 +206,19 @@ fn heard(session: &Session, events: &[Event], agent: AgentId) -> Vec<Seq> {
             seat.read(event),
             Reading::All(EventPayload::MessageCommitted { .. })
         )
+    });
+    heard.map(|event| event.seq).collect()
+}
+
+/// The same for the agent of an after-talk, about the conversation before it (AFT-02, AFT-06).
+fn heard_before(before: &Before, told_the_rest: bool) -> Vec<Seq> {
+    let Some(seat) = before.seat() else {
+        return Vec::new();
+    };
+    let is_message =
+        |reading| matches!(reading, Reading::All(EventPayload::MessageCommitted { .. }));
+    let heard = before.events.iter().filter(|event| {
+        is_message(seat.read(event)) || (told_the_rest && is_message(seat.read_the_rest(event)))
     });
     heard.map(|event| event.seq).collect()
 }
@@ -251,11 +317,21 @@ mod tests {
         store.create(&setup).await.unwrap();
         let events = events(&setup, conversation());
         store.append(&events[1..]).await.unwrap();
+        ask(store, model, &setup, id(2), words).await
+    }
+
+    async fn ask(
+        store: Arc<MemoryStore>,
+        model: PretendModel,
+        setup: &NewSession,
+        agent: AgentId,
+        words: &str,
+    ) -> String {
         let reader = Arc::new(Reader::new("none".into()));
         let library = Arc::new(Library::new(store.clone(), reader, Arc::new(model)));
         let (_open, closing) = watch::channel(false);
         tokio::spawn(library.clone().read_along(closing));
-        let tool = Recall::new(store, library, &setup, id(2));
+        let tool = Recall::new(store, library, setup, agent);
         let mut answers = Vec::new();
         // The second time, everything is saved already.
         for _ in 0..2 {
@@ -304,6 +380,65 @@ mod tests {
         assert_eq!(heard(&session, &events, id(3)), [Seq(5), Seq(6)]);
         assert_eq!(heard(&session, &events, id(2)), [Seq(5), Seq(6), Seq(8)]);
         assert!(heard(&session, &events, id(9)).is_empty());
+    }
+
+    /// Tom was shot, and is asked about it afterwards. He must not even learn how much was said after that.
+    #[tokio::test]
+    async fn aft_02_recall_finds_only_what_the_agent_knew() {
+        let store = Arc::new(MemoryStore::default());
+        let setup = setup();
+        store.create(&setup).await.unwrap();
+        let mut all = conversation();
+        all.push(EventPayload::ShotFired {
+            shooter: id(1),
+            target: id(3),
+            reason: "He took the last biscuit.".into(),
+        });
+        all.push(says(Author::User, "Oolong was never in the biscuit tin."));
+        let reason = hobha_domain::EndReason::UserStopped;
+        all.push(EventPayload::SessionEnding { reason });
+        all.push(EventPayload::SessionEnded {});
+        store.append(&events(&setup, all)[1..]).await.unwrap();
+
+        let parent = Parent {
+            session: setup.id,
+            agent: id(3),
+        };
+        let ids = (SessionId(Uuid::new_v4()), id(30));
+        let at = setup.at;
+        hobha_orchestrator::create_aftertalk(&*store, parent, ids, at)
+            .await
+            .unwrap();
+        let talk = store.setup(ids.0).await.unwrap();
+        let said = vec![says(Author::User, "Tell me about oolong.")];
+        store.append(&events(&talk, said)[1..]).await.unwrap();
+        for model in [PretendModel::default(), PretendModel::here()] {
+            let found = ask(store.clone(), model, &talk, id(30), "oolong biscuit").await;
+            assert!(!found.contains("biscuit"), "{found}");
+            assert!(
+                found.contains("In the conversation, Sam, message 1 of 2:\nOolong is my"),
+                "{found}"
+            );
+            assert!(
+                found.contains("In this talk, Kim, message 1 of 1:\nTell me"),
+                "{found}"
+            );
+        }
+
+        // Then the user lets him read the rest.
+        let said = store.events(ids.0).await.unwrap();
+        let last = said.last().unwrap().clone();
+        let told = Event {
+            seq: last.seq.next(),
+            payload: EventPayload::ToldTheRest {},
+            ..last
+        };
+        store.append(&[told]).await.unwrap();
+        let found = ask(store, PretendModel::default(), &talk, id(30), "biscuit").await;
+        assert_eq!(
+            found,
+            "In the conversation, Kim, message 3 of 3:\nOolong was never in the biscuit tin."
+        );
     }
 
     /// Until then everything is in the prompt anyway.

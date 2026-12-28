@@ -52,6 +52,8 @@ on_both_stores! {
     hist_02_conversations_are_listed_newest_first
     hist_02_words_are_found_in_topics_and_messages
     hist_08_delete_takes_everything_and_never_a_running_one
+    aft_01_an_aftertalk_says_whose_it_is
+    aft_01_an_aftertalk_needs_an_agent_of_its_conversation
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
@@ -549,11 +551,7 @@ async fn hist_08_delete_takes_everything_and_never_a_running_one(store: Store) {
         .await
         .unwrap();
     // What belongs to it goes with it.
-    let aftertalk = NewSession {
-        kind: SessionKind::Aftertalk,
-        parent: Some(new.id),
-        ..draft(1)
-    };
+    let aftertalk = aftertalk(&new, 0);
     store.create(&aftertalk).await.unwrap();
 
     store.delete(new.id).await.unwrap();
@@ -565,6 +563,56 @@ async fn hist_08_delete_takes_everything_and_never_a_running_one(store: Store) {
     let left = store.find(&Search::first(9)).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, other.id);
+}
+
+async fn aft_01_an_aftertalk_says_whose_it_is(store: Store) {
+    let (parent, other) = (draft(3), draft(2));
+    store.create(&parent).await.unwrap();
+    store.create(&other).await.unwrap();
+    assert_eq!(store.aftertalks(parent.id).await.unwrap(), []);
+
+    let later = NewSession {
+        at: time(60),
+        ..aftertalk(&parent, 0)
+    };
+    let talks = [aftertalk(&parent, 2), later, aftertalk(&other, 1)];
+    for talk in &talks {
+        store.create(talk).await.unwrap();
+        assert_eq!(&store.setup(talk.id).await.unwrap(), talk);
+    }
+    let found = store.aftertalks(parent.id).await.unwrap();
+    let agents = &parent.agents;
+    assert_eq!(
+        found,
+        [(agents[2].id, talks[0].id), (agents[0].id, talks[1].id)]
+    );
+
+    // They belong to their conversations, and are not listed beside them.
+    let listed = store.find(&Search::first(9)).await.unwrap();
+    assert_eq!(listed.len(), 2);
+    add(&*store, talks[0].id, message(Author::User, "Pancakes"))
+        .await
+        .unwrap();
+    let mut search = Search::first(9);
+    search.words = vec!["pancakes".into()];
+    assert_eq!(store.find(&search).await.unwrap().len(), 0);
+}
+
+async fn aft_01_an_aftertalk_needs_an_agent_of_its_conversation(store: Store) {
+    let (parent, other) = (draft(2), draft(2));
+    store.create(&parent).await.unwrap();
+    store.create(&other).await.unwrap();
+    let mut wrong_agent = aftertalk(&other, 0);
+    wrong_agent.parent.as_mut().unwrap().session = parent.id;
+    let no_parent = aftertalk(&draft(2), 0);
+    for wrong in [wrong_agent, no_parent] {
+        let refused = store.create(&wrong).await;
+        assert!(matches!(refused, Err(StoreError::NotFound)));
+        assert!(matches!(
+            store.setup(wrong.id).await,
+            Err(StoreError::NotFound)
+        ));
+    }
 }
 
 fn provider(label: &str) -> SavedProvider {

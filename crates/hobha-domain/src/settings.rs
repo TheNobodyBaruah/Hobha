@@ -95,6 +95,15 @@ pub enum Setting {
     ThinkingOffAll(bool),
 }
 
+impl Setting {
+    /// An after-talk never ends (AFT-05), and only the user and one agent are there. So only the thinking can be
+    /// changed.
+    #[must_use]
+    pub fn fits_an_aftertalk(&self) -> bool {
+        matches!(self, Setting::ThinkingOffAll(_))
+    }
+}
+
 impl Settings {
     /// These settings with every change that was made later.
     #[must_use]

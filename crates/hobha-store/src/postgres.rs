@@ -22,8 +22,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
-    AppSettings, EventStore, Found, NewAgent, NewSession, SavedAgent, SavedItems, SavedProvider,
-    Search, StoreError, ToolRow,
+    AppSettings, EventStore, Found, NewAgent, NewSession, Parent, SavedAgent, SavedItems,
+    SavedProvider, Search, StoreError, ToolRow,
 };
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -64,12 +64,12 @@ impl EventStore for PgStore {
         sqlx::query(
             "INSERT INTO sessions
                (id, kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
-                thinking_off_all, elimination)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                thinking_off_all, elimination, parent_agent_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(new.id.0)
         .bind(to_text(&new.kind)?)
-        .bind(new.parent.map(|parent| parent.0))
+        .bind(new.parent.map(|parent| parent.session.0))
         .bind(&new.topic)
         .bind(&new.terms)
         .bind(new.at)
@@ -89,10 +89,12 @@ impl EventStore for PgStore {
         }))
         .bind(new.settings.thinking_off_all)
         .bind(new.settings.shots.enabled)
+        .bind(new.parent.map(|parent| parent.agent.0))
         .execute(&mut *tx)
         .await
         .map_err(|error| match constraint(&error) {
             Some("sessions_pkey") => StoreError::AlreadyExists,
+            Some("sessions_parent_id_fkey" | "sessions_parent_agent_fkey") => StoreError::NotFound,
             _ => error.into(),
         })?;
         for (seat, agent) in (0_i16..).zip(&new.agents) {
@@ -221,7 +223,7 @@ impl EventStore for PgStore {
         // None of this changes after the conversation is created, so two separate reads agree.
         let row = sqlx::query(
             "SELECT kind, parent_id, topic, terms, created_at, user_takes_part, floor_policy, settings,
-                    thinking_off_all, elimination
+                    thinking_off_all, elimination, parent_agent_id
              FROM sessions WHERE id = $1",
         )
         .bind(id.0)
@@ -229,6 +231,11 @@ impl EventStore for PgStore {
         .await?
         .ok_or(StoreError::NotFound)?;
         let parent: Option<Uuid> = row.try_get("parent_id")?;
+        let agent: Option<Uuid> = row.try_get("parent_agent_id")?;
+        let parent = parent.zip(agent).map(|(session, agent)| Parent {
+            session: SessionId(session),
+            agent: AgentId(agent),
+        });
         let saved: Value = row.try_get("settings")?;
         let user_name = match saved.get("user_name") {
             Some(name) => serde_json::from_value(name.clone())?,
@@ -285,7 +292,7 @@ impl EventStore for PgStore {
         Ok(NewSession {
             id,
             kind: from_text(row.try_get("kind")?)?,
-            parent: parent.map(SessionId),
+            parent,
             topic: row.try_get("topic")?,
             terms: row.try_get("terms")?,
             user_name,
@@ -307,6 +314,21 @@ impl EventStore for PgStore {
         Ok(ids.into_iter().map(SessionId).collect())
     }
 
+    async fn aftertalks(&self, of: SessionId) -> Result<Vec<(AgentId, SessionId)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, parent_agent_id FROM sessions WHERE parent_id = $1 ORDER BY created_at, id",
+        )
+        .bind(of.0)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut aftertalks = Vec::with_capacity(rows.len());
+        for row in rows {
+            let agent = AgentId(row.try_get("parent_agent_id")?);
+            aftertalks.push((agent, SessionId(row.try_get("id")?)));
+        }
+        Ok(aftertalks)
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
         let words = search.words.iter().map(|word| pattern(word));
         let rows = sqlx::query(
@@ -317,7 +339,7 @@ impl EventStore for PgStore {
                  AND cardinality($1) > 0 AND payload->>'text' ILIKE ALL ($1)
                ORDER BY seq LIMIT 1
              ) AS message ON true
-             WHERE (topic ILIKE ALL ($1) OR message.seq IS NOT NULL)
+             WHERE kind = 'conversation' AND (topic ILIKE ALL ($1) OR message.seq IS NOT NULL)
                AND ($2 IS NULL OR status = $2)
                AND ($3 IS NULL OR (created_at, id) < (SELECT created_at, id FROM sessions WHERE id = $3))
              ORDER BY created_at DESC, id DESC LIMIT $4",

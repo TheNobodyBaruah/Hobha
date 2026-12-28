@@ -325,7 +325,7 @@ fn thk_04_a_failed_turn_leaves_nothing_in_the_prompt() {
 #[test]
 fn ctx_01_the_search_follows_the_talk() {
     let mut table = Table::new();
-    let question = |table: &Table| hobha_context::search_question(&table.setup, &table.events);
+    let question = |table: &Table| hobha_context::search_question(&table.story(), SAM);
     assert_eq!(question(&table), "Tea or coffee?");
     for text in ["One.", "Two.", "Three."] {
         table.says(Author::Agent(RIYA), None, text);

@@ -13,11 +13,11 @@ use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
 use hobha_domain::{
-    AgentId, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus, Setting,
-    grants_after, model_name, one_line,
+    AgentId, AgentState, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus,
+    Setting, grants_after, model_name, one_line, was_told_the_rest,
 };
 use hobha_orchestrator::{checked, create};
-use hobha_store::{Found, ModelChoice, NewAgent, NewSession, Search, StoreError};
+use hobha_store::{Found, ModelChoice, NewAgent, NewSession, Parent, Search, StoreError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -35,8 +35,8 @@ use crate::stream::follow;
 use crate::tools::{approve, grant, list_tools};
 use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
-    AppChoices, FoundMessage, LibraryEntry, LibraryPage, NewSessionRequest, PickRequest,
-    PromptPreview, SayRequest, SessionView, Update,
+    AftertalkRequest, AftertalkView, AppChoices, FoundMessage, Knows, LibraryEntry, LibraryPage,
+    NewSessionRequest, PickRequest, PromptPreview, SayRequest, SessionView, Update,
 };
 use crate::{http_tools, mcp};
 
@@ -88,6 +88,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
             "/api/sessions/{id}",
             get(open_session).delete(delete_session),
         )
+        .route("/api/sessions/{id}/aftertalks", post(open_aftertalk))
+        .route("/api/sessions/{id}/read-on", post(read_on))
         .route("/api/sessions/{id}/start", post(start))
         .route("/api/sessions/{id}/pause", post(pause))
         .route("/api/sessions/{id}/resume", post(resume))
@@ -275,10 +277,60 @@ pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Even
     }
     let replayed = Progress::replay(setup.settings.clone(), &events);
     let (session, progress) = replayed.map_err(StoreError::Refused)?;
+    let aftertalk = match setup.parent {
+        Some(parent) => Some(about_aftertalk(rooms, parent, &events).await?),
+        None => None,
+    };
     let files = rooms.workspaces.count(id).await;
     let now = rooms.clock().now();
-    let view = SessionView::new(setup, &session, progress, files, now);
+    let view = SessionView::new(setup, &session, progress, aftertalk, files, now);
     Ok((view, events))
+}
+
+async fn about_aftertalk(
+    rooms: &Rooms,
+    parent: Parent,
+    events: &[Event],
+) -> Result<AftertalkView, Problem> {
+    let before = rooms.store.session(parent.session).await?;
+    let was_shot = before
+        .seat(parent.agent)
+        .is_some_and(|seat| seat.state == AgentState::Eliminated);
+    let knows = match (was_shot, was_told_the_rest(events)) {
+        (false, _) => Knows::Everything,
+        (true, false) => Knows::UntilRemoved,
+        (true, true) => Knows::TheRestToo,
+    };
+    Ok(AftertalkView {
+        parent: parent.session,
+        agent: parent.agent,
+        knows,
+    })
+}
+
+/// Goes on with the after-talk that there is with this agent, or makes one (AFT-01, AFT-05).
+async fn open_aftertalk(
+    State(rooms): App,
+    Id(id): Id,
+    Body(asked): Body<AftertalkRequest>,
+) -> Result<(StatusCode, Json<SessionView>), Problem> {
+    let parent = Parent {
+        session: id,
+        agent: asked.agent,
+    };
+    let (id, is_new) = rooms.aftertalk(parent).await?;
+    let status = if is_new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(view(&rooms, id).await?)))
+}
+
+/// AFT-06.
+async fn read_on(State(rooms): App, Id(id): Id) -> Done {
+    rooms.talk(id).await?.tell_the_rest().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn start(State(rooms): App, Id(id): Id) -> Done {
@@ -296,7 +348,7 @@ async fn resume(State(rooms): App, Id(id): Id) -> Done {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Pressing Stop twice is not an error.
+/// Pressing Stop twice is not an error. In an after-talk it only cuts off the answer (AFT-05).
 async fn stop(State(rooms): App, Id(id): Id) -> Done {
     match rooms.talk(id).await {
         Ok(talk) => talk.stop().await?,

@@ -1,11 +1,13 @@
 //! What to ask a model for when a thread has become too long (CTX-03).
 
-use hobha_domain::{AgentId, Event, EventPayload, Seq, Session, Visibility};
+use hobha_domain::{AgentId, Reading, Seq};
 use hobha_llm::{ChatMessage, ChatRole, ToolSpec};
 use hobha_store::NewSession;
 
+use crate::aftertalk::{turning_point, was_removed};
 use crate::budget::{Budget, beginning, size, tokens};
 use crate::prompt::{Files, Frame, quote, settle};
+use crate::story::Story;
 use crate::thread::{About, Kind, News, Thread};
 
 /// How much of an agent's room the summary and the newest messages may take together after a cut, in tenths.
@@ -17,9 +19,9 @@ const AFTER_A_CUT: u64 = 6;
 pub struct SummaryTask {
     /// What to send to the model that writes the summary.
     pub messages: Vec<ChatMessage>,
-    /// The last event that this summary covers. If its writer cannot read everything at once, more steps follow.
+    /// The last place in the story that this summary covers. If its writer cannot read everything at once, more steps follow.
     pub up_to: Seq,
-    /// The last event that has to go. Without a summary, everything up to here is left out.
+    /// The last place that has to go. Without a summary, everything up to here is left out.
     pub must_go: Seq,
     /// The summary that this one goes on from.
     before: Option<String>,
@@ -68,24 +70,14 @@ impl SummaryTask {
 /// a summary is for everyone, and `writer` is for the model that writes it.
 #[must_use]
 pub fn next_summary(
-    setup: &NewSession,
-    session: &Session,
-    events: &[Event],
+    story: &Story,
     agent: AgentId,
     (budget, smallest, writer): (Budget, Budget, Budget),
     files: Files,
     tools: &[ToolSpec],
 ) -> Option<SummaryTask> {
-    let frame = Frame::new(setup, agent, budget, files, tools);
-    let thread = Thread::read(
-        setup,
-        session,
-        events,
-        agent,
-        budget,
-        frame.longest(),
-        &frame.your_turn,
-    );
+    let frame = Frame::new(story, agent, budget, files, tools);
+    let thread = Thread::read(story, agent, budget, frame.longest(), &frame.your_turn);
     let settled = settle(&thread, frame.room, frame.sends_data, !tools.is_empty());
     if settled.fits && !settled.tight {
         return None;
@@ -94,12 +86,13 @@ pub fn next_summary(
     let wanted = (smallest.for_thread().min(frame.room) / 6).max(100);
     let longest = wanted * 3 / 2;
     let stays = (frame.room * AFTER_A_CUT / 10).saturating_sub(longest);
-    let said = |event: &&Event| matches!(event.payload, EventPayload::MessageCommitted { .. });
     let left = |up_to| {
         let parts = thread.after(Some(up_to));
         parts.map(|part| part.size).sum::<u64>()
     };
-    let messages: Vec<Seq> = events.iter().filter(said).map(|event| event.seq).collect();
+    let moments = story.moments(agent);
+    let messages = moments.iter().filter(|moment| moment.is_message());
+    let messages: Vec<Seq> = messages.map(|moment| moment.place).collect();
     let first = messages.partition_point(|&up_to| left(up_to) > stays);
     let must_go = *messages.get(first).or(messages.last())?;
 
@@ -109,7 +102,7 @@ pub fn next_summary(
         .filter(|base| base.summary.is_some() && base.up_to < must_go)
         .max_by_key(|base| base.up_to);
     let from = before.map(|base| base.up_to);
-    let system = instructions(setup);
+    let system = instructions(story.setup);
     let mut text = String::new();
     let before = before.and_then(|base| base.summary.clone());
     if let Some(summary) = &before {
@@ -125,21 +118,25 @@ pub fn next_summary(
     ]);
     let mut room = writer.prompt().saturating_sub(taken);
 
-    // Only what everyone heard, so never a thought (THK-03).
-    let mut news = News::new(setup, room / 3);
+    // Never a thought (THK-03), and nothing that this agent does not know (AFT-02).
+    let mut news = News::new(story.setup, room / 3);
     let mut up_to = None;
-    for (position, event) in events.iter().enumerate() {
-        if event.seq > must_go {
+    for moment in moments {
+        if moment.place > must_go {
             break;
         }
-        if event.payload.visibility() != Visibility::Public {
-            continue;
-        }
-        let line = match news.tell(setup, None, &event.payload, &events[..=position]) {
-            Some(Kind::Heard(line) | Kind::State(About::Shot, line)) => line,
+        let special = turning_point(story, &moment, false).or_else(|| was_removed(&moment));
+        let line = match (special, moment.shared()) {
+            (Some(line), _) => line,
+            (None, Reading::All(payload)) => {
+                match news.tell(moment.setup, None, payload, moment.so_far) {
+                    Some(Kind::Heard(line) | Kind::State(About::Shot, line)) => line,
+                    _ => continue,
+                }
+            }
             _ => continue,
         };
-        if from.is_some_and(|from| event.seq <= from) {
+        if from.is_some_and(|from| moment.place <= from) {
             continue;
         }
         let size = tokens(&line) + 2;
@@ -149,8 +146,8 @@ pub fn next_summary(
         room -= size;
         text.push_str("\n\n");
         text.push_str(&line);
-        if said(&event) {
-            up_to = Some(event.seq);
+        if moment.is_message() {
+            up_to = Some(moment.place);
         }
     }
     text.push_str(&write_now(wanted / tokens_of_a_word(&text)));

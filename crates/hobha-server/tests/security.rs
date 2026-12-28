@@ -10,12 +10,14 @@ use serde_json::json;
 use hobha_server::Reason;
 
 /// Addresses that exist and some that do not, so that a stranger cannot find out which is which.
-const PATHS: [&str; 12] = [
+const PATHS: [&str; 14] = [
     "/",
     "/api/settings",
     "/api/sessions",
     "/api/sessions/00000000-0000-0000-0000-000000000001",
     "/api/sessions/00000000-0000-0000-0000-000000000001/events",
+    "/api/sessions/00000000-0000-0000-0000-000000000001/aftertalks",
+    "/api/sessions/00000000-0000-0000-0000-000000000001/read-on",
     "/api/documents",
     "/api/documents/00000000-0000-0000-0000-000000000001",
     "/api/documents/search",
