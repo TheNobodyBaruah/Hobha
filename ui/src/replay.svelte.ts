@@ -14,11 +14,14 @@ export class Replay {
   speed = $state<Speed>(1)
   readonly length: number
   readonly #show: (position: number) => void
+  /** Where it is after some more milliseconds, at this speed. */
+  readonly #advance: (position: number, passed: number, speed: number) => number
   #timer: ReturnType<typeof setInterval> | undefined
   #last = 0
 
-  constructor(length: number, show: (position: number) => void) {
+  constructor(length: number, show: (position: number) => void, advance = (at: number, passed: number, speed: number) => at + passed * speed) {
     this.length = length
+    this.#advance = advance
     this.#show = show
   }
 
@@ -33,7 +36,9 @@ export class Replay {
 
   pause() {
     clearInterval(this.#timer)
+    if (!this.playing) return
     this.playing = false
+    this.#show(this.position) // now as something that stands still
   }
 
   go(position: number) {
@@ -45,7 +50,7 @@ export class Replay {
     const now = performance.now()
     const passed = Math.min(LONGEST_TICK, now - this.#last)
     this.#last = now
-    this.go(this.position + passed * this.speed)
+    this.go(this.#advance(this.position, passed, this.speed))
     if (this.position >= this.length) this.pause()
   }
 }

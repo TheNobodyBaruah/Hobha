@@ -5,12 +5,14 @@ import type { Place } from './seats'
 /** Farther than this a head cannot turn, in radians. */
 const NECK = 1.25
 
-/** How far someone who faces the middle of the table has to turn the head to look at another place. */
-export function turnTo(from: Place, to: Place): number {
+/** How far someone who faces the middle of the table is turned away from another place. */
+export function wayTo(from: Place, to: Place): number {
   const wanted = Math.atan2(to.x - from.x, to.z - from.z) - Math.atan2(-from.x, -from.z)
-  const shortest = Math.atan2(Math.sin(wanted), Math.cos(wanted))
-  return Math.min(NECK, Math.max(-NECK, shortest))
+  return Math.atan2(Math.sin(wanted), Math.cos(wanted)) // the shorter way around
 }
+
+/** The same for the head alone. */
+export const turnTo = (from: Place, to: Place): number => Math.min(NECK, Math.max(-NECK, wayTo(from, to)))
 
 export interface Size {
   width: number

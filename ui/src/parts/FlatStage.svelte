@@ -5,7 +5,6 @@
 <script lang="ts">
   import type { AgentId } from '../generated/AgentId'
   import type { Talk } from '../talk.svelte'
-  import { moodAt } from '../stage/moods'
   import { flatSpot } from '../stage/overlay'
   import { seats } from '../stage/seats'
   import { bubble } from '../words'
@@ -35,7 +34,7 @@
   let widths = $state<Record<AgentId, number>>({})
   let heights = $state<Record<AgentId, number>>({})
   const spot = $derived.by(() => {
-    if (!speaking) return null
+    if (!speaking || talk.scene) return null // the reason of a shot takes the place of the words
     const { agent, x, y } = speaking
     const seat = { width: widths[agent.id] ?? 0, height: heights[agent.id] ?? 0 }
     return flatSpot({ x: (x / 100) * stage.width, y: (y / 100) * stage.height, ...seat }, said, stage)
@@ -54,7 +53,7 @@
   {/if}
   {#each seated as { agent, x, y } (agent.id)}
     <button
-      class={['seat', { speaking: speaking?.agent === agent, chosen: focus === agent.id, out: agent.state !== 'active' }]}
+      class={['seat', { speaking: speaking?.agent === agent, chosen: focus === agent.id, out: talk.isOut(agent) }]}
       style:left="{x}%"
       style:top="{y}%"
       aria-label="Show the newest message of {agent.name}"
@@ -65,7 +64,7 @@
     >
       <Creature avatar={agent.avatar} {size} />
       <span class="name">{agent.name}</span>
-      <MoodSign mood={moodAt(agent, talk.turn, talk.spoken)} id="doing-{agent.id}" />
+      <MoodSign mood={talk.mood(agent)} id="doing-{agent.id}" />
     </button>
   {/each}
   {#if spot}

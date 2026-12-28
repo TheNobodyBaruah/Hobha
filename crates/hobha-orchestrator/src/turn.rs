@@ -331,8 +331,13 @@ impl Actor {
                 message(Author::Agent(agent), reply.text, None, cut_off, sources)
             }
         });
+        let fired = shot.is_some();
         events.extend(shot);
-        Ok(self.log.record_together(events).await?)
+        self.log.record_together(events).await?;
+        if fired {
+            self.scene_begins();
+        }
+        Ok(())
     }
 
     /// The thinking and the costs of a reply.

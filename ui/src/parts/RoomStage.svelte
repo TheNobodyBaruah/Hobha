@@ -8,10 +8,10 @@
   import type { Movement } from '../generated/Movement'
   import type { Quality } from '../generated/Quality'
   import type { RoomTheme } from '../generated/RoomTheme'
-  import { moodAt } from '../stage/moods'
   import type { Person, Stage } from '../stage/stage'
   import type { Talk } from '../talk.svelte'
   import { bubble } from '../words'
+  import MoodSign from './MoodSign.svelte'
 
   interface Props {
     talk: Talk
@@ -64,9 +64,10 @@
   $effect(() => stage?.show(JSON.parse(people), takesPart))
   $effect(() =>
     stage?.play({
-      moods: Object.fromEntries(agents.map((agent) => [agent.id, moodAt(agent, talk.turn, talk.spoken)])),
+      moods: Object.fromEntries(agents.map((agent) => [agent.id, talk.mood(agent)])),
       speaker: talk.spoken?.agent ?? null,
       said: talk.spoken?.text.length ?? 0,
+      scene: talk.scene,
       runs: talk.moves,
     }),
   )
@@ -91,14 +92,16 @@
       <button
         class={[
           'name',
-          { speaking: talk.spoken?.agent === agent.id, chosen: focus === agent.id, out: agent.state !== 'active' },
+          { speaking: talk.spoken?.agent === agent.id, chosen: focus === agent.id, out: talk.isOut(agent) },
         ]}
         aria-label="Show the newest message of {agent.name}"
         onclick={() => onfocus(agent.id)}
         ondblclick={() => stage?.focus(agent.id)}
         {@attach above(agent.id)}
       >
-        {agent.name}
+        <span class="who">{agent.name}</span>
+        <!-- It hears everything to the end, and says nothing any more (ELM-07). -->
+        {#if talk.mood(agent) === 'silenced'}<MoodSign mood="listening" />{/if}
       </button>
     {/each}
     {#if talk.spoken}
@@ -197,7 +200,15 @@
     border-color: var(--accent);
   }
 
-  .out {
+  /* The sign below it stays readable. */
+  .out .who {
     opacity: 0.5;
+  }
+
+  .name > :global(.sign) {
+    display: flex;
+    justify-content: center;
+    padding: 0;
+    background: none;
   }
 </style>

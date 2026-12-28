@@ -3,6 +3,7 @@
 
 import { Refusal, explain, type Api } from './api'
 import type { AgentId } from './generated/AgentId'
+import type { AgentState } from './generated/AgentState'
 import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
 import type { GrantMode } from './generated/GrantMode'
@@ -12,8 +13,10 @@ import type { Source } from './generated/Source'
 import type { Update } from './generated/Update'
 import type { WhyNoTools } from './generated/WhyNoTools'
 import { Replay } from './replay.svelte'
+import { type Mood, moodAt } from './stage/moods'
+import { BEATS, SCENE, type Shot } from './stage/scene'
 import type { Kept } from './stage/view'
-import { happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
+import { advance, happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { grantChanged, inputWords, withoutTools, type Call } from './tools'
 import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
 
@@ -99,6 +102,8 @@ export class Talk {
   pausing = $state(false)
   stopping = $state(false)
   question = $state.raw<Question | null>(null)
+  /** The shot whose scene can be seen right now (ELM-07). */
+  scene = $state.raw<Shot | null>(null)
   /** Agents that take part without tools, and why. */
   toolless = $state<Record<AgentId, WhyNoTools>>({})
   /** Messages and picks that Hobha saves after the current turn (RUN-04). */
@@ -134,6 +139,7 @@ export class Talk {
   /** What the last agent has just said. */
   #justSaid = $state.raw<Spoken | null>(null)
   #lingering: ReturnType<typeof setTimeout> | undefined
+  #sceneEnds: ReturnType<typeof setTimeout> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #turns = 0
   #asking = false
@@ -151,6 +157,7 @@ export class Talk {
     this.#leaving.abort()
     this.replay?.pause()
     clearTimeout(this.#lingering)
+    clearTimeout(this.#sceneEnds)
   }
 
   name = (author: Author | null): string => {
@@ -184,6 +191,17 @@ export class Talk {
   /** Who has the bubble. The last words stay for a moment, while the next agent already thinks. */
   get spoken(): Spoken | null {
     return this.turn?.text ? this.turn : (this.#justSaid ?? this.turn)
+  }
+
+  /** What an agent is doing. Whoever is in the scene of a shot is out only when that is over. */
+  mood(agent: { id: AgentId; state: AgentState }): Mood {
+    if (agent.id === this.scene?.shooter) return 'firing'
+    if (agent.id === this.scene?.target) return 'hit'
+    return moodAt(agent, this.turn, this.spoken)
+  }
+
+  isOut(agent: { id: AgentId; state: AgentState }): boolean {
+    return agent.state !== 'active' && agent.id !== this.scene?.shooter && agent.id !== this.scene?.target
   }
 
   /** How long it has been running, in milliseconds. */
@@ -294,7 +312,11 @@ export class Talk {
     const line = timeline(this.#events)
     const atTheEnd = (this.#atTheEnd = this.session)
     const shown = { events: Infinity } // everything
-    this.replay = new Replay(line.length, (position) => this.#showMoment(line, atTheEnd, shown, position))
+    this.replay = new Replay(
+      line.length,
+      (position) => this.#showMoment(line, atTheEnd, shown, position),
+      (position, passed, speed) => advance(line, position, passed, speed),
+    )
     this.#endReplay = () => {
       this.#showMoment(line, atTheEnd, shown, Infinity)
       this.session = this.#atTheEnd
@@ -333,7 +355,14 @@ export class Talk {
     const fresh = position - (line.at[last] ?? 0) < LINGERS * (this.replay?.speed ?? 1)
     const author = event?.kind === 'MessageCommitted' && fresh ? event.payload.author : 'user'
     const text = event?.kind === 'MessageCommitted' ? event.payload.text : ''
-    this.#justSaid = author === 'user' ? null : { agent: author.agent, text }
+    const shot = line.shots.findLast(({ at }) => at <= position)
+    const fired = shot && position - shot.at < SCENE ? this.#events[shot.index] : null
+    const goes = this.replay?.playing ?? false
+    this.scene =
+      fired?.kind === 'ShotFired' ? { ...fired.payload, at: position - shot!.at, since: performance.now(), goes } : null
+    // Gone when the bolt flies, and not back after the scene, also not in a fast replay.
+    const flies = shot !== undefined && shot.index > last && position - shot.at >= BEATS.fires * 1000
+    this.#justSaid = author === 'user' || flies ? null : { agent: author.agent, text }
   }
 
   /** Everything that comes from the events. What is new here has to be put back here as well. */
@@ -354,6 +383,7 @@ export class Talk {
     this.#announcedEnd = null
     clearTimeout(this.#lingering)
     this.#justSaid = null
+    this.#endScene()
   }
 
   /** Shows everything from the beginning, and goes on after a lost connection. */
@@ -578,6 +608,7 @@ export class Talk {
         const isOut = (agent: AgentId | null) => agent === shooter || agent === target
         this.laterPicks = this.laterPicks.filter((agent) => !isOut(agent))
         if (isOut(this.to)) this.to = null
+        this.#beginScene({ shooter, target, reason }, Date.now() - Date.parse(event.at))
         return
       }
       case 'SpeakerPicked':
@@ -613,6 +644,7 @@ export class Talk {
       }
       case 'SessionEnding':
         this.pausing = false
+        this.#endScene() // Stop does not wait for it
         note(ENDINGS[event.payload.reason])
         return
       case 'SessionEnded':
@@ -640,6 +672,23 @@ export class Talk {
     clearTimeout(this.#lingering)
     this.#justSaid = said
     this.#lingering = setTimeout(() => (this.#justSaid = null), LINGERS)
+  }
+
+  /** Shows a shot that was fired just now. A replay does this by itself. */
+  #beginScene(shot: Pick<Shot, 'shooter' | 'target' | 'reason'>, age: number) {
+    if (this.replay || !(age < SCENE)) return
+    const at = Math.max(0, age)
+    clearTimeout(this.#sceneEnds)
+    this.scene = { ...shot, at, since: performance.now(), goes: true }
+    this.#sceneEnds = setTimeout(() => (this.scene = null), SCENE - at)
+    // When the bolt flies, the last words make room. Their bubble could lie over the target.
+    clearTimeout(this.#lingering)
+    this.#lingering = setTimeout(() => (this.#justSaid = null), Math.max(0, BEATS.fires * 1000 - at))
+  }
+
+  #endScene() {
+    clearTimeout(this.#sceneEnds)
+    this.scene = null
   }
 
   /** Keeps what was thought in the turn that is going on. With tools, an agent thinks again before each step. */

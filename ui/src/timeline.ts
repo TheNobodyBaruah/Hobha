@@ -4,6 +4,7 @@ import type { AgentId } from './generated/AgentId'
 import type { AgentState } from './generated/AgentState'
 import type { Event } from './generated/Event'
 import type { SessionStatus } from './generated/SessionStatus'
+import { SCENE } from './stage/scene'
 
 /** Longer waits, such as a night in which Hobha was closed, are cut to this (owner's decision). */
 const LONGEST_WAIT = 60_000
@@ -27,12 +28,18 @@ export interface Timeline {
   length: number
   /** By the number of the event that began the turn. A turn without a message is not in here. */
   speeches: Map<number, Speech>
+  /** When each shot was fired, and which event it is (ELM-07). */
+  shots: { at: number; index: number }[]
 }
+
+/** What does not happen during the scene of a shot. Conversations from before M6.2 did not wait for it. */
+const AFTER_THE_SCENE: Event['kind'][] = ['TurnStarted', 'SessionPaused', 'SessionEnding', 'SessionEnded']
 
 /** Begins when the conversation was started, not when it was written down. */
 export function timeline(events: Event[]): Timeline {
   const at: number[] = []
   const speeches: Timeline['speeches'] = new Map()
+  const shots: Timeline['shots'] = []
   const started = events.findIndex((event) => event.kind === 'SessionStarted')
   let now = 0
   let turn: { seq: number; agent: string; from: number } | null = null
@@ -40,6 +47,9 @@ export function timeline(events: Event[]): Timeline {
     // The clock of a computer can also be set back.
     const wait = i > started && i > 0 ? Date.parse(event.at) - Date.parse(events[i - 1]!.at) : 0
     now += Math.min(LONGEST_WAIT, Math.max(0, wait || 0))
+    const shot = shots.at(-1)
+    if (shot && AFTER_THE_SCENE.includes(event.kind)) now = Math.max(now, shot.at + SCENE)
+    if (event.kind === 'ShotFired') shots.push({ at: now, index: i })
     at.push(now)
     if (event.kind === 'TurnStarted') turn = { seq: event.seq, agent: event.payload.agent, from: now }
     if (event.kind === 'TurnCancelled') turn = null
@@ -52,7 +62,27 @@ export function timeline(events: Event[]): Timeline {
     speeches.set(turn.seq, { begins: now - speaking, ends: now, text })
     turn = null
   }
-  return { at, length: now, speeches }
+  return { at, length: now, speeches, shots }
+}
+
+/**
+ * Where a replay is after some more milliseconds. The scene of a shot always takes its own time, however fast the replay
+ * is: otherwise it could not be read, and would flash too often.
+ */
+export function advance({ shots }: Timeline, position: number, passed: number, speed: number): number {
+  let left = passed
+  for (const { at } of shots) {
+    if (at + SCENE <= position) continue
+    const before = Math.max(0, at - position)
+    if (left * speed <= before) break
+    left -= before / speed
+    position = Math.max(position, at)
+    const rest = at + SCENE - position
+    if (left <= rest) return position + left
+    left -= rest
+    position = at + SCENE
+  }
+  return position + left * speed
 }
 
 /** How many events have happened by then. */
