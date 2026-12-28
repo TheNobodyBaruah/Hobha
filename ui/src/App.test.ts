@@ -2342,7 +2342,7 @@ test('aft-05 its tools can be turned on before the first message, and there are 
   press('Thinking and tools…')
   await see('Off, from the next answer on')
   await see('Deny” counts at once')
-  for (const name of ['Who speaks next', 'Only listen', 'Turn limit']) expect(shown(), name).not.toContain(name)
+  for (const name of ['Who speaks next', 'Only listen', 'How long', 'Until I press Stop']) expect(shown(), name).not.toContain(name)
   setCell('Read files, for Riya', 'allow')
   press('Save changes')
   await vi.waitFor(() =>
@@ -2365,4 +2365,17 @@ test('aft-01 hist-05 an after-talk from the library leaves the running conversat
   await see('Sam, Riya, Tom')
   expect(shown()).not.toContain('Private talk')
   expect(times('POST /api/sessions/s2/stop')).toBe(0)
+})
+
+test('aft-01 another conversation takes the place of the ended one, and of its after-talk', async () => {
+  await withRiya()
+  const rain = session({ id: 's9', topic: 'Rain?', status: 'paused' })
+  answers['GET /api/sessions?'] = () => library(rain)
+  answers['GET /api/sessions/s9'] = () => rain
+  answers['GET /api/sessions/s9/events?after=0'] = () => new Response(new ReadableStream({}))
+  press('Library')
+  await see('Rain?')
+  press('Rain?')
+  await see('Nobody has spoken yet.')
+  expect(shown()).not.toContain('Private talk')
 })

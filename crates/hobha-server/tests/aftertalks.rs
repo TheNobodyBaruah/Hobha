@@ -103,9 +103,9 @@ async fn aft_01_an_aftertalk_opens_with_any_agent() {
 
 #[tokio::test]
 async fn aft_01_two_presses_at_once_open_one_aftertalk() {
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(SlowStore::default());
     let api = Api::on(store.clone(), says("Hm.")).await;
-    let old = over(&api, &store).await;
+    let old = over(&api, &store.0).await;
     let body = json!({ "agent": old.agents[0].id });
     let address = path(old.id, "/aftertalks");
     let (one, two) = tokio::join!(api.post(&address, body.clone()), api.post(&address, body));

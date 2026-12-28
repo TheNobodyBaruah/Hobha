@@ -278,8 +278,10 @@ async fn aft_05_stop_only_cuts_off_the_answer() {
     assert_eq!(after.mock.requests().len(), 1);
     assert!(after.talk.is_open());
 
-    // The next answer is a whole one.
+    // The next answer is a whole one, also if the user changes something during it.
     after.asks("Go on").await;
+    let off = Setting::ThinkingOffAll(true);
+    after.talk.change(off).await.unwrap();
     pass(seconds(100)).await;
     after.talk.stop().await.unwrap(); // there is nothing to cut off
     pass(seconds(1)).await;
