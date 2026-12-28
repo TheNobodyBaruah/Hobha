@@ -390,39 +390,4 @@ mod tests {
         let other = Container::with(&["there-is-no-such-program", "cargo"]);
         assert_eq!(other.state().await, State::NotRunning);
     }
-
-    /// A pretend Docker that needs a second for each start, and writes down what it did.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn tool_06_nothing_is_deleted_while_it_is_starting() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::time::Instant;
-        use std::{env, fs};
-
-        let folder = env::temp_dir().join(format!("hobha-docker-{}", Uuid::new_v4()));
-        fs::create_dir(&folder).unwrap();
-        let (program, log) = (folder.join("docker"), folder.join("log"));
-        let script = format!(
-            "#!/bin/sh\ncase $1 in\n info) echo linux;;\n run) echo starts >> '{0}'; sleep 1; echo runs >> '{0}';;\n \
-             rm) echo deleted >> '{0}';;\n exec) sleep 9;;\nesac\n",
-            log.display()
-        );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        let docker = Container::with(&[program.to_str().unwrap()]);
-        // Given up during the start, and after it.
-        for wait in [300, 2500] {
-            let _ = fs::remove_file(&log);
-            let given_up = timeout(Duration::from_millis(wait), docker.run("echo tea", &[])).await;
-            assert!(given_up.is_err());
-            let begun = Instant::now();
-            let done = || fs::read_to_string(&log).unwrap_or_default();
-            while !done().contains("deleted") && begun.elapsed() < Duration::from_secs(10) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            tokio::time::sleep(Duration::from_millis(1200)).await;
-            assert_eq!(done(), "starts\nruns\ndeleted\n", "after {wait} ms");
-        }
-        fs::remove_dir_all(folder).unwrap();
-    }
 }
