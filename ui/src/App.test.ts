@@ -60,7 +60,7 @@ const person = (id: string, name: string, avatar: string) => ({ id, name, avatar
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
   settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
-  running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, ...more,
+  running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, aftertalk: null, ...more,
 })
 const library = (...sessions: object[]) => ({
   conversations: sessions.map((session) => ({ session, message: null })),
@@ -2218,4 +2218,151 @@ test('tool-03 added tools start at Deny, and their risk is explained once for ea
   setCell('tea_pour, for Agent 2', 'ask')
   expect(shown()).toContain('Hobha cannot check what Tea house does with “tea_brew”, “tea_pour”.')
   expect(shown().split('Hobha cannot check')).toHaveLength(2)
+})
+
+const reply = (more: object = {}) =>
+  session({
+    id: 's2', kind: 'aftertalk', status: 'draft', agents: [person('b1', 'Riya', 'emberling')], turns: 0,
+    aftertalk: { parent: 's1', agent: 'a2', knows: 'until_removed' }, ...more,
+  })
+
+/** An ended conversation in which Sam fired at Riya, and the after-talk with Riya. */
+async function withRiya(inWindow = true) {
+  const ended = session({ status: 'ended', agents: afterwards, last_seq: 2, clock_runs: false })
+  let view = reply()
+  let send!: (update: unknown) => void
+  const body = new ReadableStream({
+    start: (stream) => {
+      send = (update) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(update)}\n\n`))
+    },
+  })
+  answers['POST /api/sessions/s1/aftertalks'] = () => view
+  answers['GET /api/sessions/s2'] = () => view
+  answers['GET /api/sessions/s2/events?after=0'] = () => new Response(body)
+  answers['GET /api/sessions/s1'] = () => ended
+  answers['GET /api/sessions/s1/events?after=0'] = () =>
+    events(said(1, agent('a1'), 'Milk first.'), fires(2, '2026-12-24T10:00:00Z'))
+  if (inWindow) answers['GET /api/sessions?state=paused'] = () => library(ended) // as if it had just ended here
+  answers['GET /api/sessions?'] = () => library(ended)
+  open()
+  if (inWindow) press(await vi.waitFor(() => (press('Conversation'), 'Conversation')))
+  else {
+    await vi.waitFor(() => press('Library'))
+    await see('Tea?')
+    press('Tea?')
+  }
+  await see('This conversation is over')
+  press('Talk with Riya')
+  await see('Private talk with Riya')
+  return { send, now: (more: object) => (view = reply(more)) }
+}
+
+test('aft-01 aft-04 every agent of an ended conversation can be talked with, and it is another chat', async () => {
+  const { send } = await withRiya()
+  expect(asked.find((one) => one.what === 'POST /api/sessions/s1/aftertalks')!.body).toEqual({ agent: 'a2' })
+  expect(shown()).toContain('Nobody else can hear this')
+  expect(shown()).not.toContain('Milk first.')
+  // Only this one agent is on the stage, and it is well again.
+  expect([...document.querySelectorAll('.seat .name')].map((one) => one.textContent)).toEqual(['You', 'Riya'])
+  expect(document.querySelector('.seat.out')).toBeNull()
+  // Nothing of a conversation that has several speakers and an end.
+  const buttons = [...document.querySelectorAll('button')].map((one) => one.textContent!.trim())
+  for (const name of ['Start', 'Pause', 'Continue', 'Stop', '+5 minutes', 'Export', 'Replay', 'New conversation']) {
+    expect(buttons.slice(6), name).not.toContain(name)
+  }
+  expect(document.querySelector('[role=log] ~ .below select')).toBeNull()
+  expect(document.querySelector('[role=timer]')).toBeNull()
+
+  type('Your message', 'Why you?')
+  press('Send')
+  await vi.waitFor(() => expect(sent('POST /api/sessions/s2/messages')).toEqual([{ text: 'Why you?', to: null }]))
+  send(event(2, 'SessionStarted', {}))
+  send(said(3, 'user', 'Why you?'))
+  send(event(4, 'TurnStarted', { agent: 'b1', tools: [] }))
+  send(said(5, agent('b1'), 'Ask Sam.'))
+  await see('Ask Sam.')
+
+  press('← Back to the conversation')
+  await see('Milk first.')
+  expect(shown()).not.toContain('Ask Sam.')
+  for (const name of ['Sam', 'Riya', 'Tom']) {
+    expect(document.querySelector(`button[aria-label="Talk with ${name}"]`), name).not.toBeNull()
+  }
+})
+
+test('aft-05 stop only cuts off the answer, without a question', async () => {
+  const { send, now } = await withRiya()
+  now({ status: 'running', last_seq: 4 })
+  send(event(2, 'SessionStarted', {}))
+  send(said(3, 'user', 'Why you?'))
+  send(event(4, 'TurnStarted', { agent: 'b1', tools: [] }))
+  send({ type: 'text', turn: 4, text: 'Well,' })
+  await see('Riya is speaking…')
+  press('Stop')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s2/stop')).toBe(1))
+  expect(shown()).not.toContain('End it for good?')
+  send(said(5, agent('b1'), 'Well,', { cut_off: true }))
+  await see('cut off')
+  expect([...document.querySelectorAll('button')].map((one) => one.textContent)).not.toContain('Stop')
+  // Closing Hobha and going on is nothing to talk about here.
+  send(event(6, 'SessionPaused', { interrupted: true, after_failures: false, cost_unknown: false }))
+  send(event(7, 'SessionResumed', {}))
+  send(said(8, 'user', 'Still there?'))
+  await see('Still there?')
+  expect(shown()).not.toContain('Paused')
+  expect(shown()).not.toContain('Continued')
+})
+
+test('aft-06 the user lets an eliminated agent read what happened next', async () => {
+  const { send, now } = await withRiya()
+  expect(shown()).toContain('Riya does not know the reason of the shot, or what happened after it.')
+  press('Let it read what happened next')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s2/read-on')).toBe(1))
+  now({ last_seq: 2, aftertalk: { parent: 's1', agent: 'a2', knows: 'the_rest_too' } })
+  send(event(2, 'ToldTheRest', {}))
+  await see('Riya has read the reason of the shot, and what happened after it.')
+  await vi.waitFor(() => {
+    flushSync()
+    expect(shown()).not.toContain('Let it read what happened next')
+  })
+})
+
+test('aft-06 if that fails, the button is there again', async () => {
+  answers['POST /api/sessions/s2/read-on'] = () => refuse('halted', 'It did not work.')
+  await withRiya()
+  press('Let it read what happened next')
+  await see('It did not work.')
+  flushSync()
+  const button = [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Let it read'))!
+  expect(button.disabled).toBe(false)
+})
+
+test('aft-05 its tools can be turned on before the first message, and there are no limits', async () => {
+  await withRiya()
+  press('Thinking and tools…')
+  await see('Off, from the next answer on')
+  await see('Deny” counts at once')
+  for (const name of ['Who speaks next', 'Only listen', 'Turn limit']) expect(shown(), name).not.toContain(name)
+  setCell('Read files, for Riya', 'allow')
+  press('Save changes')
+  await vi.waitFor(() =>
+    expect(sent('PUT /api/sessions/s2/grants')).toEqual([{ agent: 'b1', tool: 'read_document', mode: 'allow' }]),
+  )
+  expect(times('PATCH /api/sessions/s2/settings')).toBe(0)
+})
+
+test('aft-01 hist-05 an after-talk from the library leaves the running conversation its Stop', async () => {
+  answers['GET /api/sessions?state=running'] = () => library(session({ id: 's9', topic: 'Rain?' }))
+  answers['GET /api/sessions/s9'] = () => session({ id: 's9', topic: 'Rain?' })
+  answers['GET /api/sessions/s9/events?after=0'] = () => new Response(new ReadableStream({}))
+  await withRiya(false)
+  expect(stops()).toBe(1)
+  press('Conversation')
+  await see('Rain?')
+  press('Library') // it is still open there
+  await see('Private talk with Riya')
+  press('Library') // and once more: back to the list
+  await see('Sam, Riya, Tom')
+  expect(shown()).not.toContain('Private talk')
+  expect(times('POST /api/sessions/s2/stop')).toBe(0)
 })

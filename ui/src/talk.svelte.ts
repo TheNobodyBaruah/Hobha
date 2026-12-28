@@ -4,6 +4,7 @@
 import { Refusal, explain, type Api } from './api'
 import type { AgentId } from './generated/AgentId'
 import type { AgentState } from './generated/AgentState'
+import type { AgentView } from './generated/AgentView'
 import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
 import type { GrantMode } from './generated/GrantMode'
@@ -101,6 +102,8 @@ export class Talk {
   /** Pause was pressed, and the turn is still going on (RUN-05). */
   pausing = $state(false)
   stopping = $state(false)
+  /** The agent of an after-talk gets to read the rest, but not before its answer is over (AFT-06). */
+  telling = $state(false)
   question = $state.raw<Question | null>(null)
   /** The shot whose scene can be seen right now (ELM-07). */
   scene = $state.raw<Shot | null>(null)
@@ -174,6 +177,16 @@ export class Talk {
     return this.replay !== null || this.session?.status === 'ended'
   }
 
+  /** The one agent of an after-talk. */
+  get partner(): AgentView | null {
+    return this.session?.kind === 'aftertalk' ? (this.session.agents[0] ?? null) : null
+  }
+
+  /** There is an answer that Stop can cut off, or it is about to begin. */
+  get answers(): boolean {
+    return this.turn !== null || this.summing || this.later.length > 0
+  }
+
   /** It holds the only place there is for a running conversation (HIST-05). */
   get runs(): boolean {
     return !this.replay && this.#goesOn
@@ -244,6 +257,14 @@ export class Talk {
     const resumed = await this.#attempt(() => this.#api.control(this.id, 'resume'))
     if (resumed) this.pausing = false
     return resumed
+  }
+
+  /** AFT-06. */
+  async letReadOn(): Promise<boolean> {
+    this.telling = true
+    const told = await this.#attempt(() => this.#api.readOn(this.id))
+    if (!told) this.telling = false
+    return told
   }
 
   /** Sends what was typed. If that fails, it stays in the box. */
@@ -510,7 +531,7 @@ export class Talk {
     const note = (text: string, more = '') =>
       this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false, sources: [], more, call: null })
     // The user can say or change something while the summary is being written.
-    if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning', 'GrantChanged'].includes(event.kind)) this.summing = false
+    if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning', 'GrantChanged', 'ToldTheRest'].includes(event.kind)) this.summing = false
     switch (event.kind) {
       case 'TurnStarted':
         this.#turns += 1
@@ -611,6 +632,10 @@ export class Talk {
         this.#beginScene({ shooter, target, reason }, Date.now() - Date.parse(event.at))
         return
       }
+      case 'ToldTheRest':
+        this.telling = false
+        note(`${this.partner?.name ?? 'The agent'} has read the reason of the shot, and what happened after it.`)
+        return
       case 'SpeakerPicked':
         this.#pickedAlready(event.payload.agent)
         note(`You picked ${this.name({ agent: event.payload.agent })}.`)
@@ -618,6 +643,11 @@ export class Talk {
       case 'SessionPaused':
         this.pausing = false
         this.#announcedEnd = null
+        if (this.partner) {
+          // It goes on by itself with the next message, so a pause is nothing to tell.
+          if (event.payload.after_failures) note('Hobha has stopped trying. Write again to go on.')
+          return
+        }
         if (event.payload.cost_unknown) {
           note('Paused, because the cost of a reply is not known. Remove the cost limit to continue.')
         } else if (event.payload.after_failures) note('Paused, because three turns in a row failed.')
@@ -625,7 +655,7 @@ export class Talk {
         return
       case 'SessionResumed':
         this.#announcedEnd = null
-        note('Continued.')
+        if (!this.partner) note('Continued.')
         return
       case 'TimeWarning':
         this.#announcedEnd = Date.parse(event.at) + event.payload.seconds_left * 1000

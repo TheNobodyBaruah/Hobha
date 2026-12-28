@@ -114,6 +114,7 @@
 
 <form class="card" onsubmit={save}>
   <div class="pair">
+    {#if !talk.partner}
     <fieldset>
       <legend>You</legend>
       <label><input type="radio" bind:group={takesPart} value={false} /> Only listen</label>
@@ -124,13 +125,14 @@
       <label><input type="radio" bind:group={floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={floor} value="user_picks" /> I pick each speaker</label>
     </fieldset>
+    {/if}
     <fieldset>
       <legend>Thinking</legend>
-      <label><input type="checkbox" bind:checked={thinkingOff} /> Off for all agents, from their next turn on</label>
+      <label><input type="checkbox" bind:checked={thinkingOff} /> {talk.partner ? 'Off, from the next answer on' : 'Off for all agents, from their next turn on'}</label>
       {#each notes as { id, name, note } (id)}<p class="soft">{name}: {note}</p>{/each}
     </fieldset>
   </div>
-  <LimitFields bind:limits hint={soFar} />
+  {#if !talk.partner}<LimitFields bind:limits hint={soFar} />{/if}
   {#if tools.length > 0}
     <fieldset aria-label="Tools">
       <legend>Tools</legend>

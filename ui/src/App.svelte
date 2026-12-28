@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { Api } from './api'
+  import { Api, explain } from './api'
   import { Choices } from './choices.svelte'
+  import type { AgentId } from './generated/AgentId'
   import type { OpenProblem } from './generated/OpenProblem'
   import { newDraft } from './draft'
   import type { SessionStatus } from './generated/SessionStatus'
@@ -27,6 +28,8 @@
   let talk = $state.raw<Talk | null>(null)
   /** An old one from the library, open only for reading (HIST-04). */
   let reading = $state.raw<Talk | null>(null)
+  /** The private talk that is open, in the place of its conversation (AFT-01). Another conversation may run meanwhile. */
+  let after = $state.raw<{ talk: Talk; on: Screen } | null>(null)
   let search = $state<Search>({ query: '', state: null })
   /** How much of the width the chat has, in percent (UI-01). */
   let share = $state(30)
@@ -40,19 +43,39 @@
     ['settings', 'Settings'],
   ])
 
+  function closeAfter(on: Screen) {
+    if (after?.on !== on) return
+    after.talk.leave()
+    after = null
+  }
+  async function openAfter(api: Api, parent: Talk, agent: AgentId) {
+    try {
+      const { id } = await api.aftertalk(parent.id, agent)
+      const on: Screen = parent === reading ? 'library' : 'talk'
+      if (parent !== reading && parent !== talk) return // the user has gone on to something else
+      after?.talk.leave()
+      after = { talk: new Talk(api, id), on }
+    } catch (error) {
+      parent.problem = explain(error)
+    }
+  }
+
   function watch(next: Talk) {
+    closeAfter('talk')
     talk?.leave()
     talk = next
     screen = 'talk'
     if (draft.saved?.id === next.id) draft.saved = null // the form must not start it once more
   }
   function read(next: Talk | null) {
+    closeAfter('library')
     reading?.leave()
     reading = next
   }
   onDestroy(() => {
     talk?.leave()
     reading?.leave()
+    after?.talk.leave()
   })
 
   /** Opens a conversation from the library. The one that is running keeps its place, and its Stop. */
@@ -64,11 +87,13 @@
     else watch(new Talk(api, session.id, message))
   }
   function goOn() {
+    closeAfter('library')
     if (reading) watch(reading)
     reading = null
   }
   function deleted(id: string) {
     if (talk?.id === id) {
+      closeAfter('talk')
       talk.leave()
       talk = null
     }
@@ -141,6 +166,18 @@
       <Agents api={status.api} />
     {:else if screen === 'tools'}
       <Tools api={status.api} />
+    {:else if after?.on === screen}
+      {const { talk: aside, on } = $derived(after)}
+      {#key aside}
+        <Conversation
+          api={status.api}
+          talk={aside}
+          choices={status.choices}
+          bind:share
+          onleave={() => closeAfter(on)}
+          onback={() => closeAfter(on)}
+        />
+      {/key}
     {:else if screen === 'library' && reading}
       {#key reading}
         <Conversation
@@ -149,6 +186,7 @@
           choices={status.choices}
           bind:share
           onleave={() => read(null)}
+          onaftertalk={(agent) => openAfter(ready, reading!, agent)}
           reading={{
             blockedBy: talk?.runs ? talk.session!.topic : null,
             ongoon: goOn,
@@ -166,7 +204,7 @@
       />
     {:else if screen === 'talk' && talk}
       {#key talk}
-        <Conversation api={status.api} {talk} choices={status.choices} bind:share onleave={() => (screen = 'new')} />
+        <Conversation api={status.api} {talk} choices={status.choices} bind:share onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
       {/key}
     {:else}
       <NewConversation
