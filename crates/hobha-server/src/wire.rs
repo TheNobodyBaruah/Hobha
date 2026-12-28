@@ -216,6 +216,15 @@ pub struct PickRequest {
     pub agent: AgentId,
 }
 
+/// The user fires at an agent (ELM-14).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ShotRequest {
+    pub target: AgentId,
+    /// It can be empty.
+    pub reason: String,
+}
+
 /// With which agent of the conversation (AFT-01).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]

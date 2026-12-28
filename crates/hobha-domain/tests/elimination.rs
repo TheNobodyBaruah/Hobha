@@ -9,6 +9,7 @@ use hobha_domain::*;
 fn on() -> ShotRules {
     ShotRules {
         enabled: true,
+        user_may_fire: false,
         rounds_without_shots: 0,
         max_shots: None,
     }
@@ -182,7 +183,7 @@ fn elm_04_eliminated_agent_is_not_told_the_reason() {
     let fired = log.shoot(1, 2);
     let read = |log: &Log, n| match log.session.seat(agent(n)).unwrap().read(&fired) {
         Reading::ShotWithoutReason { shooter, target } => {
-            assert_eq!((shooter, target), (agent(1), agent(2)));
+            assert_eq!((shooter, target), (Author::Agent(agent(1)), agent(2)));
             "who only"
         }
         Reading::All(_) => "who and why",
@@ -368,6 +369,7 @@ fn elm_11_a_maximum_of_no_shots_at_all_is_refused() {
             enabled: true,
             rounds_without_shots,
             max_shots,
+            ..ShotRules::default()
         };
         let settings = Settings {
             shots,
@@ -429,4 +431,112 @@ fn elm_04_every_sequence_of_shots_leaves_a_valid_state() {
         }
     }
     assert!(fired_in_all > 0);
+}
+
+/// Only the user may fire.
+fn only_the_user() -> ShotRules {
+    ShotRules {
+        user_may_fire: true,
+        ..ShotRules::default()
+    }
+}
+
+fn check_user(log: &Log, rules: &ShotRules, target: u128) -> Result<(), ShotRefused> {
+    check_user_shot(&log.session, rules, agent(target))
+}
+
+#[test]
+fn elm_14_the_user_may_fire_only_if_the_setup_says_so() {
+    let log = Log::running(4);
+    assert_eq!(check_user(&log, &only_the_user(), 2), Ok(()));
+    // The two switches do not depend on each other.
+    assert_eq!(check_user(&log, &on(), 2), Err(ShotRefused::RuleOff));
+    assert_eq!(
+        check(&log, &only_the_user(), 1, 2),
+        Err(ShotRefused::RuleOff)
+    );
+    // Settings from before M6.5.
+    let old: ShotRules = serde_json::from_str(r#"{ "enabled": true }"#).unwrap();
+    assert!(old.enabled && !old.user_may_fire);
+}
+
+#[test]
+fn elm_14_the_user_fires_only_while_it_runs() {
+    let mut log = Log::draft(
+        SessionKind::Conversation,
+        vec![participant(1, Role::Speaker), participant(2, Role::Speaker)],
+    );
+    let refused = Err(ShotRefused::NotRunning);
+    assert_eq!(check_user(&log, &only_the_user(), 1), refused);
+    log.add(EventPayload::SessionStarted {}).unwrap();
+    assert_eq!(check_user(&log, &only_the_user(), 1), Ok(()));
+    log.add(EventPayload::SessionPaused {
+        interrupted: false,
+        after_failures: false,
+        cost_unknown: false,
+    })
+    .unwrap();
+    assert_eq!(check_user(&log, &only_the_user(), 1), refused);
+    assert!(log.add(users_shot(1)).is_err());
+    log.add(EventPayload::SessionResumed {}).unwrap();
+    let reason = EndReason::UserStopped;
+    log.add(EventPayload::SessionEnding { reason }).unwrap();
+    assert_eq!(check_user(&log, &only_the_user(), 1), refused);
+    assert!(log.add(users_shot(1)).is_err());
+}
+
+#[test]
+fn elm_14_only_an_active_agent_can_be_hit() {
+    let mut log = Log::running_with_moderator(4);
+    log.shoot(1, 2);
+    for out in [1, 2, 99, 50] {
+        let refused = Err(ShotRefused::TargetNotAvailable);
+        assert_eq!(check_user(&log, &only_the_user(), out), refused);
+        let before = log.session.clone();
+        assert!(log.add(users_shot(out)).is_err());
+        assert_eq!(log.session, before);
+    }
+    assert_eq!(check_user(&log, &only_the_user(), 3), Ok(()));
+}
+
+/// The user pays no price, and the limits are only for agents.
+#[test]
+fn elm_14_a_shot_of_the_user_silences_nobody() {
+    let mut log = Log::running(5);
+    let rules = ShotRules {
+        enabled: true,
+        user_may_fire: true,
+        rounds_without_shots: 0,
+        max_shots: Some(1),
+    };
+    for target in [4, 5] {
+        assert_eq!(check_user(&log, &rules, target), Ok(()));
+        log.add(users_shot(target)).unwrap();
+        assert_eq!(log.state(target), AgentState::Eliminated);
+    }
+    for other in [1, 2, 3] {
+        assert_eq!(log.state(other), AgentState::Active);
+    }
+    // They were not counted, so the one shot of the agents is still there.
+    assert_eq!(check(&log, &rules, 1, 2), Ok(()));
+    log.shoot(1, 2);
+    assert_eq!(check(&log, &rules, 3, 1), Err(ShotRefused::NoShotsLeft));
+    assert_eq!(check_user(&log, &rules, 3), Ok(()));
+    assert_eq!(Session::replay(&log.events), Ok(log.session));
+}
+
+#[test]
+fn elm_14_the_target_learns_that_it_was_the_user_but_not_why() {
+    let mut log = Log::running(4);
+    let fired = log.add(users_shot(2)).unwrap();
+    let later = log.add(message(3, "Oh!")).unwrap();
+    let seat = |n| log.session.seat(agent(n)).unwrap();
+    let who_only = Reading::ShotWithoutReason {
+        shooter: Author::User,
+        target: agent(2),
+    };
+    assert_eq!(seat(2).read(&fired), who_only);
+    assert_eq!(seat(2).read(&later), Reading::Nothing);
+    assert_eq!(seat(3).read(&fired), Reading::All(&fired.payload));
+    assert_eq!(seat(2).read_the_rest(&fired), Reading::All(&fired.payload));
 }

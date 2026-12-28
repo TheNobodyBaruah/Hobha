@@ -21,6 +21,7 @@ fn on(turns: u32) -> Settings {
         turn_limit: Some(turns),
         shots: ShotRules {
             enabled: true,
+            user_may_fire: false,
             rounds_without_shots: 0,
             max_shots: None,
         },
@@ -56,7 +57,7 @@ fn search() -> MockReply {
 fn shots(events: &[Event]) -> Vec<String> {
     let shots = events.iter().filter_map(|event| match &event.payload {
         EventPayload::ShotFired {
-            shooter,
+            shooter: Author::Agent(shooter),
             target,
             reason,
         } => {
@@ -745,7 +746,9 @@ async fn elm_04_no_words_from_anyone_who_is_out_whatever_they_try() {
         for event in table.events().await {
             match event.payload {
                 EventPayload::ShotFired {
-                    shooter, target, ..
+                    shooter: Author::Agent(shooter),
+                    target,
+                    ..
                 } => {
                     assert!(!out.contains(&shooter) && !out.contains(&target));
                     out.extend([shooter, target]);

@@ -90,6 +90,60 @@ async fn run_02_the_user_picks_the_speaker_and_changes_settings() {
     api.done(&path(new.id, "/stop"), json!(null)).await;
 }
 
+/// ELM-14: the switch, what the agents are told, a shot, and one that is taken back.
+#[tokio::test]
+async fn elm_14_the_user_fires_at_an_agent() {
+    let (api, store) = Api::new(says("Tea")).await;
+    let mut new = new_session(&["Sam", "Riya", "Tom"]);
+    new["settings"]["floor_policy"] = json!("user_picks");
+    let without = api.create(new.clone()).await;
+    new["settings"]["shots"] = json!({ "enabled": false, "user_may_fire": true, "rounds_without_shots": 2, "max_shots": null });
+    let previews = api.post("/api/prompt-preview", new.clone()).await;
+    let previews: Vec<PromptPreview> = previews.json().await.unwrap();
+    assert!(previews[0].prompt.contains("The user may remove an agent"));
+
+    let shot = |target| json!({ "target": target, "reason": "Enough." });
+    let refused = async |id, target| {
+        let answer = api.post(&path(id, "/shot"), shot(target)).await;
+        problem(answer, StatusCode::CONFLICT).await.reason
+    };
+    let sam = without.agents[0].id;
+    api.done(&path(without.id, "/start"), json!(null)).await;
+    assert_eq!(refused(without.id, sam).await, Reason::UserMayNotFire);
+    api.done(&path(without.id, "/stop"), json!(null)).await;
+
+    let new = api.create(new).await;
+    assert!(new.settings.shots.user_may_fire && !new.settings.shots.enabled);
+    let sam = new.agents[0].id;
+    assert_eq!(refused(new.id, sam).await, Reason::NotStarted);
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    api.done(&path(new.id, "/shot"), shot(sam)).await;
+    let fired = EventPayload::ShotFired {
+        shooter: Author::User,
+        target: sam,
+        reason: "Enough.".into(),
+    };
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if event.payload == fired))
+        .await;
+    assert_eq!(
+        api.view(new.id).await.agents[0].state,
+        AgentState::Eliminated
+    );
+    assert_eq!(refused(new.id, sam).await, Reason::AgentIsOut);
+
+    // This one waits for the scene of the first.
+    let riya = new.agents[1].id;
+    api.done(&path(new.id, "/shot"), shot(riya)).await;
+    let back = api.request(Method::DELETE, &path(new.id, "/shot"));
+    let back = back.send().await.unwrap();
+    assert_eq!(back.status(), StatusCode::NO_CONTENT);
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    let session = store.session(new.id).await.unwrap();
+    assert_eq!(session.seat(riya).unwrap().state, AgentState::Active);
+}
+
 /// A rule that is broken gives 409 and a reason that a program can read.
 #[tokio::test]
 async fn prd_10_refusals_say_why() {
@@ -289,7 +343,7 @@ async fn elm_01_elimination_is_chosen_during_the_setup() {
         }
     };
     let expected = EventPayload::ShotFired {
-        shooter: new.agents[0].id,
+        shooter: Author::Agent(new.agents[0].id),
         target: new.agents[2].id,
         reason: "Too loud.".into(),
     };

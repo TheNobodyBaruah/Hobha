@@ -20,10 +20,16 @@
 
   const agents = $derived(talk.session?.agents ?? [])
 
+  /** Who only listens is there just for the scene of their own shot (ELM-14). */
+  const userFires = $derived(talk.scene?.shooter === 'user')
+
   /** The same seats as in the 3D room, looked at from above, in percent. */
   const MIDDLE = 51
+  /** How far the eyes of the user are above that while the user fires, in pixels. */
+  const EYES = 22
   const places = $derived(seats(agents.length).map(({ x, z }) => ({ x: 50 + 9.05 * x, y: MIDDLE + 14.17 * z })))
   const seated = $derived(agents.map((agent, i) => ({ agent, ...places[i]! })))
+  const hit = $derived(userFires ? seated.find((seat) => seat.agent.id === talk.scene?.target) : undefined)
   const size = $derived(agents.length > 6 ? 44 : 64)
   const speaking = $derived(seated.find((seat) => seat.agent.id === talk.spoken?.agent))
   const text = $derived(bubble(talk.spoken?.text ?? '') || '...')
@@ -48,8 +54,19 @@
       <line x1="{speaking.x}%" y1="{speaking.y}%" x2={spot.x} y2={spot.y} />
     </svg>
   {/if}
-  {#if talk.session?.settings.user_takes_part}
-    <div class="seat user"><Creature avatar="user" size={64} /><span class="name">{talk.name('user')}</span></div>
+  {#if talk.session?.settings.user_takes_part || userFires}
+    <div class="seat user">
+      <Creature avatar="user" size={64} /><span class="name">{talk.name('user')}</span>
+      {#if userFires}<MoodSign mood="firing" />{/if}
+    </div>
+  {/if}
+  {#if hit}
+    <!-- From the eyes of the picture above, and under the picture of the target. -->
+    <svg class="laser" aria-hidden="true">
+      {#each [-8, 8] as eye (eye)}
+        <line x1={0.09 * stage.width + eye} y1={(MIDDLE / 100) * stage.height - EYES} x2="{hit.x}%" y2="{hit.y}%" />
+      {/each}
+    </svg>
   {/if}
   {#each seated as { agent, x, y } (agent.id)}
     <button
@@ -105,6 +122,16 @@
     height: 100%;
     stroke: var(--ink);
     stroke-width: 2;
+  }
+
+  .laser {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    stroke: #ff1e2d;
+    stroke-width: 3;
+    stroke-linecap: round;
+    pointer-events: none;
   }
 
   .seat {

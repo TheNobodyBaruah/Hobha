@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AgentId, AgentState, Control, EndReason, Event, EventPayload, Outcome, Seat, Seq, SessionId,
-    SessionKind, SessionStatus, control,
+    AgentId, AgentState, Author, Control, EndReason, Event, EventPayload, Outcome, Seat, Seq,
+    SessionId, SessionKind, SessionStatus, control,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,23 +194,28 @@ impl Session {
         }
     }
 
-    /// ELM-04: both agents change together, or neither does. Both are checked before either changes.
+    /// ELM-04: both agents change together, or neither does. Both are checked before either changes. If the user fired,
+    /// only the target changes (ELM-14).
     fn apply_shot(
         &mut self,
-        shooter: AgentId,
+        shooter: Author,
         target: AgentId,
         seq: Seq,
     ) -> Result<(), ReplayError> {
         if self.status != SessionStatus::Running {
             return Err(self.impossible_change());
         }
-        for agent in [shooter, target] {
-            if shooter == target || !self.seat(agent).is_some_and(Seat::in_the_game) {
+        let shooter = match shooter {
+            Author::User => None,
+            Author::Agent(agent) => Some(agent),
+        };
+        for agent in shooter.into_iter().chain([target]) {
+            if shooter == Some(target) || !self.seat(agent).is_some_and(Seat::in_the_game) {
                 return Err(ReplayError::AgentCannotDoThis(agent));
             }
         }
         for seat in &mut self.seats {
-            if seat.id == shooter {
+            if Some(seat.id) == shooter {
                 seat.state = AgentState::Silenced;
                 seat.state_seq = Some(seq);
             } else if seat.id == target {

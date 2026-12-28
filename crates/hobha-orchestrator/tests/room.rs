@@ -445,6 +445,47 @@ async fn run_06_stop_works_during_a_search() {
     assert!(long.table.last_event_at().await <= 4);
 }
 
+/// ELM-14: the search is for the one who is hit, so its turn must not begin.
+#[tokio::test(start_paused = true)]
+async fn elm_14_a_shot_during_a_search_does_not_wait_for_it() {
+    let shelf = Shelf {
+        takes: seconds(10),
+        ..Shelf::default()
+    };
+    let mut limits = Settings {
+        turn_limit: Some(1),
+        ..Settings::default()
+    };
+    limits.shots.user_may_fire = true;
+    let long = long(limits, vec![MockProvider::default(); 3], None, Some(shelf)).await;
+    long.table.talk.start().await.unwrap();
+    pass(seconds(3)).await;
+    long.table.talk.fire(agent(0), "").await.unwrap();
+    pass(seconds(1)).await;
+    let events = long.table.events().await;
+    let last = &events.last().unwrap().payload;
+    assert!(matches!(last, EventPayload::ShotFired { .. }), "{last:?}");
+    assert_eq!(long.table.ended().await, EndReason::TurnLimit);
+    assert_eq!(long.table.thread().await, ["Riya: Mock reply 1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn elm_14_a_shot_during_a_summary_does_not_wait_for_it() {
+    let writer = MockProvider::new([hangs("They")]);
+    let mut settings = Settings::default();
+    settings.shots.user_may_fire = true;
+    let long = long(settings, vec![talkative(); 3], Some(writer), None).await;
+    long.table.talk.start().await.unwrap();
+    pass(seconds(5)).await;
+    assert_eq!(long.writer.open_requests(), 1);
+    long.table.talk.fire(agent(2), "").await.unwrap();
+    pass(seconds(1)).await;
+    let is_shot = |event: &Event| matches!(event.payload, EventPayload::ShotFired { .. });
+    assert!(long.table.events().await.iter().any(is_shot));
+    assert_eq!(long.writer.open_requests(), 0);
+    long.table.talk.stop().await.unwrap();
+}
+
 /// What the user writes during a search is looked for as well.
 #[tokio::test(start_paused = true)]
 async fn run_04_a_message_during_a_search_counts_for_it() {

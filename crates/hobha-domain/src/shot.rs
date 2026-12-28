@@ -7,12 +7,15 @@ use ts_rs::TS;
 
 use crate::{AgentId, AgentState, Seat, Session, SessionStatus};
 
-/// The user's choices for one conversation (ELM-01, ELM-11).
+/// The user's choices for one conversation (ELM-01, ELM-11, ELM-14).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct ShotRules {
+    /// May agents fire at each other?
     pub enabled: bool,
-    /// How many rounds must be complete before anyone may fire.
+    /// May the user fire at agents? The two limits below are not about this.
+    pub user_may_fire: bool,
+    /// How many rounds must be complete before an agent may fire.
     pub rounds_without_shots: u32,
     /// `None` for no maximum.
     pub max_shots: Option<u32>,
@@ -22,6 +25,7 @@ impl Default for ShotRules {
     fn default() -> ShotRules {
         ShotRules {
             enabled: false,
+            user_may_fire: false,
             rounds_without_shots: 2,
             max_shots: None,
         }
@@ -115,7 +119,25 @@ pub fn check_shot(
     Ok(())
 }
 
-/// Each shot silences exactly one agent, so the silenced agents are the count.
+/// May the user fire at this agent now (ELM-14)? Changes nothing.
+pub fn check_user_shot(
+    session: &Session,
+    rules: &ShotRules,
+    target: AgentId,
+) -> Result<(), ShotRefused> {
+    if !rules.user_may_fire {
+        return Err(ShotRefused::RuleOff);
+    }
+    if session.status != SessionStatus::Running {
+        return Err(ShotRefused::NotRunning);
+    }
+    if !session.seat(target).is_some_and(Seat::in_the_game) {
+        return Err(ShotRefused::TargetNotAvailable);
+    }
+    Ok(())
+}
+
+/// Each shot of an agent silences exactly one, so the silenced agents are the count. Those of the user are not in it.
 fn shots_fired(session: &Session) -> u32 {
     let silenced = |seat: &&Seat| seat.state == AgentState::Silenced;
     session.seats.iter().filter(silenced).map(|_| 1).sum()

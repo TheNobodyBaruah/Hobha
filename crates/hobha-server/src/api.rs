@@ -38,7 +38,7 @@ use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
     AftertalkRequest, AftertalkView, AppChoices, FoundMessage, Knows, LibraryEntry, LibraryPage,
     NewSessionRequest, PickRequest, PrivateTalkView, PromptPreview, SayRequest, SessionView,
-    Update,
+    ShotRequest, Update,
 };
 use crate::{http_tools, mcp};
 
@@ -99,6 +99,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/sessions/{id}/stop", post(stop))
         .route("/api/sessions/{id}/messages", post(say))
         .route("/api/sessions/{id}/floor", post(pick))
+        .route("/api/sessions/{id}/shot", post(fire).delete(take_back_shot))
         .route("/api/sessions/{id}/settings", patch(change))
         .route("/api/sessions/{id}/grants", put(grant))
         .route("/api/sessions/{id}/approvals/{call}", post(approve))
@@ -407,6 +408,19 @@ async fn say(State(rooms): App, Id(id): Id, Body(said): Body<SayRequest>) -> Don
 
 async fn pick(State(rooms): App, Id(id): Id, Body(picked): Body<PickRequest>) -> Done {
     rooms.talk(id).await?.pick(picked.agent).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The user fires (ELM-14).
+async fn fire(State(rooms): App, Id(id): Id, Body(shot): Body<ShotRequest>) -> Done {
+    let talk = rooms.talk(id).await?;
+    talk.fire(shot.target, &shot.reason).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Without a shot that waits, this is not an error.
+async fn take_back_shot(State(rooms): App, Id(id): Id) -> Done {
+    rooms.talk(id).await?.take_back_shot().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

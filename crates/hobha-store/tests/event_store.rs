@@ -209,7 +209,7 @@ async fn elm_04_a_shot_changes_both_agents_together(store: Store) {
         .await
         .unwrap();
     let shot = EventPayload::ShotFired {
-        shooter: new.agents[0].id,
+        shooter: Author::Agent(new.agents[0].id),
         target: new.agents[1].id,
         reason: "It dislikes tea.".into(),
     };
@@ -236,7 +236,7 @@ async fn elm_04_a_refused_shot_saves_nothing(store: Store) {
     let before = store.session(new.id).await.unwrap();
     let stranger = draft(1).agents[0].id;
     let shot = EventPayload::ShotFired {
-        shooter: new.agents[0].id,
+        shooter: Author::Agent(new.agents[0].id),
         target: stranger,
         reason: "Nobody is there.".into(),
     };
@@ -323,6 +323,7 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
             thinking_off_all: time_limit.is_some(),
             shots: ShotRules {
                 enabled: time_limit.is_some(),
+                user_may_fire: time_limit.is_none(),
                 rounds_without_shots: 5,
                 max_shots: time_limit.map(|_| 3),
             },

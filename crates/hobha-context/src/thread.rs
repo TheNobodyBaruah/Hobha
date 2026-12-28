@@ -12,7 +12,7 @@ use crate::aftertalk::turning_point;
 use crate::budget::{
     Budget, asking_size, result_size, sends_data, shorten, shorten_step, size, tokens,
 };
-use crate::prompt::{name, quote, user_label};
+use crate::prompt::{author_name, name, quote, user_label};
 use crate::story::{Chapter, Moment, Story};
 
 /// One thing that somebody said, or that happened.
@@ -262,7 +262,7 @@ impl Thread {
                 }
                 Reading::Nothing => continue,
                 Reading::ShotWithoutReason { shooter, .. } => {
-                    let shooter = name(setup, shooter);
+                    let shooter = author_name(setup, shooter);
                     let line = format!("[{shooter} removed you from the conversation.]");
                     Some(Kind::State(About::Shot, line))
                 }
@@ -511,10 +511,7 @@ impl News {
             EventPayload::MessageCommitted {
                 author, text, to, ..
             } => {
-                let author = match author {
-                    Author::User => user_label(setup),
-                    Author::Agent(agent) => name(setup, *agent),
-                };
+                let author = author_name(setup, *author);
                 let to = match to {
                     None => String::new(),
                     Some(agent) if Some(*agent) == me => " (to you)".to_owned(),
@@ -522,9 +519,24 @@ impl News {
                 };
                 Kind::Heard(format!("{author}{to}:\n{}", self.said(text)))
             }
+            // Nobody falls silent for it, and the user need not say why (ELM-14).
+            EventPayload::ShotFired {
+                shooter: Author::User,
+                target,
+                reason,
+            } => {
+                let (user, target) = (user_label(setup), name(setup, *target));
+                let removed = format!("{user} removed {target} from the conversation.");
+                let line = if reason.is_empty() {
+                    format!("[{removed}]")
+                } else {
+                    format!("[{removed} The reason given:]\n{}", self.said(reason))
+                };
+                Kind::State(About::Shot, line)
+            }
             // Only in an after-talk. During the conversation it says nothing more.
             EventPayload::ShotFired {
-                shooter,
+                shooter: Author::Agent(shooter),
                 target,
                 reason,
             } if Some(*shooter) == me => Kind::State(
@@ -536,7 +548,7 @@ impl News {
                 ),
             ),
             EventPayload::ShotFired {
-                shooter,
+                shooter: Author::Agent(shooter),
                 target,
                 reason,
             } => Kind::State(

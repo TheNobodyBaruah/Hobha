@@ -253,7 +253,10 @@ pub enum EventPayload {
         cost_micros: Option<u64>,
     },
     ShotFired {
-        shooter: AgentId,
+        /// The user pays no price for it (ELM-14).
+        #[serde(with = "shooter")]
+        #[ts(type = "AgentId | \"user\"")]
+        shooter: Author,
         target: AgentId,
         reason: String,
     },
@@ -275,6 +278,33 @@ pub enum EventPayload {
     /// In an after-talk with an agent that was shot: from here on it also knows the reason, and what was said
     /// after that (AFT-06).
     ToldTheRest {},
+}
+
+/// How a shooter is saved: an agent as its bare id, as in all conversations from before M6.5, and the user as `"user"`.
+mod shooter {
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use uuid::Uuid;
+
+    use super::{AgentId, Author};
+
+    const USER: &str = "user";
+
+    pub fn serialize<S: Serializer>(shooter: &Author, to: S) -> Result<S::Ok, S::Error> {
+        match shooter {
+            Author::User => to.serialize_str(USER),
+            Author::Agent(agent) => agent.serialize(to),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Author, D::Error> {
+        let text = String::deserialize(from)?;
+        if text == USER {
+            return Ok(Author::User);
+        }
+        let id = Uuid::parse_str(&text).map_err(D::Error::custom)?;
+        Ok(Author::Agent(AgentId(id)))
+    }
 }
 
 /// AFT-06. `events` are those of an after-talk.
@@ -346,12 +376,19 @@ impl EventPayload {
                 author: Author::Agent(agent),
                 ..
             }
-            | E::ShotFired { shooter: agent, .. } => Some(*agent),
+            | E::ShotFired {
+                shooter: Author::Agent(agent),
+                ..
+            } => Some(*agent),
 
             E::UsageRecorded { agent, .. } => *agent,
 
             E::MessageCommitted {
                 author: Author::User,
+                ..
+            }
+            | E::ShotFired {
+                shooter: Author::User,
                 ..
             }
             | E::SessionCreated { .. }

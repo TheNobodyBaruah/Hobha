@@ -6,6 +6,7 @@
   import type { Quality } from '../generated/Quality'
   import { LOWER } from '../stage/lower'
   import type { Talk } from '../talk.svelte'
+  import FireButton from './FireButton.svelte'
   import FlatStage from './FlatStage.svelte'
   import RoomStage from './RoomStage.svelte'
 
@@ -82,7 +83,10 @@
     {#if talk.scene}
       <!-- The chat already reads it out. The words are from a model, and can only be text (SEC-06). -->
       <div class={['caption', { long: (talk.scene.reason?.length ?? 0) > 120, flat: look === 'flat' }]} aria-hidden="true">
-        <strong>{talk.name({ agent: talk.scene.shooter })} fires at {talk.name({ agent: talk.scene.target })}</strong>
+        <strong>
+          {talk.scene.shooter === 'user' ? 'You fire' : `${talk.name({ agent: talk.scene.shooter })} fires`} at
+          {talk.name({ agent: talk.scene.target })}
+        </strong>
         {#if talk.scene.reason}<span>“{talk.scene.reason}”</span>{/if}
       </div>
     {/if}
@@ -92,6 +96,7 @@
         <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
       </div>
       {#if look === '3d'}<button onclick={() => room?.reset()}>Reset view</button>{/if}
+      <FireButton {talk} />
     </div>
   </div>
 </section>

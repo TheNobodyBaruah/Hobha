@@ -51,8 +51,8 @@ pub use wire::{
     McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest,
     NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SandboxState,
     SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView,
-    SessionView, ThinkingSupport, ThinkingView, ToolSource, ToolView, Update, WebSearchRequest,
-    WebSearchView,
+    SessionView, ShotRequest, ThinkingSupport, ThinkingView, ToolSource, ToolView, Update,
+    WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;

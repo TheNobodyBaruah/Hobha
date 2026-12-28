@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AgentId, Event, EventPayload, Seq, Setting, Thought, Visibility};
+use crate::{AgentId, Author, Event, EventPayload, Seq, Setting, Thought, Visibility};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -38,7 +38,7 @@ pub enum Reading<'a> {
     All(&'a EventPayload),
     /// For the agent that was shot: who did it, but not why.
     ShotWithoutReason {
-        shooter: AgentId,
+        shooter: Author,
         target: AgentId,
     },
 }

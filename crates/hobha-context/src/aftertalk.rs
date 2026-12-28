@@ -1,9 +1,11 @@
 //! What Hobha itself says to the agent of an after-talk (PRD section 7.10).
 
-use hobha_domain::{AgentId, AgentState, EventPayload, Reading, one_line};
+use hobha_domain::{AgentId, AgentState, Author, EventPayload, Reading, one_line};
 use hobha_store::NewSession;
 
-use crate::prompt::{files_rule, name, own_prompt, quote, terms, user_called, user_label};
+use crate::prompt::{
+    author_name, files_rule, name, own_prompt, quote, terms, user_called, user_label,
+};
 use crate::story::{Before, Chapter, Moment, Story};
 
 /// The user's own prompt, unchanged, and then what Hobha adds. It says nothing that depends on what the agent has
@@ -91,7 +93,26 @@ pub(crate) fn turning_point(story: &Story, moment: &Moment, for_agent: bool) -> 
         (
             Chapter::TheRest,
             EventPayload::ShotFired {
-                shooter,
+                shooter: Author::User,
+                target,
+                reason,
+            },
+        ) if *target == before.agent => {
+            let told = if for_agent {
+                format!("{user} now lets you read what was said after {user} removed you.")
+            } else {
+                format!("Only now {me} was told what was said after {user} had removed {me}.")
+            };
+            if reason.is_empty() {
+                format!("[{told} {user} gave no reason.]")
+            } else {
+                format!("[{told} The reason that {user} gave:]\n{}", quote(reason))
+            }
+        }
+        (
+            Chapter::TheRest,
+            EventPayload::ShotFired {
+                shooter: Author::Agent(shooter),
                 target,
                 reason,
             },
@@ -127,10 +148,9 @@ pub(crate) fn was_removed(moment: &Moment) -> Option<String> {
     let Reading::ShotWithoutReason { shooter, target } = moment.reading else {
         return None;
     };
-    let name = |agent| name(moment.setup, agent);
     Some(format!(
         "[{} removed {} from the conversation.]",
-        name(shooter),
-        name(target)
+        author_name(moment.setup, shooter),
+        name(moment.setup, target)
     ))
 }

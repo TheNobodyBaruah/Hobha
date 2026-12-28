@@ -11,6 +11,7 @@ import type { GrantMode } from './generated/GrantMode'
 import type { ModelChoice } from './generated/ModelChoice'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
+import type { ShotRequest } from './generated/ShotRequest'
 import type { Source } from './generated/Source'
 import type { Update } from './generated/Update'
 import type { WhyNoTools } from './generated/WhyNoTools'
@@ -112,6 +113,8 @@ export class Talk {
   question = $state.raw<Question | null>(null)
   /** The shot whose scene can be seen right now (ELM-07). */
   scene = $state.raw<Shot | null>(null)
+  /** The user has fired, but somebody still speaks (ELM-14). It can be taken back until the shot itself arrives. */
+  aimed = $state.raw<ShotRequest | null>(null)
   /** Agents that take part without tools, and why. */
   toolless = $state<Record<AgentId, WhyNoTools>>({})
   /** Messages and picks that Hobha saves after the current turn (RUN-04). */
@@ -318,6 +321,20 @@ export class Talk {
     return picked
   }
 
+  /** ELM-14. */
+  async fire(shot: ShotRequest): Promise<boolean> {
+    this.aimed = shot // before asking, because the shot itself may arrive before the answer
+    const fired = await this.#attempt(() => this.#api.fire(this.id, shot))
+    if (!fired && this.aimed === shot) this.aimed = null
+    return fired
+  }
+
+  async takeBack(): Promise<boolean> {
+    const back = await this.#attempt(() => this.#api.takeBack(this.id))
+    if (back) this.aimed = null
+    return back
+  }
+
   change = (setting: Setting): Promise<boolean> => this.#attempt(() => this.#api.change(this.id, setting))
 
   /** Whether this one use of a tool is allowed. */
@@ -417,6 +434,7 @@ export class Talk {
     this.waiting = false
     this.summing = false
     this.question = null
+    this.aimed = null
     this.stuck = false
     this.nextModel = null
     this.toolless = {}
@@ -660,10 +678,16 @@ export class Talk {
       }
       case 'ShotFired': {
         const { shooter, target, reason } = event.payload
-        const [who, whom] = [this.name({ agent: shooter }), this.name({ agent: target })]
-        note(`${who} fired at ${whom}: “${reason}” ${whom} is out, and ${who} only listens from now on.`)
-        // Neither of them can speak any more.
+        const whom = this.name({ agent: target })
+        if (shooter === 'user') {
+          note(`You fired at ${whom}${reason ? `: “${reason}”` : '.'} ${whom} is out.`)
+        } else {
+          const who = this.name({ agent: shooter })
+          note(`${who} fired at ${whom}: “${reason}” ${whom} is out, and ${who} only listens from now on.`)
+        }
+        // Neither of them can speak any more, but the user can.
         const isOut = (agent: AgentId | null) => agent === shooter || agent === target
+        if (this.aimed && isOut(this.aimed.target)) this.aimed = null // this was the shot, or an agent was faster
         this.laterPicks = this.laterPicks.filter((agent) => !isOut(agent))
         if (isOut(this.to)) this.to = null
         this.#beginScene({ shooter, target, reason }, Date.now() - Date.parse(event.at))
@@ -711,11 +735,13 @@ export class Talk {
       }
       case 'SessionEnding':
         this.pausing = false
+        this.aimed = null
         this.#endScene() // Stop does not wait for it
         note(ENDINGS[event.payload.reason])
         return
       case 'SessionEnded':
         this.#endTurn()
+        this.aimed = null
         this.later = []
         this.laterPicks = []
         note('The conversation has ended.')

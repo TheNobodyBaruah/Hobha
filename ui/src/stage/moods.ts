@@ -52,6 +52,8 @@ export interface Moment {
   moves: boolean
   /** `false` when the conversation stands still, so that nobody stops in the middle of a blink. */
   blinks: boolean
+  /** Fires without anything in its hand: this is the user (ELM-14). */
+  empty?: boolean
 }
 
 /** Angles in radians, and heights in metres. Everything is 0 for someone who just sits there. */
@@ -68,7 +70,7 @@ export interface Pose {
   right: number
 }
 
-export function pose({ mood, time, moves }: Moment): Pose {
+export function pose({ mood, time, moves, empty }: Moment): Pose {
   const wave = (speed: number, late = 0) => (moves ? Math.sin(time * speed + late) : 0)
   const rest: Pose = { up: 0, lean: 0, tilt: 0, nod: 0, roll: 0, left: 0.25, right: 0.25 }
   // With less movement only the face shows what happens in a turn. Who is out of the talk stays bowed.
@@ -93,7 +95,8 @@ export function pose({ mood, time, moves }: Moment): Pose {
     case 'tool':
       return { ...rest, lean: 0.16, nod: 0.18, left: 1 + 0.15 * wave(9), right: 1 + 0.15 * wave(9, Math.PI) }
     case 'firing':
-      return { ...rest, up: 0.08, lean: -0.08, right: 1.55, left: 0.5 }
+      // Without a blaster it looks down at the target, with its arms at its sides.
+      return empty ? { ...rest, lean: 0.1, nod: 0.12, right: 0.2, left: 0.2 } : { ...rest, up: 0.08, lean: -0.08, right: 1.55, left: 0.5 }
     case 'hit':
       return { ...rest, lean: -0.28, nod: -0.2, tilt: 0.08 * wave(14), left: 2.4, right: 2.4 }
     case 'eliminated':

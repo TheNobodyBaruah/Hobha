@@ -29,7 +29,7 @@ import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
 import { type Finish, FINISHES } from './quality'
 import { room, stools } from './room'
-import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt } from './scene'
+import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt, userAt } from './scene'
 import { seats, USER_PLACE, type Place } from './seats'
 import { Shooting } from './shooting'
 import { type Theme, THEMES } from './theme'
@@ -96,6 +96,8 @@ export class Stage {
   private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
   private bubble: HTMLElement | null = null
   private scenery: Scenery = { moods: {}, speaker: null, said: 0, scene: null, runs: false }
+  /** The user only listens, and is here just for the scene of their own shot (ELM-14). */
+  private visits = false
   /** What flies in the scene that is shown now, and who is in it. */
   private shooting: { who: string; what: Shooting } | null = null
   private lastWords = -Infinity
@@ -244,6 +246,7 @@ export class Stage {
     this.people.clear()
     this.stools.clear()
     this.seated.clear()
+    this.visits = false
   }
 
   /** Draws until everything has come to rest, or as long as the conversation runs. */
@@ -310,7 +313,7 @@ export class Stage {
     // With less movement, faces and the words of the page tell what happens.
     const scene = calm ? null : this.scenery.scene
     const time = scene ? sceneAt(scene, now) / 1000 : 0
-    this.shoot(scene, time)
+    this.visit(scene?.shooter === 'user')
     const talking = runs && now - this.lastWords < TALK_MS
     const heard = speaker === null ? undefined : this.seated.get(speaker)
     for (const [id, { creature, place }] of this.seated) {
@@ -324,19 +327,36 @@ export class Stage {
         mood: role.mood,
         talking: talking && id === speaker,
         moves: (runs || acts) && !calm,
+        empty: id === 'user',
         blinks: runs,
       }
       const target = acts && scene ? this.seated.get(scene.target) : undefined
       creature.live(moment, looks ? turnTo(place, seen.place) : 0, seconds, role, target ? aimAt(place, target.place) : undefined)
     }
+    this.shoot(scene, time) // after the others, because the laser begins at the eyes
     this.glow.intensity = towards(this.glow.intensity, heard ? GLOW : 0, seconds, 6)
     if (heard) this.glow.position.set(heard.place.x * 0.8, 2.5, heard.place.z * 0.8)
   }
 
   private roleOf(id: string, mood: Mood, scene: Shot | null, time: number): Role {
-    if (id === scene?.shooter) return shooterAt(time)
+    if (id === scene?.shooter) return id === 'user' ? userAt(time, this.visits) : shooterAt(time)
     if (id === scene?.target) return targetAt(time)
     return nobody(mood)
+  }
+
+  /** Brings the user to the table for a scene, and away again. Everyone else stays. */
+  private visit(fires: boolean): void {
+    if (fires && !this.seated.has('user')) {
+      this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
+      this.visits = true
+    } else if (!fires && this.visits) {
+      this.endShooting()
+      const user = this.seated.get('user')!
+      this.people.remove(user.creature.group)
+      user.creature.dispose()
+      this.seated.delete('user')
+      this.visits = false
+    }
   }
 
   /** Shows what flies. It is made when a scene begins, and thrown away after it. */
@@ -346,9 +366,9 @@ export class Stage {
     if (!scene) return
     if (!this.shooting) {
       const [shooter, target] = [this.seated.get(scene.shooter), this.seated.get(scene.target)]
-      if (!shooter || !target || shooter.avatar === 'user') return
+      if (!shooter || !target) return
       const others = [...this.seated.values()].filter((one) => one !== shooter && one !== target).map(({ place }) => place)
-      const what = new Shooting({ ...shooter, avatar: shooter.avatar }, target.place, others)
+      const what = new Shooting(shooter, target.place, others)
       this.scene.add(what.group)
       this.shooting = { who, what }
     }
@@ -375,6 +395,7 @@ export class Stage {
     const { clientWidth: width, clientHeight: height } = this.canvas
     for (const [id, element] of this.names) {
       const one = this.seated.get(id)
+      if (!one) element.style.visibility = 'hidden' // the page can be faster than the room
       if (!one) continue
       const point = new Vector3(one.place.x, one.creature.top + 0.12, one.place.z).project(this.camera)
       element.style.visibility = point.z < 1 ? 'visible' : 'hidden' // not if it is behind the camera

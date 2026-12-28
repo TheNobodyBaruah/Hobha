@@ -50,7 +50,7 @@ export class Creature {
 
   /** `late` makes everyone move at a time of their own. */
   constructor(
-    who: Who,
+    private readonly who: Who,
     private readonly place: Place,
     private readonly late: number,
     { draw = drawFaces, model }: Means = { model: modelOf(who) },
@@ -103,6 +103,14 @@ export class Creature {
     alive(own, seconds)
     const { eyes, mouth } = face(own, this.late)
     this.face.show(eyes, mouth)
+  }
+
+  /** Where its two eyes are in the room now. */
+  eyes(): Vector3[] {
+    const { eyes, head: size } = CAST[this.who]
+    const { head } = this.figure
+    head.updateWorldMatrix(true, false)
+    return [1, -1].map((side) => head.localToWorld(new Vector3(side * eyes.apart, 0.32 + eyes.high, size[2] + 0.04)))
   }
 
   /** Turns the legs down, from 0 to 1. The body is a part of them, so it has to be turned back. */

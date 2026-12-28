@@ -69,7 +69,7 @@ pub(crate) enum ReplyEnd {
     TooLong(String),
     /// The model does not know how to use tools.
     NoTools(String),
-    /// By Stop, or because the time was up.
+    /// By Stop, because the time was up, or because the user fired at the agent.
     CutOff,
     /// The agent removes another one, and says nothing more (ELM-04).
     Fires(Shot),
@@ -78,7 +78,7 @@ pub(crate) enum ReplyEnd {
 /// What came of waiting for something during a turn.
 pub(crate) enum Waited<T> {
     Done(T),
-    /// By Stop, or because the time was up.
+    /// By Stop, because the time was up, or because the user fired at the agent.
     CutOff,
     /// The user or the clock did something. The turn goes on, and so does the work.
     GoOn,
@@ -180,7 +180,7 @@ impl Actor {
             Next::Command(None) => return Err(Halt::NobodyLeft),
             Next::Command(Some(command)) => {
                 self.handle(command, true).await?;
-                if self.stop_now {
+                if self.stop_now || self.speaker_is_hit() {
                     return Ok(Waited::CutOff);
                 }
             }
@@ -320,7 +320,7 @@ impl Actor {
             }
             ReplyEnd::Fires(allowed) => {
                 shot = Some(EventPayload::ShotFired {
-                    shooter: agent,
+                    shooter: Author::Agent(agent),
                     target: allowed.target,
                     reason: allowed.reason,
                 });

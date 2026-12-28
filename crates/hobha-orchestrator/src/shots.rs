@@ -3,10 +3,15 @@
 //! `fire_at` is offered to a model like a tool, because that is how models can act at all. But it is an action of
 //! the conversation: it needs no grant, `hobha-tools` does not know it, and the rules are in `hobha-domain`.
 
-use hobha_domain::{AgentId, ShotRefused, check_shot, enough_speakers, may_fire, one_line};
+use hobha_domain::{
+    AgentId, Author, EventPayload, SessionStatus, ShotRefused, check_shot, check_user_shot,
+    enough_speakers, may_fire, one_line,
+};
 use hobha_llm::{ToolCall, ToolSpec};
+use hobha_store::StoreError;
 use serde_json::{Value, json};
 
+use crate::Refused;
 use crate::actor::Actor;
 use crate::turn::Turn;
 
@@ -100,6 +105,59 @@ impl Actor {
         has_to_answer
             .or(refused)
             .or(Some("This is not possible now."))
+    }
+
+    /// The user fires (ELM-14). If this is allowed now, the shot is saved as soon as nobody speaks. It takes the place of
+    /// one that still waits.
+    pub(crate) fn take_aim(&mut self, target: AgentId, reason: &str) -> Result<(), Refused> {
+        if self.is_aftertalk() {
+            return Err(Refused::NotInAftertalk);
+        }
+        self.check_open(false)?;
+        let session = &self.log.session;
+        if session.status == SessionStatus::Paused {
+            return Err(Refused::Paused);
+        }
+        if session.seat(target).is_none() {
+            return Err(Refused::UnknownAgent);
+        }
+        let rules = &self.log.setup.settings.shots;
+        check_user_shot(session, rules, target).map_err(|why| match why {
+            ShotRefused::RuleOff => Refused::UserMayNotFire,
+            _ => Refused::AgentIsOut,
+        })?;
+        self.users_shot = Some(Shot {
+            target,
+            reason: shorten(one_line(reason)),
+        });
+        Ok(())
+    }
+
+    /// Has the user fired at the agent that has the turn? Then it says nothing more.
+    pub(crate) fn speaker_is_hit(&self) -> bool {
+        let speaker = self.log.progress.open_turn.map(|(agent, _)| agent);
+        speaker.is_some() && speaker == self.users_shot.as_ref().map(|shot| shot.target)
+    }
+
+    /// Saves the shot of the user, if there is one, and says whether it did. It is checked once more, because an agent
+    /// may have fired meanwhile. If it is not possible any more, it has no effect.
+    pub(crate) async fn fire_for_the_user(&mut self) -> Result<bool, StoreError> {
+        let Some(Shot { target, reason }) = self.users_shot.take() else {
+            return Ok(false);
+        };
+        let rules = &self.log.setup.settings.shots;
+        if check_user_shot(&self.log.session, rules, target).is_err() {
+            return Ok(false);
+        }
+        self.log
+            .record(EventPayload::ShotFired {
+                shooter: Author::User,
+                target,
+                reason,
+            })
+            .await?;
+        self.scene_begins();
+        Ok(true)
     }
 
     /// ELM-09.
