@@ -26,4 +26,4 @@ pub use toolbox::{About, Output, Passage, Tool, ToolError, Toolbox};
 pub use web::{Ask, Download, GetPage, Kind, Reply, Web, WebError};
 pub use web_search::{Hit, SearchTheWeb, WEB_SEARCH, WebSearch};
 pub use workspace::{MOST_FILES, MOST_LETTERS, Workspace};
-pub use write_file::{WRITE_FILE, WriteFile};
+pub use write_file::{UsersFiles, WRITE_FILE, WriteFile};

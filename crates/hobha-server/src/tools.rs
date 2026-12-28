@@ -10,15 +10,17 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use hobha_domain::{AgentId, Event, EventPayload, GrantMode, Grants, Seq, SessionId};
 use hobha_orchestrator::Tools;
+use hobha_sandbox::{BASH, Bash};
 use hobha_store::{AddedTools, EventStore, NewSession, Secrets, StoreError, ToolRow};
 use hobha_tools::{
     About, FETCH_PAGE, FetchPage, GetPage, Mode, Passage, READ_DOCUMENT, ReadDocument,
-    SearchTheWeb, Shelf, Tool, Toolbox, WEB_SEARCH, WRITE_FILE, WriteFile,
+    SearchTheWeb, Shelf, Tool, Toolbox, UsersFiles, WEB_SEARCH, WRITE_FILE, WriteFile,
 };
 use uuid::Uuid;
 
 use crate::added::{Added, describe};
 use crate::api::{App, Body, Done, Id};
+use crate::commands::Commands;
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::recall::{RECALL, Recall, something_is_gone};
@@ -34,6 +36,7 @@ pub struct BuiltIn {
     pub web: Arc<dyn GetPage>,
     pub secrets: Arc<dyn Secrets>,
     pub added: Arc<Added>,
+    pub commands: Arc<Commands>,
 }
 
 /// Those that Hobha itself has.
@@ -44,15 +47,15 @@ pub fn own() -> Vec<About> {
         SearchTheWeb::describe(),
         FetchPage::describe(),
         WriteFile::describe(),
+        Bash::describe(),
     ]
 }
 
-/// An added tool cannot have one of these names. `bash` comes in the next step (TOOL-06).
+/// An added tool cannot have one of these names.
 pub async fn taken_names(store: &dyn AddedTools) -> Result<Vec<String>, StoreError> {
     let mut names = store.deleted_tools().await?;
     names.extend(store.added_tools().await?.into_iter().map(|tool| tool.name));
     names.extend(own().into_iter().map(|tool| tool.name));
-    names.push("bash".into());
     Ok(names)
 }
 
@@ -78,12 +81,19 @@ impl Tools for BuiltIn {
             eprintln!("The files of a conversation cannot be read: {error}");
             Vec::new()
         });
-        let names = files.iter().map(|file| file.name.clone()).collect();
+        let names: Vec<String> = files.iter().map(|file| file.name.clone()).collect();
         let shelf = OpenFiles {
             library: self.library.clone(),
             documents: setup.documents.clone(),
         };
         let workspace = self.workspaces.of(setup.id);
+        let users = UsersFiles::new(&names);
+        let mut agents = setup.agents.iter();
+        let grant = agents.find(|one| one.id == agent);
+        let grant = grant.and_then(|agent| agent.grants.get(BASH));
+        if grant.is_some_and(|mode| *mode != GrantMode::Deny) {
+            self.commands.look_if_needed().await;
+        }
         let mut tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(ReadDocument::new(files, Arc::new(shelf), workspace.clone())),
             Arc::new(Recall::new(
@@ -92,7 +102,8 @@ impl Tools for BuiltIn {
                 setup,
                 agent,
             )),
-            Arc::new(WriteFile::new(workspace, names)),
+            Arc::new(WriteFile::new(workspace.clone(), users.clone())),
+            Arc::new(Bash::new(self.commands.clone(), workspace, users)),
             Arc::new(FetchPage::new(
                 self.web.clone(),
                 Arc::new(PageReader(self.library.clone())),
@@ -114,6 +125,7 @@ impl Tools for BuiltIn {
             READ_DOCUMENT => !setup.documents.is_empty() || something_was_written(events),
             RECALL => something_is_gone(events),
             WEB_SEARCH | FETCH_PAGE | WRITE_FILE => true,
+            BASH => self.commands.are_ready(),
             added => self.added.is_ready(added),
         }
     }
@@ -123,7 +135,7 @@ fn something_was_written(events: &[Event]) -> bool {
     let mut writing = Vec::new();
     events.iter().any(|event| {
         match &event.payload {
-            EventPayload::ToolCallRequested { tool, .. } if tool == WRITE_FILE => {
+            EventPayload::ToolCallRequested { tool, .. } if tool == WRITE_FILE || tool == BASH => {
                 writing.push(event.seq);
             }
             EventPayload::ToolCallFinished { call, failed, .. } => {
@@ -195,8 +207,13 @@ pub fn check_saved(grants: &Grants, known: &[About]) -> Result<(), Problem> {
 
 pub async fn list_tools(State(rooms): App) -> Json<Vec<ToolView>> {
     let can_search = can_search(&*rooms.store).await;
+    let can_run = rooms.commands.look_if_needed().await;
     let own = own().into_iter().map(|tool| {
-        let works = tool.name != WEB_SEARCH || can_search;
+        let works = match tool.name.as_str() {
+            WEB_SEARCH => can_search,
+            BASH => can_run,
+            _ => true,
+        };
         let sends_out = [WEB_SEARCH, FETCH_PAGE].contains(&tool.name.as_str());
         tool_view(tool, ToolSource::Hobha, works, sends_out)
     });

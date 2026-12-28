@@ -34,6 +34,7 @@ fn prd_10_the_typescript_types_are_written() {
     LinkRequest::export_all(&config).unwrap();
     WebSearchRequest::export_all(&config).unwrap();
     WebSearchView::export_all(&config).unwrap();
+    SandboxView::export_all(&config).unwrap();
     ToolView::export_all(&config).unwrap();
     McpServerView::export_all(&config).unwrap();
     McpServerRequest::export_all(&config).unwrap();

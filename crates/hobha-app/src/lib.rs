@@ -12,6 +12,7 @@ use hobha_domain::SessionId;
 use hobha_embed::{LocalModel, SEARCH_MODEL};
 use hobha_ingest::{READ_DOCUMENT, Reader};
 use hobha_orchestrator::SystemClock;
+use hobha_sandbox::Container;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use hobha_tools::Web;
@@ -273,6 +274,7 @@ impl App {
             )),
             secrets: self.setup.secrets.clone(),
             web: Arc::new(Web::new().expect("the parts for secure connections are built in")),
+            sandbox: Arc::new(Container::default()),
             workspaces: self.setup.workspaces.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };

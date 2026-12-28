@@ -6,6 +6,7 @@ mod mock_provider;
 mod notebook;
 mod pretend_mcp;
 mod pretend_model;
+mod pretend_sandbox;
 mod test_clock;
 
 pub use database::with_database;
@@ -14,4 +15,5 @@ pub use mock_provider::{MockProvider, MockReply};
 pub use notebook::Notebook;
 pub use pretend_mcp::{PretendMcp, be_an_mcp_server, mcp_tool};
 pub use pretend_model::PretendModel;
+pub use pretend_sandbox::PretendSandbox;
 pub use test_clock::TestClock;

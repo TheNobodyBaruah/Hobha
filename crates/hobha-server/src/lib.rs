@@ -6,6 +6,7 @@
 
 mod added;
 mod api;
+mod commands;
 mod documents;
 mod export;
 mod guard;
@@ -31,6 +32,7 @@ use hobha_context::SearchModel;
 use hobha_domain::SessionId;
 use hobha_ingest::ReadFile;
 use hobha_orchestrator::{Clock, Connect, recover};
+use hobha_sandbox::Sandbox;
 use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
 use tokio::net::TcpListener;
@@ -47,9 +49,9 @@ pub use wire::{
     FoundMessage, FoundPiece, GrantRequest, HttpToolRequest, HttpToolView, LibraryEntry,
     LibraryPage, LinkRequest, McpServerRequest, McpServerView, McpToolState, McpToolView,
     McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest, NewVariable, NewWay,
-    PickRequest, PromptPreview, ProviderRequest, ProviderView, SavedAgentRequest, SayRequest,
-    SearchModelView, SearchRequest, SearchView, SessionView, ThinkingSupport, ThinkingView,
-    ToolSource, ToolView, Update, WebSearchRequest, WebSearchView,
+    PickRequest, PromptPreview, ProviderRequest, ProviderView, SandboxState, SandboxView,
+    SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView, SessionView,
+    ThinkingSupport, ThinkingView, ToolSource, ToolView, Update, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;
@@ -73,6 +75,8 @@ pub struct Options {
     pub model: Arc<dyn SearchModel>,
     /// Gets pages from the internet, and only from there (SEC-04).
     pub web: Arc<dyn GetPage>,
+    /// Runs the commands of agents (TOOL-06).
+    pub sandbox: Arc<dyn Sandbox>,
     /// Where the files go that agents write, with a folder for each conversation.
     pub workspaces: PathBuf,
     /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
@@ -114,6 +118,9 @@ impl Server {
         rooms.added.refresh().await?;
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
+        // So that the first look at the grid does not have to wait for it.
+        let commands = rooms.commands.clone();
+        tokio::spawn(async move { commands.look_if_needed().await });
         let app = api::router(rooms.clone(), Arc::new(guard));
         let task = tokio::spawn(async move {
             let serving = axum::serve(listener, app).with_graceful_shutdown(closed(is_closing));

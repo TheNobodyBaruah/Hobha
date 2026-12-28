@@ -6,5 +6,18 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+async-trait.workspace = true
+hobha-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+futures.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

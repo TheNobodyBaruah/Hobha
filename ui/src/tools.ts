@@ -17,6 +17,7 @@ const WORDS: Record<string, { name: string; does: string }> = {
   web_search: { name: 'Search the web', does: 'Sends a few words to your search service.' },
   fetch_page: { name: 'Open web pages', does: 'Reads public pages and PDFs of the internet.' },
   write_file: { name: 'Write files', does: 'Saves text files in a folder of this conversation.' },
+  bash: { name: 'Run commands', does: 'Runs commands and small Python scripts in a container, without internet.' },
 }
 export const toolName = (tool: string): string => WORDS[tool]?.name ?? tool
 /** A server can write a whole page about its tool. The start of it is enough in a table. */
@@ -46,16 +47,23 @@ export function risksOf(tools: ToolView[]): string[] {
   return [...own, ...added]
 }
 
+const RISKS: Record<string, string> = {
+  write_file:
+    'lets an agent save text files, and replace those that agents wrote before. It cannot reach any other folder. But an agent can be misled by what it reads, so look at a file before you trust it.',
+  bash:
+    'lets an agent run programs that it writes itself. They run in a container, a closed box without internet and without your files. That is strong protection, but not perfect: a mistake in Docker or Podman could let something out. An agent can be misled by what it reads. It can also replace text files that agents wrote. “Ask me first” shows you each command before.',
+}
 const riskOf = (tool: string): string =>
-  tool === 'write_file'
-    ? `“${toolName(tool)}” lets an agent save text files, and replace those that agents wrote before. It cannot reach any other folder. But an agent can be misled by what it reads, so look at a file before you trust it.`
+  RISKS[tool]
+    ? `“${toolName(tool)}” ${RISKS[tool]}`
     : `“${toolName(tool)}” can do harm. An agent can be misled by what it reads, so allow this only if you would let a stranger do it. “Ask me first” lets you look at each use.`
 
 /** Why agents do not get this tool now. */
-export const whyNot = ({ name, from }: ToolView): string =>
-  from.is === 'hobha'
-    ? `“${toolName(name)}” does not work yet. Choose a search service in Settings first.`
-    : `“${name}” does not work now. Look at it under Tools first.`
+export function whyNot({ name, from }: ToolView): string {
+  if (from.is !== 'hobha') return `“${name}” does not work now. Look at it under Tools first.`
+  const what = name === 'bash' ? 'It needs Docker or Podman. Settings say what is missing.' : 'Choose a search service in Settings first.'
+  return `“${toolName(name)}” does not work yet. ${what}`
+}
 
 /** Who could send something from the user's files to strangers, without the user seeing it first. */
 export const couldTell = (rows: { name: string; grants: Grants }[], tools: ToolView[]): string[] =>
@@ -90,12 +98,15 @@ export const withoutTools = (agent: string, why: WhyNoTools): string =>
     ? `The model of ${agent} cannot use tools, so ${agent} takes part without them.`
     : `${agent} reads too little at once to use tools, and takes part without them.`
 
-/** Every part of what a tool is asked for, one in each line. The user decides about it, so nothing is left out. */
+/**
+ * Every part of what a tool is asked for, one in each line. The user decides about it, so nothing is left out, and
+ * letters that nobody can see are shown.
+ */
 export function inputWords(input: JsonValue): string {
-  const words = (value: JsonValue | undefined) => (typeof value === 'string' ? value : JSON.stringify(value))
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return words(input) ?? ''
+  const words = (value: JsonValue | undefined) => visible((typeof value === 'string' ? value : JSON.stringify(value)) ?? '')
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return words(input)
   return Object.entries(input)
-    .map(([name, value]) => `${name}: ${words(value)}`)
+    .map(([name, value]) => `${visible(name)}:${typeof value === 'string' && value.includes('\n') ? '\n' : ' '}${words(value)}`)
     .join('\n')
 }
 

@@ -87,6 +87,18 @@ jobs:
           cargo test -p hobha-app -p hobha-embed -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
           --lib --bins --tests --locked -- --include-ignored
 
+  # With real containers, which only the Linux computers of GitHub can run.
+  commands:
+    name: Commands (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo test -p hobha-sandbox --locked -- --include-ignored
+
   # And here it uses a server that somebody else started, as in development.
   database:
     name: Database (ubuntu-latest)

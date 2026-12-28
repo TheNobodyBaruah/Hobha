@@ -112,6 +112,7 @@ beforeEach(() => {
     'GET /api/agents': () => [],
     'GET /api/tools': () => [reading],
     'GET /api/web-search': () => ({ service: null }),
+    'GET /api/sandbox': () => ({ state: 'ready', is_loading: false, problem: null }),
     'GET /api/mcp-servers': () => [],
     'GET /api/http-tools': () => [],
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
@@ -1316,10 +1317,11 @@ test('tool-02 the setup has a grid of agents and tools, and sends every cell', a
   expect(cells().map((one) => one.value)).toEqual(['allow', 'allow', 'ask', 'deny', 'deny', 'deny'])
   expect(cells()[2]!.getAttribute('aria-label')).toBe('Read files, for Sam')
   expect(shown()).toContain('of use only if you add files')
-  expect(shown()).not.toContain('can do harm')
+  expect(shown()).not.toContain('lets an agent run programs')
   setCell('Read files, for Agent 1', 'deny')
-  setCell('bash, for Agent 1', 'ask')
-  expect(shown()).toContain('“bash” can do harm.')
+  setCell('Run commands, for Agent 1', 'ask')
+  expect(shown()).toContain('“Run commands” lets an agent run programs that it writes itself.')
+  expect(shown()).toContain('not perfect')
   press('Start')
   await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toBe('Two agents have the same name.'))
   const grants = asked.find((one) => one.what === 'POST /api/sessions')!.body.agents.map((agent: any) => agent.grants)
@@ -1444,6 +1446,53 @@ const asks = (seq: number, input: unknown, more = {}) =>
   event(seq, 'ToolCallRequested', { agent: 'a1', turn: 2, tool: 'read_document', input, id: 'c', step: 0, said: '', ...more })
 const gets = (seq: number, call: number, output: string, more = {}) =>
   event(seq, 'ToolCallFinished', { agent: 'a1', call, output, failed: false, refused: false, sources: [], ...more })
+
+test('tool-06 the user sees the whole command before it runs, also letters that nobody can see', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['bash'] }))
+  send(asks(3, { command: 'echo tea\u202E\n  rm -rf /\u200B' }, { tool: 'bash' }))
+  send(event(4, 'ToolApprovalAsked', { agent: 'a1', call: 3 }))
+  await see('Sam wants to use “Run commands”')
+  expect(document.querySelector('.question pre')!.textContent).toBe('command:\necho tea⟨202E⟩\n  rm -rf /⟨200B⟩')
+})
+
+test('tool-06 settings say why commands cannot run, and download only when asked', async () => {
+  let now = { state: 'no_program', is_loading: false, problem: null as string | null }
+  answers['GET /api/sandbox'] = () => now
+  open()
+  await see('Settings')
+  press('Settings')
+  await see('Neither Docker nor Podman was found')
+  now = { ...now, state: 'not_running' }
+  press('Look again')
+  await see('it does not run')
+  now = { ...now, state: 'windows_containers' }
+  press('Look again')
+  await see('Switch to Linux containers')
+  now = { ...now, state: 'no_image' }
+  press('Look again')
+  await see('Download it (about 45 MB)')
+  expect(times('POST /api/sandbox/image')).toBe(0)
+  now = { ...now, is_loading: true }
+  press('Download it (about 45 MB)')
+  await see('Downloading.')
+  expect(times('POST /api/sandbox/image')).toBe(1)
+  expect(shown()).not.toContain('Download it')
+  now = { state: 'no_image', is_loading: false, problem: 'There is no <b>internet</b>.' }
+  await vi.waitFor(() => expect(shown()).toContain('The download failed. There is no <b>internet</b>.'), 4000)
+  now = { ...now, is_loading: true, problem: null }
+  press('Download it (about 45 MB)')
+  await see('Downloading.')
+  now = { state: 'ready', is_loading: false, problem: null }
+  await vi.waitFor(() => expect(shown()).toContain('Ready. You allow it'), 4000)
+  expect(shown()).not.toContain('Look again')
+})
+
+test('tool-06 the grid says where to look if commands cannot run', async () => {
+  answers['GET /api/tools'] = () => [reading, { ...own, name: 'bash', dangerous: true, usual: 'deny', works: false }]
+  await fillIn()
+  expect(shown()).toContain('“Run commands” does not work yet. It needs Docker or Podman.')
+})
 
 test('tool-02 the user allows or refuses each call', async () => {
   const { send } = talking()

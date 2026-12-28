@@ -14,8 +14,30 @@ pub const WRITE_FILE: &str = "write_file";
 pub struct WriteFile {
     about: About,
     workspace: Workspace,
-    /// The names of the user's own files, in small letters.
-    taken: Vec<String>,
+    users: UsersFiles,
+}
+
+/// The names of the user's own files, which are kept somewhere else. No other file gets such a name, because a
+/// reader could not tell the two apart.
+#[derive(Debug, Clone)]
+pub struct UsersFiles {
+    in_small_letters: Vec<String>,
+}
+
+impl UsersFiles {
+    #[must_use]
+    pub fn new(names: &[String]) -> UsersFiles {
+        UsersFiles {
+            in_small_letters: names.iter().map(|name| name.to_lowercase()).collect(),
+        }
+    }
+
+    pub fn check(&self, name: &str) -> Result<(), String> {
+        if self.in_small_letters.contains(&name.to_lowercase()) {
+            return Err("One of the user's own files has this name. Use another one.".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -25,14 +47,12 @@ struct Input {
 }
 
 impl WriteFile {
-    /// `users` are the names of the user's own files, which are kept somewhere else. No other file gets such a
-    /// name, because a reader could not tell the two apart.
     #[must_use]
-    pub fn new(workspace: Workspace, users: Vec<String>) -> WriteFile {
+    pub fn new(workspace: Workspace, users: UsersFiles) -> WriteFile {
         WriteFile {
             about: WriteFile::describe(),
             workspace,
-            taken: users.iter().map(|name| name.to_lowercase()).collect(),
+            users,
         }
     }
 
@@ -68,11 +88,7 @@ impl Tool for WriteFile {
         let Input { file, text } = granted.input(self)?;
         let name = file.trim();
         let name = name.strip_prefix("./").unwrap_or(name).to_owned();
-        if self.taken.contains(&name.to_lowercase()) {
-            return Err(ToolError::Failed(
-                "One of the user's own files has this name. Use another one.".into(),
-            ));
-        }
+        self.users.check(&name).map_err(ToolError::Failed)?;
         let text = text.replace('\0', "");
         let workspace = self.workspace.clone();
         let said = format!("Saved as \"{name}\".");

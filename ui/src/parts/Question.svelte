@@ -21,7 +21,7 @@
 
 <div class="question" role="group" aria-label="May {talk.name({ agent: question.agent })} use a tool?">
   <p role="status"><strong>{talk.name({ agent: question.agent })}</strong> wants to use “{toolName(question.tool)}”:</p>
-  <pre>{question.input || 'nothing more'}</pre>
+  <pre class={{ command: question.tool === 'bash' }}>{question.input || 'nothing more'}</pre>
   <div class="row">
     <button disabled={!ready || busy} onclick={() => answer(true)}>Allow</button>
     <button disabled={!ready || busy} onclick={() => answer(false)}>Refuse</button>
@@ -46,5 +46,12 @@
     font: inherit;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* Every space counts in a command. */
+  .command {
+    max-height: min(24rem, 45vh);
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.9rem;
   }
 </style>

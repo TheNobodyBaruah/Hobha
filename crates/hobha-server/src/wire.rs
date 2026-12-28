@@ -84,6 +84,29 @@ pub struct FoundPiece {
     pub text: String,
 }
 
+/// Where commands of agents run (TOOL-06).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SandboxView {
+    pub state: SandboxState,
+    /// Is its system downloaded now?
+    pub is_loading: bool,
+    /// Why the last download did not work, for people to read.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxState {
+    /// Neither Docker nor Podman is there.
+    NoProgram,
+    NotRunning,
+    /// Docker is set to containers with Windows inside.
+    WindowsContainers,
+    /// The user has to download the system first.
+    NoImage,
+    Ready,
+}
+
 /// The model on this computer that finds text by its meaning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SearchModelView {

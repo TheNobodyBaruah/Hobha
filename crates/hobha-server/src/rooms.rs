@@ -14,6 +14,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
 
 use crate::added::Added;
+use crate::commands::Commands;
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::tools::BuiltIn;
@@ -30,6 +31,7 @@ pub struct Rooms {
     pub library: Arc<Library>,
     pub tools: Arc<dyn Tools>,
     pub added: Arc<Added>,
+    pub commands: Arc<Commands>,
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
     /// Held while the settings, a provider or a key change, because that takes several steps.
@@ -62,6 +64,7 @@ impl Rooms {
         let workspaces = Workspaces::new(options.workspaces);
         let added = Added::new(options.added, options.secrets.clone(), options.web.clone());
         let added = Arc::new(added);
+        let commands = Arc::new(Commands::new(options.sandbox));
         Rooms {
             store: options.store.clone(),
             saved: options.saved,
@@ -73,8 +76,10 @@ impl Rooms {
                 web: options.web.clone(),
                 secrets: options.secrets.clone(),
                 added: added.clone(),
+                commands: commands.clone(),
             }),
             added,
+            commands,
             web: options.web,
             library,
             workspaces,
@@ -318,6 +323,7 @@ mod tests {
             reader: Arc::new(Reader::new("none".into())),
             model: Arc::new(PretendModel::default()),
             web: Arc::new(hobha_tools::Web::new().unwrap()),
+            sandbox: Arc::new(hobha_sandbox::Container::with(&[])),
             workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),
         };
