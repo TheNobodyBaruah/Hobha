@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Event } from './generated/Event'
-import { happenedBy, saidBy, timeline } from './timeline'
+import { happenedBy, moment, saidBy, timeline } from './timeline'
 
 const start = Date.parse('2026-12-24T22:00:00Z')
 const events = (...list: [seconds: number, kind: string, payload?: unknown][]) =>
@@ -62,6 +62,12 @@ test('hist-06 an agent begins to speak after its last tool', () => {
     ),
   )
   expect(line.speeches.get(2)).toMatchObject({ begins: 21_000, ends: 24_000 })
+})
+
+test('hist-06 elm-04 a replay shows who is out from the moment of the shot', () => {
+  const all = events([0, 'SessionStarted'], [5, 'ShotFired', { shooter: 'sam', target: 'riya', reason: '' }], [9, 'SessionEnded'])
+  expect(moment(all, 1, true).out).toEqual({})
+  expect(moment(all, 2, true).out).toEqual({ sam: 'silenced', riya: 'eliminated' })
 })
 
 test('hist-06 half an emoji is never shown', () => {

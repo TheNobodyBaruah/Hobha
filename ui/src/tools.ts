@@ -17,6 +17,8 @@ const WORDS: Record<string, { name: string; does: string }> = {
   web_search: { name: 'Search the web', does: 'Sends a few words to your search service.' },
   fetch_page: { name: 'Open web pages', does: 'Reads public pages and PDFs of the internet.' },
   write_file: { name: 'Write files', does: 'Saves text files in a folder of this conversation.' },
+  // An action of the conversation, so it is in no grid. But the chat shows a call that had no effect (ELM-03).
+  fire_at: { name: 'Fire at another agent', does: '' },
   bash: { name: 'Run commands', does: 'Runs commands and small Python scripts in a container, without internet.' },
 }
 export const toolName = (tool: string): string => WORDS[tool]?.name ?? tool

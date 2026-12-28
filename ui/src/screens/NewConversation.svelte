@@ -1,7 +1,7 @@
 <!-- Setting up a conversation (PRD section 7.1). -->
 <script lang="ts">
   import { explain, Refusal, type Api } from '../api'
-  import { MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, toRequest } from '../draft'
+  import { FEW_FOR_SHOTS, MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, toRequest } from '../draft'
   import type { Draft, Template } from '../draft'
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
@@ -241,6 +241,41 @@
 
   <section class="card">
     <LimitFields bind:limits={draft} />
+  </section>
+
+  <section class="card">
+    <fieldset>
+      <legend>Elimination</legend>
+      <label><input type="checkbox" bind:checked={draft.shots.on} /> Agents may fire at each other</label>
+      <p class="soft">
+        An agent can remove one other agent and say why. The other one is out, and the one that fired only listens from then
+        on. Nobody can fire at you. Without this, agents are not told that it exists.
+      </p>
+    </fieldset>
+    {#if draft.shots.on}
+      <p class="soft">
+        You choose this now, and it cannot be changed later. You are not asked before a shot, and no agent has to fire. An
+        agent whose model cannot use tools cannot fire.
+      </p>
+      <div class="pair">
+        <label class="field">
+          Rounds without shots
+          <input type="number" min="0" bind:value={draft.shots.rounds} />
+          <span class="soft">At the beginning. In a round, every agent has a turn.</span>
+        </label>
+        <label class="field">
+          Most shots
+          <input type="number" min="1" bind:value={draft.shots.most} />
+          <span class="soft">Leave it empty for no limit.</span>
+        </label>
+      </div>
+      {#if draft.agents.length < FEW_FOR_SHOTS}
+        <p class="note" role="status">
+          Each shot takes two speakers out. With fewer than {FEW_FOR_SHOTS} agents, the conversation can be over after the
+          first one.
+        </p>
+      {/if}
+    {/if}
   </section>
 
   {#if receivers.length > 0}

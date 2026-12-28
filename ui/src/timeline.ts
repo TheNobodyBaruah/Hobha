@@ -1,5 +1,7 @@
 // When things happen in a replay (HIST-06). Only calculations, so that they can be tested without a clock.
 
+import type { AgentId } from './generated/AgentId'
+import type { AgentState } from './generated/AgentState'
 import type { Event } from './generated/Event'
 import type { SessionStatus } from './generated/SessionStatus'
 
@@ -79,13 +81,17 @@ export function moment(events: Event[], count: number, takesPartAtTheEnd: boolea
   let status: SessionStatus = 'draft'
   let turns = 0
   let takesPart: boolean | null = null
+  const out: Record<AgentId, AgentState> = {}
   for (const event of events.slice(0, count)) {
     if (event.kind === 'TurnStarted') turns += 1
     else if (event.kind === 'SessionStarted' || event.kind === 'SessionResumed') status = 'running'
     else if (event.kind === 'SessionPaused') status = 'paused'
     else if (event.kind === 'SessionEnding') status = 'ending'
     else if (event.kind === 'SessionEnded') status = 'ended'
-    else if (event.kind === 'SettingChanged' && event.payload.name === 'user_takes_part') takesPart = event.payload.value
+    else if (event.kind === 'ShotFired') {
+      out[event.payload.shooter] = 'silenced'
+      out[event.payload.target] = 'eliminated'
+    } else if (event.kind === 'SettingChanged' && event.payload.name === 'user_takes_part') takesPart = event.payload.value
   }
   if (takesPart === null) {
     // Nothing says what it was at first. But if it changes later, it was the opposite until then.
@@ -93,5 +99,5 @@ export function moment(events: Event[], count: number, takesPartAtTheEnd: boolea
     const change = later?.kind === 'SettingChanged' && later.payload.name === 'user_takes_part' ? later.payload : null
     takesPart = change ? !change.value : takesPartAtTheEnd
   }
-  return { status, turns, takesPart }
+  return { status, turns, takesPart, out }
 }

@@ -61,6 +61,24 @@ test('ctx-04 an agent reads a sensible number of tokens, or the usual one', () =
   expect(request(draft).agents[0]!.reads_at_most).toBe(2000)
 })
 
+test('elm-11 the options of elimination count only when it is on', () => {
+  const draft = complete()
+  Object.assign(draft.shots, { rounds: -1, most: 0 })
+  expect(request(draft).settings.shots).toEqual({ enabled: false, rounds_without_shots: 2, max_shots: null })
+  draft.shots.on = true
+  for (const wrong of [-1, 1.5, null, 1_000_001]) {
+    draft.shots.rounds = wrong
+    expect(toRequest(draft, now)).toContain('rounds without shots')
+  }
+  draft.shots.rounds = 0
+  for (const wrong of [0, -1, 1.5]) {
+    draft.shots.most = wrong
+    expect(toRequest(draft, now)).toContain('number of shots')
+  }
+  draft.shots.most = null
+  expect(request(draft).settings.shots).toEqual({ enabled: true, rounds_without_shots: 0, max_shots: null })
+})
+
 test('run-07 a clock time that has passed today means tomorrow', () => {
   expect(nextTime('21:30', now)).toEqual(new Date(2026, 11, 25, 21, 30))
   expect(nextTime('9:05', now)).toEqual(new Date(2026, 11, 26, 9, 5))
