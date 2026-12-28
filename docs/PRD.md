@@ -372,7 +372,7 @@ What each provider allows (check again when building the adapter):
 - HIST-02 (P0) The Library lists conversations with topic, date, participants, length and state. It can be searched by topic and by message text.
 - HIST-03 (P0) An ended conversation opens **read-only** with its full chat, thoughts, tool activity, documents, cost and recordings.
 - HIST-04 (P0) An old conversation can be read while another is running, without disturbing it.
-- HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused.
+- HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused. An after-talk does not count, so it can be open while a conversation runs.
 - HIST-06 (P1) **Replay** plays an ended conversation on the stage and in the chat from its events, with speed control, jumping to any place, and no model calls. Waits longer than 60 seconds are cut to 60 (owner's decision).
 - HIST-07 (P1) Export as JSON, with the agents' thoughts and instructions. Keys, the addresses of services and hidden data from providers are never in the file. The user chooses the place in the system's own window.
 - HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. That includes the files that its agents wrote, and the question says how many there are. Recordings on disk are kept unless the user ticks a box.
@@ -435,7 +435,7 @@ Build the stage with **placeholder characters made of simple shapes in code firs
 An optional rule for a conversation. The weapon is a chunky, rounded, toy-like **Energy Blaster** in the shooter's colours. It must not look like a real gun, and there is no blood or injury.
 
 - ELM-01 (P0) The user turns Elimination on or off during setup. When off, agents are not told it exists.
-- ELM-02 (P0) When on, each active agent gets one extra action, `fire_at(target, reason)`. The rules are explained in plain terms in its prompt, including the price: *"You may remove one other agent from this conversation. If you do, you will not speak again until it is over."* Agents are never pushed to use it.
+- ELM-02 (P0) When on, each active agent gets one extra action, `fire_at(target, reason)`. The rules are explained in plain terms in its prompt, including the price: *"You may remove one other agent from this conversation. If you do, you will not speak again until it is over."* Agents are never pushed to use it. An agent whose model cannot use tools cannot fire. The setup says so, and Hobha does not search its text for a shot.
 - ELM-03 (P0) A shot is valid only if the conversation is running, the shooter is active, the target is another active agent, and neither is the moderator. **The user can never be a target.** An invalid shot has no effect; the agent is told why.
 - ELM-04 (P0) A valid shot takes effect in one step, saved together:
   - the target becomes **Eliminated**: its current turn is cancelled, it gets no more turns, and it receives nothing further from the thread. It is told who shot it, but not the reason
@@ -447,7 +447,7 @@ An optional rule for a conversation. The weapon is a chunky, rounded, toy-like *
 - ELM-08 (P0) The chat shows who shot whom and the stated reason.
 - ELM-09 (P0) If fewer than two agents can still speak, the conversation ends with `not_enough_speakers`. Exception: if the user is taking part and one active agent remains, it continues. The moderator does not count.
 - ELM-10 (P0) A silenced agent makes no model calls while listening. It reads the whole thread when an after-talk opens.
-- ELM-11 (P1) Setup options: no shots in the first N rounds (default 2), maximum shots per conversation (default no maximum), and "ask me before each shot" (default off).
+- ELM-11 (P1) Setup options: no shots in the first N rounds (default 2), and a maximum of shots per conversation (default no maximum). The user is not asked before a shot.
 - ELM-12 (P0) Setup warns if there are fewer than 4 agents, since each shot removes two speakers.
 - ELM-13 (P1) If a model declines to use the action, that is its choice. Do not retry or rephrase to get around it.
 
@@ -457,8 +457,8 @@ An optional rule for a conversation. The weapon is a chunky, rounded, toy-like *
 - AFT-02 (P0) The agent keeps its character, model and voice. It is given what it knew: the thread (complete, or up to the shot for an eliminated agent), its own earlier turns, who took part, and what happened to each.
 - AFT-03 (P0) It is told that it may now speak freely, including its honest opinion of the conversation and of each other agent, and why it fired if it did.
 - AFT-04 (P0) What is said in one after-talk is not visible to other agents, and nothing is added to the original conversation.
-- AFT-05 (P0) After-talks are saved, listed under their conversation, and can be continued later. Tools are off unless the user turns them on.
-- AFT-06 (P0) For an eliminated agent, a button "Let it read what happened next" gives it the rest of the thread.
+- AFT-05 (P0) After-talks are saved, listed under their conversation, and can be continued later. Tools are off unless the user turns them on. The agent still knows the files of its conversation.
+- AFT-06 (P0) For an eliminated agent, a button "Let it read what happened next" gives it the rest of the thread, and also the reason of the shot. Until then it does not know the reason (ELM-04).
 - AFT-07 (P0) If the agent's model is no longer available, the user can pick another. The app says that the replies come from a different model.
 - AFT-08 (P1) On the stage, an eliminated creature appears recovered in its after-talk, with its normal faces.
 
@@ -811,7 +811,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/floor` | User picks the next speaker |
 | `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part |
 | `PUT /api/sessions/{id}/grants` | Tool grants |
-| `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call or a shot. `call` is the number of its event, which is unique only in its conversation |
+| `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call. `call` is the number of its event, which is unique only in its conversation |
 | `POST /api/documents?name=` · `GET/DELETE /api/documents/{id}` | Read a file, before a conversation exists · how far the search model is · forget it, unless a conversation uses it. `POST /api/sessions` then names the files it uses |
 | `POST /api/documents/link` | Read a web page as a document (CONV-03) |
 | `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
@@ -926,8 +926,8 @@ Each phase ends with something the owner can run.
 
 ### Phase 6: Elimination and after-talks
 
-- M6.1 `fire_at` action, rules, prompts, options, ending rule.
-- M6.2 Energy Blaster scene with ten elemental bolts, sound, chat entry, silenced and eliminated looks.
+- M6.1 `fire_at` action, rules, prompts, options, ending rule, chat entry.
+- M6.2 Energy Blaster scene with ten elemental bolts, silenced and eliminated looks. It is silent until M7.1. After a shot the next turn waits about 4 seconds; Stop still works at once, and the time counts.
 - M6.3 After-talks with correct knowledge for each state.
 - M6.4 After-talks in the Library.
 
@@ -935,7 +935,7 @@ Each phase ends with something the owner can run.
 
 ### Phase 7: Voices
 
-- M7.1 Audio mixer, playback, sound effects.
+- M7.1 Audio mixer, playback, sound effects, also for the scene of M6.2.
 - M7.2 Local voices, download, ten defaults.
 - M7.3 Mouth movement, timing with bubbles, preparing the next turn.
 - M7.4 One cloud voice provider.
