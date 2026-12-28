@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{env, io};
 
-use hobha_app::{App, Database, DocumentTools, Setup, was_helper};
+use hobha_app::{App, Database, DocumentTools, Setup, Silent, was_helper};
 use hobha_testkit::Notebook;
 
 #[tokio::main]
@@ -30,6 +30,7 @@ async fn main() {
             model: home.join("search-model"),
         },
         workspaces: home.join("workspaces"),
+        speakers: Arc::new(Silent),
     });
     match app.connection().await {
         Ok(connection) => println!("{} {}", connection.address, connection.token),

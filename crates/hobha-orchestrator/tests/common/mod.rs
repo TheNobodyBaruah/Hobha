@@ -8,13 +8,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hobha_domain::*;
 use hobha_llm::{ProviderError, ToolCall};
-use hobha_orchestrator::{Conversation, LIVE_UPDATES, Live, NoFiles, Providers, Tools, create};
+use hobha_orchestrator::{
+    Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, create,
+};
 use hobha_store::{EventStore, NewAgent, NewSession, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError, Toolbox};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 pub const NAMES: [&str; 4] = ["Sam", "Riya", "Tom", "Mei"];
@@ -34,6 +36,41 @@ pub struct Table {
     /// One for each agent.
     pub mocks: Vec<MockProvider>,
     pub talk: Conversation,
+    pub heard: Arc<Heard>,
+}
+
+/// What would be heard, instead of a sound device.
+#[derive(Default)]
+pub struct Heard(Mutex<Vec<(Instant, Noise)>>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Noise {
+    Shot(Author, AgentId),
+    /// Everything of this conversation is silent.
+    Silence(SessionId),
+}
+
+impl Heard {
+    /// With the whole seconds since the first one.
+    pub fn all(&self) -> Vec<(u64, Noise)> {
+        let heard = self.0.lock().unwrap();
+        let since = |at: Instant| (at - heard[0].0).as_secs();
+        heard.iter().map(|(at, one)| (since(*at), *one)).collect()
+    }
+
+    fn add(&self, one: Noise) {
+        self.0.lock().unwrap().push((Instant::now(), one));
+    }
+}
+
+impl Sound for Heard {
+    fn shot(&self, _: &NewSession, shooter: Author, target: AgentId) {
+        self.add(Noise::Shot(shooter, target));
+    }
+
+    fn silence(&self, id: SessionId) {
+        self.add(Noise::Silence(id));
+    }
 }
 
 /// Every word takes a second, so a mock reply takes three.
@@ -227,13 +264,14 @@ impl Table {
         }
         create(&*store, &new).await.unwrap();
         let clock = Arc::new(TestClock::new());
+        let heard = Arc::new(Heard::default());
         let talk = Conversation::open_on(
             broadcast::channel(LIVE_UPDATES).0,
-            store.clone(),
-            clock.clone(),
-            Arc::new(providers(&mocks)),
-            Arc::new(NoFiles),
-            Arc::new(Pretend(tools)),
+            Parts {
+                tools: Arc::new(Pretend(tools)),
+                sound: heard.clone(),
+                ..Parts::new(store.clone(), clock.clone(), Arc::new(providers(&mocks)))
+            },
             new.id,
         );
         let talk = talk.await.unwrap();
@@ -243,6 +281,7 @@ impl Table {
             clock,
             mocks,
             talk,
+            heard,
         }
     }
 

@@ -156,7 +156,7 @@ impl Actor {
                 reason,
             })
             .await?;
-        self.scene_begins();
+        self.scene_begins(Author::User, target);
         Ok(true)
     }
 

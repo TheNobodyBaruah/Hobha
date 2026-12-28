@@ -10,7 +10,7 @@ use common::*;
 use hobha_domain::GrantMode::Allow;
 use hobha_domain::*;
 use hobha_orchestrator::{
-    Connect, Conversation, LIVE_UPDATES, Live, NoFiles, Providers, Refused, Tools, WithoutTools,
+    Connect, Conversation, LIVE_UPDATES, Live, Parts, Providers, Refused, Tools, WithoutTools,
     create, create_aftertalk,
 };
 use hobha_store::{EventStore, NewSession, Parent};
@@ -163,8 +163,11 @@ async fn open_with(
 ) -> Conversation {
     let (store, clock) = (table.store.clone(), table.clock.clone());
     let live = broadcast::channel(LIVE_UPDATES).0;
-    let files = Arc::new(NoFiles);
-    let talk = Conversation::open_on(live, store, clock, connect, files, tools, id);
+    let parts = Parts {
+        tools,
+        ..Parts::new(store, clock, connect)
+    };
+    let talk = Conversation::open_on(live, parts, id);
     talk.await.unwrap()
 }
 

@@ -97,7 +97,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, volume: 80, muted: false, sound_effects: true, ...more })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
 
 beforeEach(() => {
@@ -925,13 +925,18 @@ test('stg-07 stg-08 quick choices are saved one after another, and the last one 
   talking()
   await see('Tea?')
   press('3D')
+  await vi.waitFor(() => expect(waiting).toHaveLength(1))
   press('Flat')
   press('3D')
-  for (let n = 1; n <= 3; n++) {
-    await vi.waitFor(() => expect(waiting).toHaveLength(n))
-    waiting[n - 1]!()
-  }
-  expect(saves().at(-1)).toEqual(chosen({ look: '3d' }))
+  press('Flat')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(waiting).toHaveLength(1) // never two at the same time
+  waiting[0]!()
+  await vi.waitFor(() => expect(waiting).toHaveLength(2))
+  waiting[1]!()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // The second one had everything that was chosen meanwhile.
+  expect(saves()).toEqual([chosen({ look: '3d' }), chosen()])
 })
 
 test('stg-08 a choice that cannot be saved counts all the same, and the page says so', async () => {
@@ -2746,4 +2751,39 @@ test('aft-07 a model that was chosen during an answer is shown, and can be taken
   send(event(6, 'TurnStarted', { agent: 'b1', tools: [] }))
   await see('come from a different model: other/model.')
   expect(shown()).not.toContain('From the next answer on')
+})
+
+test('voi-06 voi-13 ui-07 volume, mute and the sound effects', async () => {
+  let done = () => {}
+  answers['PUT /api/settings'] = () => new Promise((resolve) => (done = () => resolve(undefined)))
+  talking()
+  await see('Tea?')
+  const slider = document.querySelector<HTMLInputElement>('[aria-label="Volume"]')!
+  expect(slider.valueAsNumber).toBe(80)
+  press('Mute')
+  expect(slider.getAttribute('aria-valuetext')).toBe('80 percent, muted')
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ muted: true })]))
+  // Moving it brings the sound back. While one save is on its way, only the newest choice waits.
+  for (const volume of ['70', '60', '45']) type('Volume', volume)
+  expect(slider.getAttribute('aria-valuetext')).toBe('45 percent')
+  done()
+  await vi.waitFor(() => expect(saves()).toHaveLength(2))
+  expect(saves().at(-1)).toEqual(chosen({ volume: 45 }))
+  done()
+  press('Mute')
+  await vi.waitFor(() => expect(saves()).toHaveLength(3))
+  expect(saves().at(-1)).toEqual(chosen({ volume: 45, muted: true }))
+  done()
+
+  press('Settings')
+  await see('Sound effects')
+  const labels = [...document.querySelectorAll('label')]
+  const effects = labels.find((one) => one.textContent!.includes('Sound effects'))!.querySelector('input')!
+  expect(effects.checked).toBe(true)
+  answers['PUT /api/settings'] = () => new Response(null, { status: 500 })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  effects.click()
+  await see('Hobha could not save it')
+  expect(saves().at(-1)).toEqual(chosen({ volume: 45, muted: true, sound_effects: false }))
+  expect(effects.checked).toBe(false) // the app has heard it, although it could not save it
 })

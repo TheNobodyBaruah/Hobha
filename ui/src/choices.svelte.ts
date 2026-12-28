@@ -19,6 +19,9 @@ export class Choices {
     movement: 'system',
     room: 'simple',
     summary_model: null,
+    volume: 80,
+    muted: false,
+    sound_effects: true,
   })
   /** The 3D room could not be opened. This is not saved, because it may work the next time. */
   broken = $state(false)
@@ -31,6 +34,7 @@ export class Choices {
 
   /** All choices are always saved together. So one waits for the other, and the last one has them all. */
   #saving: Promise<unknown> = Promise.resolve()
+  #waits: Promise<void> | null = null
 
   constructor(api: Api) {
     this.#api = api
@@ -50,10 +54,20 @@ export class Choices {
   }
 
   /** Changes something at once, and saves it afterwards. */
-  async choose(change: Partial<AppChoices>): Promise<void> {
+  choose(change: Partial<AppChoices>): Promise<void> {
     this.now = { ...this.now, ...change }
+    // Somebody who moves the volume makes many changes quickly. One that still waits to be saved takes the newer ones
+    // with it.
+    this.#waits ??= this.#keep()
+    return this.#waits
+  }
+
+  async #keep(): Promise<void> {
     try {
-      await this.#next(() => this.#api.saveSettings(this.now))
+      await this.#next(() => {
+        this.#waits = null
+        return this.#api.saveSettings(this.now)
+      })
       this.forgetful = false
     } catch (error) {
       console.error('a choice could not be saved', error)

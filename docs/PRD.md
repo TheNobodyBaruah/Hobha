@@ -184,6 +184,7 @@ hobha/
 | Type sharing | `ts-rs`, Rust → TypeScript | Generated files are never edited by hand |
 | 3D | Three.js r187 or later, `WebGLRenderer`, glTF binary (`.glb`) | Pin the exact version: minor releases remove old APIs |
 | 3D assets | Blender, run headless with Python scripts | |
+| Playing sound | `cpal` 0.18 (Apache-2.0) | Windows, macOS from 14.2 on, Linux through ALSA. Hobha's own mixer decides what is heard (D9) |
 | Local voices | Kokoro-82M (Apache-2.0), the small version of 92 MB (owner's decision), on the ONNX Runtime that Hobha has already, with `loqui-g2p` (MIT) turning text into sounds | Instead of `sherpa-onnx` (owner's decision), after the trial in M7.0. No `espeak-ng`: it is under the GPL |
 | Window capture | Behind a `WindowCapture` trait; crate chosen in spike S3 | `xcap`, `pinray` and `scap` are candidates |
 | Encoding | ffmpeg, as a bundled separate program | Check the licence of the build you ship (H.264 encoders differ) |
@@ -487,7 +488,7 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 - VOI-10 (P1) Stop and shots silence a voice at once. Pause lets the speaker finish.
 - VOI-11 (P1) Thoughts, code, links and the user's own messages are not read aloud.
 - VOI-12 (P1) English only at first. Conversations in other languages stay text.
-- VOI-13 (P1) Sound effects have a switch of their own, on by default, also without voices. They are made in code; STG-15 counts for them too.
+- VOI-13 (P1) Sound effects have a switch of their own, on by default, also without voices. They are made in code; STG-15 counts for them too. They belong to the scene of a shot, and are also heard with less movement (UI-07). Replays are silent for now.
 
 ### 7.12 Recording
 
@@ -957,7 +958,7 @@ Each phase ends with something the owner can run.
 ### Phase 7: Voices
 
 - M7.0 Trial: samples of the ten voices, speed and memory of two sizes of the model on the owner's computer. The owner chose the small one.
-- M7.1 Audio mixer, playback, volume, mute, sound effects, also for the scene of M6.2 and the user's laser.
+- M7.1 Audio mixer, playback, volume, mute, sound effects for the scene of M6.2 and the user's laser.
 - M7.2 Local voices, download with its size, ten defaults, a choice for each agent with a "Listen" button.
 - M7.3 Mouth movement, timing with bubbles and chat, preparing the next turn, speed, skipping a speech, muting one agent.
 - M7.4 One cloud voice provider: Gemini.

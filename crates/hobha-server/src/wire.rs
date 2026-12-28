@@ -414,6 +414,11 @@ pub struct AppChoices {
     pub room: RoomTheme,
     /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
     pub summary_model: Option<ModelChoice>,
+    /// How loud Hobha is, from 0 to 100 (VOI-06).
+    pub volume: u8,
+    pub muted: bool,
+    /// Are the sounds of a shot heard (VOI-13)?
+    pub sound_effects: bool,
 }
 
 /// A conversation as it is now. Its messages come from the event stream.

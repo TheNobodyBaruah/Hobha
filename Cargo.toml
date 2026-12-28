@@ -18,6 +18,7 @@ hobha-embed = { path = "crates/hobha-embed" }
 hobha-ingest = { path = "crates/hobha-ingest" }
 hobha-llm = { path = "crates/hobha-llm" }
 hobha-mcp = { path = "crates/hobha-mcp" }
+hobha-media = { path = "crates/hobha-media" }
 hobha-orchestrator = { path = "crates/hobha-orchestrator" }
 hobha-sandbox = { path = "crates/hobha-sandbox" }
 hobha-server = { path = "crates/hobha-server" }
@@ -33,6 +34,8 @@ cap = "0.1.2"
 # Opens files only inside of one folder, whatever their names or links say.
 cap-std = "3.4.6"
 chrono = { version = "0.4.46", default-features = false, features = ["serde"] }
+# Plays sound. Only `crates/hobha-media/src/device.rs` knows it.
+cpal = "0.18.2"
 dotenvy = "0.15.7"
 # The tree that scraper uses. It must be the same version.
 ego-tree = "0.11.0"

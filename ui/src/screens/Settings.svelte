@@ -312,6 +312,22 @@
     </label>
   </section>
 
+  <section class="card">
+    <h2>Sound</h2>
+    <label>
+      <input
+        type="checkbox"
+        checked={choices.now.sound_effects}
+        onchange={({ currentTarget: box }) => choices.choose({ sound_effects: box.checked })}
+      />
+      Sound effects, when somebody fires
+    </label>
+    <p class="soft">Volume and “Mute” are at the top of a conversation while it runs. Replays have no sound yet.</p>
+    {#if choices.forgetful}
+      <p class="problem" role="alert">Your choice counts now, but Hobha could not save it.</p>
+    {/if}
+  </section>
+
   <form class="card" onsubmit={saveWriter} oninput={() => (writerSaved = false)}>
     <h2>Summaries</h2>
     <p class="soft">

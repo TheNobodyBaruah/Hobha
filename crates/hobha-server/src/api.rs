@@ -17,6 +17,7 @@ use hobha_domain::{
     AgentId, AgentState, Event, EventPayload, Progress, Seq, SessionId, SessionKind, SessionStatus,
     Setting, grants_after, model_name, one_line, was_told_the_rest,
 };
+use hobha_media::Loudness;
 use hobha_orchestrator::{checked, create};
 use hobha_store::{Found, ModelChoice, NewAgent, NewSession, Parent, Search, StoreError};
 use serde::Deserialize;
@@ -125,12 +126,25 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         movement: settings.movement,
         room: settings.room,
         summary_model: settings.summary_model,
+        volume: settings.volume,
+        muted: settings.muted,
+        sound_effects: settings.sound_effects,
     }))
 }
 
 async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Done {
     let _others_wait = rooms.changing.lock().await;
+    let loudness = Loudness {
+        volume: choices.volume.min(100),
+        muted: choices.muted,
+        effects: choices.sound_effects,
+    };
+    // Before anything that can fail: whoever presses "Mute" must not hear anything more.
+    rooms.speakers.set(loudness);
     let mut settings = rooms.store.app_settings().await?;
+    settings.volume = loudness.volume;
+    settings.muted = loudness.muted;
+    settings.sound_effects = loudness.effects;
     let name = choices.user_name.as_deref().map(one_line);
     settings.user_name = name.filter(|name| !name.is_empty());
     settings.confirm_stop = choices.confirm_stop;

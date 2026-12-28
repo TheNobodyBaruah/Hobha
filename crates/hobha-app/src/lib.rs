@@ -11,6 +11,7 @@ use std::time::Duration;
 use hobha_domain::SessionId;
 use hobha_embed::{LocalModel, SEARCH_MODEL};
 use hobha_ingest::{READ_DOCUMENT, Reader};
+use hobha_media::Speakers;
 use hobha_orchestrator::SystemClock;
 use hobha_sandbox::Container;
 use hobha_server::{Options, SavedModels, Server, StartError};
@@ -20,6 +21,7 @@ use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 pub use hobha_domain::SessionId as ConversationId;
+pub use hobha_media::{Player, Silent};
 pub use hobha_server::Exported;
 pub use secrets::Keychain;
 
@@ -50,6 +52,7 @@ pub struct Setup {
     pub documents: DocumentTools,
     /// Where the files go that agents write.
     pub workspaces: PathBuf,
+    pub speakers: Arc<dyn Speakers>,
 }
 
 /// What reading and searching documents needs.
@@ -275,6 +278,7 @@ impl App {
             secrets: self.setup.secrets.clone(),
             web: Arc::new(Web::new().expect("the parts for secure connections are built in")),
             sandbox: Arc::new(Container::default()),
+            speakers: self.setup.speakers.clone(),
             workspaces: self.setup.workspaces.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };

@@ -20,4 +20,12 @@ confirm_stop: boolean, look: StageLook, quality: Quality, movement: Movement, ro
 /**
  * Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
  */
-summary_model: ModelChoice | null, };
+summary_model: ModelChoice | null, 
+/**
+ * How loud Hobha is, from 0 to 100 (VOI-06).
+ */
+volume: number, muted: boolean, 
+/**
+ * Are the sounds of a shot heard (VOI-13)?
+ */
+sound_effects: boolean, };

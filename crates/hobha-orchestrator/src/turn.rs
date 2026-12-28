@@ -310,7 +310,7 @@ impl Actor {
             reason: Some(reason),
         };
         let cut_off = !matches!(end, ReplyEnd::Finished(StopReason::Finished));
-        let mut shot = None;
+        let (mut shot, mut hit) = (None, None);
         events.push(match end {
             ReplyEnd::Failed(why) | ReplyEnd::TooLong(why) | ReplyEnd::NoTools(why) => {
                 cancelled(CancelReason::Failed(why))
@@ -319,6 +319,7 @@ impl Actor {
                 cancelled(CancelReason::Stopped)
             }
             ReplyEnd::Fires(allowed) => {
+                hit = Some(allowed.target);
                 shot = Some(EventPayload::ShotFired {
                     shooter: Author::Agent(agent),
                     target: allowed.target,
@@ -334,11 +335,10 @@ impl Actor {
                 message(Author::Agent(agent), reply.text, None, cut_off, sources)
             }
         });
-        let fired = shot.is_some();
         events.extend(shot);
         self.log.record_together(events).await?;
-        if fired {
-            self.scene_begins();
+        if let Some(target) = hit {
+            self.scene_begins(Author::Agent(agent), target);
         }
         Ok(())
     }

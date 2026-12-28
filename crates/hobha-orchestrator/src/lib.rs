@@ -18,8 +18,8 @@ use hobha_domain::{AftertalkRefused, AgentId, ControlRefused, Event, Seq, SetupR
 use hobha_store::StoreError;
 
 pub use conversation::{
-    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Providers, Tools, WithoutTools, checked,
-    create, create_aftertalk, recover, recover_one,
+    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Parts, Providers, Sound, Tools,
+    WithoutSound, WithoutTools, checked, create, create_aftertalk, recover, recover_one,
 };
 
 pub use log::read_before;
