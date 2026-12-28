@@ -7,7 +7,7 @@ import type { Who } from './cast'
 import type { Face } from './faces'
 import { LIVES } from './lives'
 import { type Figure, partOf } from './shapes'
-import { skin, withoutOutline } from './toon'
+import { lit, skin, withoutOutline } from './toon'
 
 const files = import.meta.glob<string>('../../../assets/models/*.glb', { query: '?url', import: 'default', eager: true })
 /** Where the model of each creature is. */
@@ -48,9 +48,12 @@ export function finished(who: Who, model: Group, face?: Face): Figure {
   const group = clone(model)
   const part = partOf(group)
   const glow = withoutOutline(new MeshBasicMaterial({ vertexColors: true }))
+  const own = skin.clone() // only this one can be dimmed
+  let [strength, light] = [1, 1]
+  const shine = () => glow.color.setScalar(strength * light)
   const meshes: SkinnedMesh[] = []
   group.traverse((one) => one instanceof SkinnedMesh && meshes.push(one))
-  const materials = { skin, glow, eyes: face?.eyes, mouth: face?.mouth }
+  const materials = { skin: own, glow, eyes: face?.eyes, mouth: face?.mouth }
   for (const mesh of meshes) {
     const name = (mesh.material as { name: string }).name
     if (!(name in materials)) throw new Error(`the model has an unknown material ${name}`)
@@ -60,12 +63,22 @@ export function finished(who: Who, model: Group, face?: Face): Figure {
   }
   return {
     group,
+    legs: part('feet'),
     body: part('body'),
     head: part('head'),
     arms: { left: part('arm_left'), right: part('arm_right') },
-    alive: LIVES[who](part, (strength) => glow.color.setScalar(strength)),
+    alive: LIVES[who](part, (wanted) => {
+      strength = wanted
+      shine()
+    }),
+    light: (now, more) => {
+      light = now
+      lit(own, now, more)
+      shine()
+    },
     dispose: () => {
       glow.dispose()
+      own.dispose()
       for (const { skeleton } of meshes) skeleton.dispose()
     },
   }

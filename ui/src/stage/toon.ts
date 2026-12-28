@@ -23,6 +23,12 @@ export const painted = new MeshToonMaterial({ vertexColors: true, gradientMap: s
 /** The same for finished models. three.js prepares a material for things with bones or without, not for both. */
 export const skin = new MeshToonMaterial({ vertexColors: true, gradientMap: steps })
 
+/** How much of its light a material shows, from 0 to 1, and how much it shines by itself. */
+export function lit(material: MeshToonMaterial, own: number, more: number): void {
+  material.color.setScalar(own)
+  material.emissive.setScalar(more)
+}
+
 /** three.js draws the lines, and looks here for what to leave out. */
 export function withoutOutline<M extends Material>(material: M): M {
   material.userData.outlineParameters = { visible: false }

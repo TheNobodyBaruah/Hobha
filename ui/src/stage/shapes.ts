@@ -5,7 +5,7 @@ import { CAST, type Who } from './cast'
 import { ball, Clay } from './clay'
 import { type Face, type Round, sticker } from './faces'
 import { type Alive, LIVES, type Part } from './lives'
-import { painted } from './toon'
+import { lit, painted } from './toon'
 
 /** The height of a stool, and where the neck is above it. The finished models have the same ones. */
 export const STOOL = 0.46
@@ -15,10 +15,14 @@ const NECK = 0.62
 export interface Figure {
   /** Everything there is to see. */
   group: Object3D
+  /** The body sits on them, and is a part of them. */
+  legs: Object3D
   body: Object3D
   head: Object3D
   arms: { left: Object3D; right: Object3D }
   alive: Alive
+  /** How much of its light it has, from 0 to 1, and how much brighter it is than usual. */
+  light: (own: number, more: number) => void
   /** Frees what belongs to this one figure alone. */
   dispose: () => void
 }
@@ -35,8 +39,9 @@ export const partOf =
 export function shapes(who: Who, face: Face): Figure {
   const look = CAST[who]
   const clay = new Clay()
-  const [group, body, head] = [new Group(), new Group(), new Group()]
-  group.add(body)
+  const [group, legs, body, head] = [new Group(), new Group(), new Group(), new Group()]
+  group.add(legs)
+  legs.add(body)
   body.position.y = STOOL
   body.add(head)
   head.position.y = NECK
@@ -53,18 +58,29 @@ export function shapes(who: Who, face: Face): Figure {
     clay.add(one, ball(), sleeve, [side * 0.045, -0.13, 0.01], [0.085, 0.18, 0.09], [0, 0, side * 0.25])
     clay.add(one, ball(), look.soft, [side * 0.08, -0.28, 0.02], [0.07, 0.07, 0.07])
     body.add(one)
-    clay.add(group, ball(), shoe, [side * 0.17, STOOL + 0.04, 0.34], [0.12, 0.1, 0.19])
-    clay.add(group, ball(), toe, [side * 0.17, STOOL + 0.04, 0.47], [0.085, 0.075, 0.075])
+    clay.add(legs, ball(), shoe, [side * 0.17, STOOL + 0.04, 0.34], [0.12, 0.1, 0.19])
+    clay.add(legs, ball(), toe, [side * 0.17, STOOL + 0.04, 0.47], [0.085, 0.075, 0.075])
     return one
   }
   const arms = { left: arm(1), right: arm(-1) }
   look.dress({ clay, head, body }, look)
-  clay.finish()
+  const skin = painted.clone() // of its own, because only this one can be dimmed
+  clay.finish(skin)
   const glows: Mesh<BufferGeometry, MeshBasicMaterial>[] = []
   group.traverse((one) => 'glow' in one.userData && glows.push(one as (typeof glows)[number]))
-  const alive = LIVES[who](partOf(group), (strength) => {
-    for (const { material, userData } of glows) material.color.setHex(userData.glow).multiplyScalar(strength)
+  let [strength, own] = [1, 1]
+  const shine = () => {
+    for (const { material, userData } of glows) material.color.setHex(userData.glow).multiplyScalar(strength * own)
+  }
+  const alive = LIVES[who](partOf(group), (wanted) => {
+    strength = wanted
+    shine()
   })
+  const light = (now: number, more: number) => {
+    own = now
+    lit(skin, own, more)
+    shine()
+  }
 
   const { apart, high, size } = look.eyes
   // A dark stripe over the eyes is a little larger than the head, and the eyes have to lie on it.
@@ -76,7 +92,7 @@ export function shapes(who: Who, face: Face): Figure {
     group.traverse((one) => {
       if (!(one instanceof Mesh)) return
       one.geometry.dispose()
-      if (one.material !== painted) one.material.dispose()
+      one.material.dispose()
     })
-  return { group, body, head, arms, alive, dispose }
+  return { group, legs, body, head, arms, alive, light, dispose }
 }

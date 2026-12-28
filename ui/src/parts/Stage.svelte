@@ -79,6 +79,13 @@
     {:else}
       <FlatStage {talk} {focus} {onfocus} />
     {/if}
+    {#if talk.scene}
+      <!-- The chat already reads it out. The words are from a model, and can only be text (SEC-06). -->
+      <div class={['caption', { long: (talk.scene.reason?.length ?? 0) > 120, flat: look === 'flat' }]} aria-hidden="true">
+        <strong>{talk.name({ agent: talk.scene.shooter })} fires at {talk.name({ agent: talk.scene.target })}</strong>
+        {#if talk.scene.reason}<span>“{talk.scene.reason}”</span>{/if}
+      </div>
+    {/if}
     <div class="tools row">
       <div class="row" role="group" aria-label="How the stage looks">
         <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
@@ -112,6 +119,42 @@
     z-index: 1;
     left: 0.6rem;
     bottom: 0.6rem;
+  }
+
+  /* Above the buttons, and over everything else in the view. */
+  .caption {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: 3.2rem;
+    display: grid;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(34rem, 94%);
+    padding: 0.5rem 1rem;
+    border: 2px solid var(--ink);
+    border-radius: 0.9rem;
+    background: var(--page);
+    text-align: center;
+    overflow-wrap: anywhere;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  /* A reason can have 300 characters, and must not hide the one who is hit. */
+  .caption.long {
+    max-width: min(56rem, 100% - 1rem);
+    padding: 0.35rem 0.75rem;
+    font-size: 0.85rem;
+    line-height: 1.3;
+  }
+
+  /* On the table, where there is nobody. */
+  .caption.flat {
+    top: 51%;
+    bottom: auto;
+    max-width: 60%;
+    transform: translate(-50%, -50%);
   }
 
   .tools [role='group'] {

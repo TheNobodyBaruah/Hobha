@@ -799,7 +799,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   await see('Tea?')
   press('3D')
   await vi.waitFor(() => expect(room.played).toHaveLength(1))
-  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, runs: true })
+  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, scene: null, runs: true })
   expect(document.querySelector('.bubble')).toBeNull()
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
@@ -807,7 +807,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
   await vi.waitFor(() =>
-    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, runs: true }),
+    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, scene: null, runs: true }),
   )
   expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
   now({ status: 'paused', clock_runs: false, last_seq: 3 })
@@ -1095,6 +1095,7 @@ test('elm-01 elm-11 elm-12 elimination is off at first, and warns below 4 agents
   press('Start')
   await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
   expect(sent()).toEqual({ enabled: true, rounds_without_shots: 3, max_shots: 1 })
+  await see('Conversation') // or it would open after this test, and disturb the next ones
 })
 
 test('elm-08 sec-06 the chat says who fired at whom and why, and nobody writes to them any more', async () => {
@@ -1115,6 +1116,94 @@ test('elm-08 sec-06 the chat says who fired at whom and why, and nobody writes t
   expect(document.querySelector('[role=log] b')).toBeNull()
   await vi.waitFor(() => expect([...to.options].map((one) => one.textContent)).toEqual(['everyone', 'Tom']))
   expect(to.selectedIndex).toBe(0)
+})
+
+/** Sam fires at Riya, and Tom watches. */
+const three = [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling'), person('a3', 'Tom', 'starlet')]
+const afterwards = [{ ...three[0], state: 'silenced' }, { ...three[1], state: 'eliminated' }, three[2]]
+const fires = (seq: number, at: string, reason = '<b>Too loud.</b>') => event(seq, 'ShotFired', { shooter: 'a1', target: 'a2', reason }, at)
+const caption = () => document.querySelector('.caption')?.textContent!.replace(/\s+/g, ' ').trim()
+
+test('elm-07 sec-06 the scene of a shot shows the reason, and only after it the two are out', async () => {
+  const { send, now } = talking(session({ agents: three }))
+  await see('Tea?')
+  press('3D')
+  await vi.waitFor(() => expect(room.played).not.toHaveLength(0))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  const time = () => new Date().toISOString()
+  now({ agents: afterwards, last_seq: 4 })
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['fire_at'] }, time()))
+  send(event(3, 'MessageCommitted', { author: { agent: 'a1' }, text: 'Enough.', to: null, replying_to: null, cut_off: false }, time()))
+  send(fires(4, time()))
+  await vi.waitFor(() => expect(caption()).toBe('Sam fires at Riya “<b>Too loud.</b>”'))
+  expect(document.querySelector('.caption b')).toBeNull()
+  const scene = expect.objectContaining({ shooter: 'a1', target: 'a2', goes: true })
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ scene, moods: { a1: 'firing', a2: 'hit' } }))
+  expect(document.querySelectorAll('.names .out')).toHaveLength(0)
+  expect(document.querySelector('.bubble span')!.textContent).toBe('Enough.')
+  vi.advanceTimersByTime(1500) // the bolt flies, and the last words make room for it
+  flushSync()
+  expect(document.querySelector('.bubble')).toBeNull()
+  expect(caption()).toBeDefined()
+  vi.advanceTimersByTime(3000)
+  flushSync()
+  expect(caption()).toBeUndefined()
+  expect(room.played.at(-1)).toMatchObject({ scene: null, moods: { a1: 'silenced', a2: 'eliminated', a3: 'idle' } })
+  expect([...document.querySelectorAll('.names .out')].map((one) => one.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Sam listening', 'Riya'])
+})
+
+test('elm-07 stg-06 an old shot has no scene, and run-06 Stop ends one at once', async () => {
+  const { send, now } = talking(session({ agents: three }))
+  await see('Tea?')
+  now({ agents: afterwards, last_seq: 2 })
+  send(fires(2, new Date(Date.now() - 5000).toISOString()))
+  await see('Sam fired at Riya')
+  expect(caption()).toBeUndefined()
+  await vi.waitFor(() => expect(signs()).toEqual(['silenced', 'eliminated', 'idle']))
+  send(event(3, 'MessageCommitted', { author: { agent: 'a1' }, text: 'Enough.', to: null, replying_to: null, cut_off: false }, new Date().toISOString()))
+  await vi.waitFor(() => expect(document.querySelector('.bubble')?.textContent).toContain('Enough.'))
+  send(fires(4, new Date().toISOString()))
+  await vi.waitFor(() => expect(caption()).toContain('Sam fires at Riya'))
+  expect(signs()).toEqual(['firing', 'hit', 'listening']) // the flat stage says it in words
+  expect(document.querySelector('.bubble')).toBeNull() // the reason is where the words were
+  send(event(5, 'SessionEnding', { reason: 'user_stopped' }, new Date().toISOString()))
+  await vi.waitFor(() => expect(caption()).toBeUndefined())
+  expect(signs()).toEqual(['silenced', 'eliminated', 'listening']) // the last words can still be read for a moment
+})
+
+test('elm-07 hist-06 a replay shows the scene at any place, and stands still in it when it is paused', async () => {
+  open()
+  const old = session({ id: 'old', topic: 'Old tea', status: 'ended', clock_runs: false, agents: afterwards, last_seq: 6 })
+  answers['GET /api/sessions?'] = () => library(old)
+  answers['GET /api/sessions/old'] = () => old
+  const when = (seconds: number) => new Date(Date.parse('2026-12-24T10:00:00Z') + seconds * 1000).toISOString()
+  answers['GET /api/sessions/old/events?after=0'] = () =>
+    events(event(1, 'SessionStarted', {}, when(0)), fires(2, when(10)), event(3, 'TurnStarted', { agent: 'a3' }, when(10)),
+      event(4, 'MessageCommitted', { author: { agent: 'a3' }, text: 'Oh dear.', to: null, replying_to: null, cut_off: false }, when(20)),
+      event(5, 'SessionEnding', { reason: 'not_enough_speakers' }, when(20)), event(6, 'SessionEnded', {}, when(20))) // prettier-ignore
+  await see('New conversation')
+  press('Library')
+  await see('Old tea')
+  document.querySelector<HTMLElement>('main li button, main tbody button')!.click()
+  await see('Oh dear.')
+  expect(caption()).toBeUndefined()
+  press('3D')
+  await vi.waitFor(() => expect(room.played).not.toHaveLength(0))
+  press('Replay')
+  jump(12)
+  expect(caption()).toContain('Sam fires at Riya')
+  expect(room.played.at(-1)).toMatchObject({ scene: { at: 2000, goes: true }, moods: { a1: 'firing', a2: 'hit' } })
+  press('Pause')
+  expect((room.played.at(-1) as any).scene.goes).toBe(false)
+  expect(caption()).toContain('Sam fires at Riya')
+  jump(9.9)
+  expect(caption()).toBeUndefined()
+  expect(room.played.at(-1)).toMatchObject({ scene: null, moods: { a1: 'idle', a2: 'idle' } })
+  jump(14.5) // the old conversation did not wait, but its replay does
+  expect(caption()).toBeUndefined()
+  expect(room.played.at(-1)).toMatchObject({ scene: null, moods: { a1: 'silenced', a2: 'eliminated', a3: 'thinking' } })
+  press('End replay')
+  expect(caption()).toBeUndefined()
 })
 
 test('elm-03 the chat says why a shot had no effect', async () => {

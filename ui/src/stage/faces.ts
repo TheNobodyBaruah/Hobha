@@ -220,6 +220,11 @@ export class Face {
     }
   }
 
+  /** How much of its light it has, from 0 to 1. */
+  light(own: number): void {
+    for (const material of [this.eyes, this.mouth]) material.color.setScalar(own)
+  }
+
   dispose(): void {
     for (const material of [this.eyes, this.mouth]) {
       material.map!.dispose()

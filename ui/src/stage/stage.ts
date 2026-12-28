@@ -24,12 +24,14 @@ import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
 import { loadSketch, sketch } from './pictures'
-import type { Mood } from './moods'
+import type { Moment, Mood } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
 import { type Finish, FINISHES } from './quality'
 import { room, stools } from './room'
+import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt } from './scene'
 import { seats, USER_PLACE, type Place } from './seats'
+import { Shooting } from './shooting'
 import { type Theme, THEMES } from './theme'
 import { closeUp, type Kept, keepInside, TURN, turned, wholeTable, type View } from './view'
 
@@ -46,6 +48,8 @@ export interface Scenery {
   speaker: string | null
   /** How much has been said in this turn. When it grows, the mouth moves. */
   said: number
+  /** The scene of a shot (ELM-07). It goes on by itself, also when the conversation stands still. */
+  scene: Shot | null
   /** The conversation goes on. If not, everyone sits still, and nothing has to be drawn. */
   runs: boolean
 }
@@ -73,6 +77,7 @@ const TALK_MS = 450
 const GLOW = 4
 
 interface Seated {
+  avatar: Who
   creature: Creature
   place: Place
 }
@@ -90,7 +95,9 @@ export class Stage {
   /** The soft light on whoever speaks. */
   private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
   private bubble: HTMLElement | null = null
-  private scenery: Scenery = { moods: {}, speaker: null, said: 0, runs: false }
+  private scenery: Scenery = { moods: {}, speaker: null, said: 0, scene: null, runs: false }
+  /** What flies in the scene that is shown now, and who is in it. */
+  private shooting: { who: string; what: Shooting } | null = null
   private lastWords = -Infinity
   private settled = 0
   private before = 0
@@ -227,10 +234,11 @@ export class Stage {
     const creature = new Creature(avatar, place, this.seated.size)
     creature.group.userData.id = id
     this.people.add(creature.group)
-    this.seated.set(id, { creature, place })
+    this.seated.set(id, { avatar, creature, place })
   }
 
   private empty(): void {
+    this.endShooting()
     for (const { creature } of this.seated.values()) creature.dispose()
     for (const stool of this.stools.children) if (stool instanceof Mesh) stool.geometry.dispose()
     this.people.clear()
@@ -285,7 +293,8 @@ export class Stage {
     // Only then one picture follows the other. In a pause there are few of them on purpose.
     if (!seen || !this.scenery.runs || document.hidden) this.pace.restart()
     else if (this.pace.isSlow(now)) this.options.onslow()
-    if (this.scenery.runs || now < this.settled) this.draw()
+    const { scene, runs } = this.scenery
+    if (runs || now < this.settled || (scene?.goes && sceneAt(scene, now) < SCENE)) this.draw()
   }
 
   private paint(): void {
@@ -298,16 +307,59 @@ export class Stage {
   private act(now: number, seconds: number): void {
     const { moods, speaker, runs } = this.scenery
     const calm = this.options.calm()
+    // With less movement, faces and the words of the page tell what happens.
+    const scene = calm ? null : this.scenery.scene
+    const time = scene ? sceneAt(scene, now) / 1000 : 0
+    this.shoot(scene, time)
     const talking = runs && now - this.lastWords < TALK_MS
     const heard = speaker === null ? undefined : this.seated.get(speaker)
     for (const [id, { creature, place }] of this.seated) {
       const mood = moods[id] ?? (moods[speaker ?? ''] === 'speaking' ? 'listening' : 'idle')
-      const looks = heard && heard.place !== place && mood !== 'eliminated' && !calm
-      const moment = { time: runs ? now / 1000 : 0, mood, talking: talking && id === speaker, moves: runs && !calm, blinks: runs }
-      creature.live(moment, looks ? turnTo(place, heard.place) : 0, seconds)
+      const role = this.roleOf(id, mood, scene, time)
+      const acts = id === scene?.shooter || id === scene?.target
+      const seen = scene ? this.seated.get(lookedAt(scene, time)) : heard
+      const looks = seen && seen.place !== place && id !== scene?.shooter && role.mood !== 'eliminated' && !calm
+      const moment: Moment = {
+        time: acts ? time : runs ? now / 1000 : 0,
+        mood: role.mood,
+        talking: talking && id === speaker,
+        moves: (runs || acts) && !calm,
+        blinks: runs,
+      }
+      const target = acts && scene ? this.seated.get(scene.target) : undefined
+      creature.live(moment, looks ? turnTo(place, seen.place) : 0, seconds, role, target ? aimAt(place, target.place) : undefined)
     }
     this.glow.intensity = towards(this.glow.intensity, heard ? GLOW : 0, seconds, 6)
     if (heard) this.glow.position.set(heard.place.x * 0.8, 2.5, heard.place.z * 0.8)
+  }
+
+  private roleOf(id: string, mood: Mood, scene: Shot | null, time: number): Role {
+    if (id === scene?.shooter) return shooterAt(time)
+    if (id === scene?.target) return targetAt(time)
+    return nobody(mood)
+  }
+
+  /** Shows what flies. It is made when a scene begins, and thrown away after it. */
+  private shoot(scene: Shot | null, time: number): void {
+    const who = scene ? `${scene.shooter} ${scene.target}` : ''
+    if (this.shooting && this.shooting.who !== who) this.endShooting()
+    if (!scene) return
+    if (!this.shooting) {
+      const [shooter, target] = [this.seated.get(scene.shooter), this.seated.get(scene.target)]
+      if (!shooter || !target || shooter.avatar === 'user') return
+      const others = [...this.seated.values()].filter((one) => one !== shooter && one !== target).map(({ place }) => place)
+      const what = new Shooting({ ...shooter, avatar: shooter.avatar }, target.place, others)
+      this.scene.add(what.group)
+      this.shooting = { who, what }
+    }
+    this.shooting.what.show(time)
+  }
+
+  private endShooting(): void {
+    if (!this.shooting) return
+    this.scene.remove(this.shooting.what.group)
+    this.shooting.what.dispose()
+    this.shooting = null
   }
 
   private step(now: number): void {
@@ -324,7 +376,7 @@ export class Stage {
     for (const [id, element] of this.names) {
       const one = this.seated.get(id)
       if (!one) continue
-      const point = new Vector3(one.place.x, one.creature.height + 0.12, one.place.z).project(this.camera)
+      const point = new Vector3(one.place.x, one.creature.top + 0.12, one.place.z).project(this.camera)
       element.style.visibility = point.z < 1 ? 'visible' : 'hidden' // not if it is behind the camera
       element.style.zIndex = String(Math.round((1 - point.z) * 10_000)) // the nearest is on top
       const [x, y] = [((point.x + 1) / 2) * width, ((1 - point.y) / 2) * height]
@@ -377,7 +429,7 @@ export class Stage {
     const point = new Vector2(((event.clientX - left) / width) * 2 - 1, 1 - ((event.clientY - top) / height) * 2)
     const ray = new Raycaster()
     ray.setFromCamera(point, this.camera)
-    let one: Object3D | null = ray.intersectObjects(this.people.children)[0]?.object ?? null
+    let one: Object3D | null = ray.intersectObjects(this.people.children.filter(({ visible }) => visible))[0]?.object ?? null
     while (one && !one.userData.id) one = one.parent
     return one?.userData.id ?? null
   }

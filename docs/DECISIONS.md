@@ -2,6 +2,37 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: The scene of a shot (M6.2)
+
+**How it works (ELM-07)**
+
+- **The scene is a calculation from one number,** the time since the shot. Nothing is remembered from one picture to the
+  next, so a replay can jump to any moment of it and stand still there. It needs no model file and no new dependency:
+  blaster, bolts, stars and clouds are simple shapes made in code.
+- **The orchestrator waits 4 seconds after a shot,** before the next turn and also before the conversation ends or pauses.
+  Stop and the time limit end the wait at once. The page has the same number (`SCENE`), and shows no scene for a shot
+  that is older, for example after the page was loaded again.
+- **The two are out only when the scene is over.** Until then the page says "firing" and "hit", although the saved state
+  has already changed.
+- **The last words leave the bubble when the bolt flies,** because they would hide it. They stay in the chat.
+- **The whole reason is shown, up to 300 characters.** A long one gets smaller letters, so that it does not hide the
+  target. In the flat view it is on the table, in the place of the bubble. It is text, never HTML (SEC-06).
+
+**How it looks**
+
+- **The target flashes once, softly, in half a second.** Nothing else in the scene flashes, so it stays far below three
+  flashes a second.
+- **The bolt flies in an arc over those who sit in between.** Whoever fires at a direct neighbour at a full table steps
+  back on the stool, because the blaster would otherwise touch the face of the target.
+- **The shooter says "listening" in the 3D room,** as ELM-07 asks. The flat view keeps the word "silenced" and the faded
+  head, because everybody who listens has the word "listening" there.
+- **With less movement there is only the caption.** The two change their faces, but nobody moves and nothing flies.
+
+**In a replay (HIST-06)**
+
+- **A scene always plays at its own speed,** also at 8x. It could not be read otherwise, and would flash too fast.
+- **Conversations from before M6.2 get the 4 seconds as well.** The replay adds them, and nothing saved is changed.
+
 ## 2026-12-28: Elimination, the rule (M6.1)
 
 **The owner's decisions for Phase 6**

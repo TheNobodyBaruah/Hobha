@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Event } from './generated/Event'
-import { happenedBy, moment, saidBy, timeline } from './timeline'
+import { SCENE } from './stage/scene'
+import { advance, happenedBy, moment, saidBy, timeline } from './timeline'
 
 const start = Date.parse('2026-12-24T22:00:00Z')
 const events = (...list: [seconds: number, kind: string, payload?: unknown][]) =>
@@ -82,4 +83,37 @@ test('hist-06 any place in a long conversation is found', () => {
   for (const position of [0, 1, 500, 1000, 123_456, 998_000, Infinity]) {
     expect(happenedBy(line, position)).toBe(line.at.filter((at) => at <= position).length)
   }
+})
+
+const shot = { shooter: 'sam', target: 'riya', reason: 'Loud.' }
+
+test('hist-06 elm-07 a conversation from before the scene waits for it as well, and the others not twice', () => {
+  const before = timeline(events([0, 'SessionStarted'], [5, 'ShotFired', shot], [5, 'MessageCommitted', says('user', 'Oh!')], [5, 'TurnStarted', { agent: 'tom' }], [8, 'SessionEnding']))
+  expect(before.at).toEqual([0, 5000, 5000, 9000, 12_000]) // the user did not wait
+  expect(before.shots).toEqual([{ at: 5000, index: 1 }])
+  const now = timeline(events([0, 'SessionStarted'], [5, 'ShotFired', shot], [6, 'MessageCommitted', says('user', 'Oh!')], [9, 'TurnStarted', { agent: 'tom' }]))
+  expect(now.at).toEqual([0, 5000, 6000, 9000])
+  // Also if the shot was the end.
+  const last = timeline(events([0, 'SessionStarted'], [5, 'ShotFired', shot], [5, 'SessionEnding'], [5, 'SessionEnded']))
+  expect([last.at, last.length]).toEqual([[0, 5000, 9000, 9000], 9000])
+})
+
+test('hist-06 elm-07 a fast replay shows every scene at its own speed, and misses nothing of it', () => {
+  const line = timeline(events([0, 'SessionStarted'], [10, 'ShotFired', shot], [14, 'TurnStarted', sam], [20, 'ShotFired', shot], [24, 'SessionEnding'], [40, 'SessionEnded']))
+  for (const speed of [1, 2, 4, 8]) {
+    let [position, passed, inScene] = [0, 0, 0]
+    while (position < line.length) {
+      const next = advance(line, position, 40, speed)
+      expect(next).toBeGreaterThan(position)
+      expect(next - position).toBeLessThanOrEqual(40 * speed + 1e-6)
+      const during = line.shots.some(({ at }) => position >= at && next <= at + SCENE)
+      if (during) expect(next - position).toBeCloseTo(40)
+      inScene += during ? 40 : 0
+      ;[position, passed] = [next, passed + 40]
+    }
+    expect(inScene).toBeGreaterThan(2 * SCENE - 200)
+    expect(passed / 1000).toBeCloseTo(8 + 32 / speed, 0)
+  }
+  expect(advance(line, 9900, 40, 8)).toBeCloseTo(10_000 + 27.5) // it stops at the beginning, and goes on slowly
+  expect(advance(line, 0, 1e6, 8)).toBeGreaterThan(line.length)
 })
