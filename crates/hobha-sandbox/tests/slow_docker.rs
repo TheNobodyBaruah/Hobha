@@ -91,7 +91,7 @@ async fn tool_06_a_refused_delete_is_asked_for_again() {
 #[tokio::test]
 async fn tool_06_nothing_is_deleted_while_it_is_starting() {
     // Given up during the start, and after it.
-    for wait in [300, 2500] {
+    for wait in [600, 2500] {
         let folder = format!("hobha-careful-docker-{}-{wait}", std::process::id());
         let folder = env::temp_dir().join(folder);
         fs::create_dir_all(&folder).unwrap();
@@ -121,7 +121,7 @@ fn tool_06_the_delete_after_a_start_does_not_need_the_runtime() {
     let container = Container::with(&[&docker_in(&folder, CAREFUL_DOCKER)]);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let given_up = runtime.block_on(async {
-        timeout(Duration::from_millis(300), container.run("echo tea", &[])).await
+        timeout(Duration::from_millis(600), container.run("echo tea", &[])).await
     });
     drop(runtime);
     std::thread::sleep(Duration::from_millis(2500));

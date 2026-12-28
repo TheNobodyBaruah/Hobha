@@ -46,8 +46,9 @@ Newest first. Each entry says what was decided and why.
 - **A container can only be deleted after its start has ended,** and a thread of its own waits for that.
 - **Why:** on GitHub's computers one container still stayed after the last fix. Docker sometimes needs about 8 seconds for
   a start there. A test that gave up its command after 6 seconds was over before that, and the task that should have
-  deleted the container ended with the test. The delete that was sent then came too early: Docker answers "done" also if
-  there is no such container yet. A test with a pretend Docker shows the same.
+  deleted the container ended with the test. The delete that was sent then came too early.
+- **What is proven:** with real containers and a start slowed by 7 seconds, the old code failed in the same three tests as
+  on GitHub, and the new code passed. Not proven is what exactly Docker did with the early delete there.
 - **The first attempt (#38) was not enough.** It waited for the end of the start too, but in a task, and not in a thread.
 - **In the app this was hardly possible,** because its runtime lives as long as Hobha. If Hobha closes during a start, the
   container still ends by itself after 150 seconds.
