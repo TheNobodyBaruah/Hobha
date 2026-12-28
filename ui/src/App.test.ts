@@ -2379,3 +2379,12 @@ test('aft-01 another conversation takes the place of the ended one, and of its a
   await see('Nobody has spoken yet.')
   expect(shown()).not.toContain('Private talk')
 })
+
+test('aft-01 hist-02 the library opens the conversation itself, also if its after-talk was open', async () => {
+  await withRiya()
+  press('Library')
+  await see('Sam, Riya, Tom')
+  press('Tea?')
+  await see('Milk first.')
+  expect(shown()).not.toContain('Private talk')
+})

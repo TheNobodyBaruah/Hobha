@@ -54,6 +54,7 @@ on_both_stores! {
     hist_08_delete_takes_everything_and_never_a_running_one
     aft_01_an_aftertalk_says_whose_it_is
     aft_01_an_aftertalk_needs_an_agent_of_its_conversation
+    hist_05_aftertalks_run_beside_a_conversation
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
@@ -563,6 +564,25 @@ async fn hist_08_delete_takes_everything_and_never_a_running_one(store: Store) {
     let left = store.find(&Search::first(9)).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, other.id);
+}
+
+/// The owner's decision: "only one at a time" is about conversations.
+async fn hist_05_aftertalks_run_beside_a_conversation(store: Store) {
+    let (parent, running) = (draft(3), draft(2));
+    let talks = [aftertalk(&parent, 0), aftertalk(&parent, 1)];
+    store.create(&parent).await.unwrap();
+    let start = EventPayload::SessionStarted {};
+    // One begins before the conversation, and one after it.
+    store.create(&talks[0]).await.unwrap();
+    add(&*store, talks[0].id, start.clone()).await.unwrap();
+    store.create(&running).await.unwrap();
+    add(&*store, running.id, start.clone()).await.unwrap();
+    store.create(&talks[1]).await.unwrap();
+    add(&*store, talks[1].id, start).await.unwrap();
+    for id in [talks[0].id, running.id, talks[1].id] {
+        let status = store.session(id).await.unwrap().status;
+        assert_eq!(status, SessionStatus::Running);
+    }
 }
 
 async fn aft_01_an_aftertalk_says_whose_it_is(store: Store) {

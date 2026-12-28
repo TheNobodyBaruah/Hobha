@@ -81,6 +81,7 @@
   /** Opens a conversation from the library. The one that is running keeps its place, and its Stop. */
   function open(api: Api, session: SessionView, message: number | null) {
     if (session.id === talk?.id) {
+      closeAfter('talk') // it would be in the place of what the user wants to see
       talk.startAt = message
       screen = 'talk'
     } else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))

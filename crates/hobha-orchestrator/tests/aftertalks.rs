@@ -297,6 +297,61 @@ async fn aft_05_stop_only_cuts_off_the_answer() {
     );
 }
 
+/// The usual moment to press it. The agent does not begin again by itself.
+#[tokio::test(start_paused = true)]
+async fn aft_05_stop_while_the_agent_only_thinks() {
+    let table = over().await;
+    let script = [hangs(""), slowly("It was me")];
+    let after = After::with(&table, SAM, MockProvider::new(script)).await;
+    after.asks("So?").await;
+    after.talk.stop().await.unwrap();
+    pass(seconds(100)).await;
+    assert_eq!(after.mock.open_requests(), 0);
+    assert_eq!(after.mock.requests().len(), 1);
+    assert_eq!(after.thread().await, ["User: So?"]);
+    after.talk.stop().await.unwrap(); // there is nothing to cut off
+
+    after.asks("Who was it?").await;
+    pass(seconds(100)).await;
+    assert_eq!(after.mock.requests().len(), 2);
+    assert_eq!(
+        after.thread().await,
+        ["User: So?", "User: Who was it?", "Agent: It was me"]
+    );
+}
+
+/// The tool is not used, and the agent does not ask again by itself.
+#[tokio::test(start_paused = true)]
+async fn aft_05_stop_while_a_tool_waits_for_the_user() {
+    let table = over().await;
+    let search = PretendTool::new("web_search");
+    let tools = Arc::new(Pretend(vec![search.clone()]));
+    let script = [
+        asks_for("web_search", json!({})),
+        MockReply::says("Then without it."),
+    ];
+    let after = After::with_tools(&table, SAM, MockProvider::new(script), tools).await;
+    let ask = GrantMode::Ask;
+    after
+        .talk
+        .grant(after.agent, "web_search", ask)
+        .await
+        .unwrap();
+    after.asks("Look it up").await;
+    let asked = |event: &Event| matches!(event.payload, EventPayload::ToolApprovalAsked { .. });
+    assert!(after.events().await.iter().any(asked));
+    after.talk.stop().await.unwrap();
+    pass(seconds(100)).await;
+    assert_eq!(after.mock.requests().len(), 1);
+    assert!(search.used.lock().unwrap().is_empty());
+
+    after.asks("Never mind").await;
+    assert_eq!(
+        after.thread().await.last().unwrap(),
+        "Agent: Then without it."
+    );
+}
+
 /// What the user wrote meanwhile is still answered.
 #[tokio::test(start_paused = true)]
 async fn aft_05_stop_does_not_lose_a_message() {
