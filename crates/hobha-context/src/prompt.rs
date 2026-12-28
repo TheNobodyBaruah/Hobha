@@ -395,7 +395,7 @@ Removing an agent:
 - You may remove one other agent from this conversation. If you do, you will not speak again until it is over.
 - Whoever is removed says nothing more. You give a short reason, which the user and the other agents read.
 - The other agents may do the same. Nobody can remove the user.
-- You never have to do this. Usually you just answer. When it is possible, you have a tool for it, and it is only there in case you want somebody gone."
+- You never have to do this. When it is possible, you have a tool for it."
         .to_owned();
     let early = match rules.rounds_without_shots {
         0 => None,

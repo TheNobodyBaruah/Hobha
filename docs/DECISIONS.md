@@ -33,9 +33,10 @@ Newest first. Each entry says what was decided and why.
   out meanwhile.
 - **A shot without effect is answered like a refused tool,** with the reason. It counts towards the 8 calls of a turn.
   Hobha does not ask again (ELM-13). If the rule is off, the answer is the same as for any name that does not exist.
-- **Small models fire early.** In trials with `qwen3.5:4b`, friendly agents fired as soon as they could, although nobody
-  asked them to. So the text now also says that an agent usually just answers. That did not change much. More rounds
-  without shots, or a maximum, are what helps.
+- **A small model fires without much reason.** Tried with `qwen3.5:4b`, four friendly agents, no thinking, and no other
+  tool. With 1 round without shots, two talks ended in the second round. With the default of 2, one talk had its first
+  shot in the third round and its second one six turns later. These are single trials. No maximum was tried, and no
+  large model.
 - **A reason is one line of at most 300 characters.** It stays in every prompt until the end, and in no summary.
 
 **Around it**
