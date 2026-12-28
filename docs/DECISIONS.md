@@ -43,12 +43,14 @@ Newest first. Each entry says what was decided and why.
 
 ## 2026-12-28: No container is deleted while it is starting (TOOL-06)
 
-- **A container can only be deleted after its start has ended.** Before, an agent that was stopped during the start sent
-  the delete at once, and a second one after the start.
-- **Why:** on GitHub's computers one container still stayed after the last fix, on `main` too. Docker never refused, so
-  asking again did not help. Docker also answers "done" if there is no such container.
-- **What is not proven:** that Docker keeps a container which is deleted in the middle of its start. It fits what was
-  seen there, but in about 370 tries on the owner's PC it did not happen.
+- **A container can only be deleted after its start has ended,** and a thread of its own waits for that.
+- **Why:** on GitHub's computers one container still stayed after the last fix. Docker sometimes needs about 8 seconds for
+  a start there. A test that gave up its command after 6 seconds was over before that, and the task that should have
+  deleted the container ended with the test. The delete that was sent then came too early: Docker answers "done" also if
+  there is no such container yet. A test with a pretend Docker shows the same.
+- **The first attempt (#38) was not enough.** It waited for the end of the start too, but in a task, and not in a thread.
+- **In the app this was hardly possible,** because its runtime lives as long as Hobha. If Hobha closes during a start, the
+  container still ends by itself after 150 seconds.
 
 ## 2026-12-28: After-talks in the library (M6.4)
 

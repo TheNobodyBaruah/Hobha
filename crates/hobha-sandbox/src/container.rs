@@ -2,6 +2,7 @@
 
 use std::io;
 use std::sync::Mutex;
+use std::thread;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,7 +13,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::archive::{pack, unpack};
-use crate::program::{End, Heard, ask, ask_to_the_end, insist};
+use crate::program::{End, Heard, ask, ask_and_block, insist};
 use crate::{File, Files, Ran, Sandbox, State};
 
 /// The official image of Python, on Debian: `python:3.14-slim-trixie` of 2026-12-23. The long number stands for its
@@ -226,19 +227,19 @@ struct Running {
 
 impl Running {
     /// Docker makes the container even if the program that asked for it ends too early. So the start always goes on to
-    /// its end, in a task of its own. Until then the container belongs to that task, and nobody can delete it: Docker can
-    /// answer that a container is deleted, and still go on with its start. If nobody waits for the answer any more, the
-    /// container is dropped together with the answer.
+    /// its end, in a thread of its own. A task would end with the runtime, and then nobody would delete the container.
+    /// Until its start has ended, the container belongs to that thread, so nobody deletes it too early. If nobody waits
+    /// for the answer any more, the container is dropped together with the answer.
     async fn start(program: String) -> Result<Running, String> {
         let running = Running {
             program,
             name: format!("hobha-bash-{}", Uuid::new_v4()),
         };
         let (answer, answered) = oneshot::channel();
-        tokio::spawn(async move {
+        thread::spawn(move || {
             let arguments = lock_in(&running.name);
             let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            let end = ask_to_the_end(&running.program, &arguments).await;
+            let end = ask_and_block(&running.program, &arguments);
             drop(answer.send((running, end)));
         });
         match timeout(STEP, answered).await {

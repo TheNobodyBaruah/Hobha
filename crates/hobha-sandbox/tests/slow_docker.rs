@@ -111,3 +111,22 @@ async fn tool_06_nothing_is_deleted_while_it_is_starting() {
         assert_eq!(done, "starts\nruns\ndeleted\n", "after {wait} ms");
     }
 }
+
+/// Each test has a runtime of its own, and all tasks in it end with the test. A container that is starting at that moment
+/// must be deleted nevertheless.
+#[test]
+fn tool_06_the_delete_after_a_start_does_not_need_the_runtime() {
+    let folder = env::temp_dir().join(format!("hobha-ending-docker-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let container = Container::with(&[&docker_in(&folder, CAREFUL_DOCKER)]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let given_up = runtime.block_on(async {
+        timeout(Duration::from_millis(300), container.run("echo tea", &[])).await
+    });
+    drop(runtime);
+    std::thread::sleep(Duration::from_millis(2500));
+    let done = fs::read_to_string(folder.join("log")).unwrap_or_default();
+    fs::remove_dir_all(&folder).unwrap();
+    assert!(given_up.is_err(), "{given_up:?}");
+    assert_eq!(done, "starts\nruns\ndeleted\n");
+}
