@@ -54,7 +54,7 @@ let asked: { what: string; body: any; headers: Record<string, string> }[]
 
 const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
-  thinking_off_all: false,
+  thinking_off_all: false, shots: { enabled: false, rounds_without_shots: 2, max_shots: null },
 }
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {} })
 const session = (more = {}) => ({
@@ -1068,6 +1068,62 @@ test('stg-08 the flat stage says who is silenced and who is eliminated', async (
   talking(session({ agents: [{ ...sam, state: 'silenced' }, { ...riya, state: 'eliminated' }] }))
   await see('Tea?')
   await vi.waitFor(() => expect(signs()).toEqual(['silenced', 'eliminated']))
+})
+
+test('elm-01 elm-11 elm-12 elimination is off at first, and warns below 4 agents', async () => {
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  const sent = () => asked.filter((one) => one.what === 'POST /api/sessions').at(-1)!.body.settings.shots
+  const box = () => [...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Agents may fire at each other'))!
+  await fillIn()
+  expect(shown()).not.toContain('Each shot takes two speakers out')
+  expect(shown()).not.toContain('Rounds without shots')
+  expect(box().querySelector('input')!.checked).toBe(false)
+  box().querySelector('input')!.click()
+  flushSync()
+  expect(shown()).toContain('Each shot takes two speakers out')
+  expect(shown()).toContain('An agent whose model cannot use tools cannot fire.')
+  type('Most shots', '0')
+  press('Start')
+  await see('The number of shots must be a whole number above 0')
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('button.main')!.disabled).toBe(false))
+  type('Most shots', '1')
+  type('Rounds without shots', '3')
+  press('Add an agent')
+  press('Add an agent')
+  expect(shown()).not.toContain('Each shot takes two speakers out')
+  type('Name', 'Agent #')
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
+  expect(sent()).toEqual({ enabled: true, rounds_without_shots: 3, max_shots: 1 })
+})
+
+test('elm-08 sec-06 the chat says who fired at whom and why, and nobody writes to them any more', async () => {
+  const three = [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling'), person('a3', 'Tom', 'starlet')]
+  const { send, now } = talking(session({ agents: three }))
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['fire_at'] }))
+  await see('thinking…')
+  const to = document.querySelector<HTMLSelectElement>('form select')!
+  to.selectedIndex = 2 // Riya
+  to.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+  const out = [{ ...three[0], state: 'silenced' }, { ...three[1], state: 'eliminated' }, three[2]]
+  now({ agents: out, last_seq: 4 })
+  send(said(3, { agent: 'a1' }, 'Enough.'))
+  send(event(4, 'ShotFired', { shooter: 'a1', target: 'a2', reason: '<b>Too loud.</b>' }))
+  await see('Sam fired at Riya: “<b>Too loud.</b>”')
+  await see('Riya is out, and Sam only listens from now on.')
+  expect(document.querySelector('[role=log] b')).toBeNull()
+  await vi.waitFor(() => expect([...to.options].map((one) => one.textContent)).toEqual(['everyone', 'Tom']))
+  expect(to.selectedIndex).toBe(0)
+})
+
+test('elm-03 the chat says why a shot had no effect', async () => {
+  const { send } = talking()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['fire_at'] }))
+  const input = { target: 'Nobody', reason: 'Loud.' }
+  send(event(3, 'ToolCallRequested', { agent: 'a1', turn: 2, tool: 'fire_at', input, id: 'c', step: 0, said: '', too_late: false }))
+  send(event(4, 'ToolCallFinished', { agent: 'a1', call: 3, output: 'There is no agent with this name to remove.', failed: true, refused: true, sources: [] }))
+  await see('Sam uses “Fire at another agent”. Refused: There is no agent with this name to remove.')
 })
 
 test('ui-01 the chat can be made wider with the keyboard', async () => {

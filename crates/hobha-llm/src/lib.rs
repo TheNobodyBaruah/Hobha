@@ -149,6 +149,9 @@ pub enum StreamItem {
     SummaryDelta(String),
     /// Comes with every whole reply, also if the service did not count. Then its cost is `None`.
     Usage(Usage),
+    /// The model begins to ask for a tool. What it asks for comes later, as `ToolCall`, in the same order. So
+    /// it is known which words came before a call.
+    CallBegins,
     /// The whole call, after the text. Only in a complete reply to a request that allows calls.
     ToolCall(ToolCall),
     /// Comes before `Done` if the provider needs this reply back as it was. Save it, show it to nobody,

@@ -10,13 +10,14 @@ use hobha_context::{asking_size, result_size, room_for_result, shorten_result};
 use hobha_domain::{
     AgentId, DecidedBy, EventPayload, GrantMode, Seq, SessionStatus, Source, WhyNoTools,
 };
-use hobha_llm::{ToolCall, ToolSpec};
+use hobha_llm::{StopReason, ToolCall, ToolSpec};
 use hobha_tools::{Answer, Mode, Output, Question, Toolbox};
 use tokio::time::{Instant, sleep_until};
 
 use crate::Refused;
 use crate::actor::{Actor, Halt};
-use crate::turn::{Reply, Turn, Waited};
+use crate::shots::FIRE_AT;
+use crate::turn::{Reply, ReplyEnd, Turn, Waited};
 
 /// How long the user has to answer. After that it counts as a no (TOOL-02).
 const TIME_TO_ANSWER: Duration = Duration::from_secs(120);
@@ -42,16 +43,16 @@ enum Permission {
 
 impl Actor {
     /// The tools that this agent's model is told about in its next turn. Those that are denied are not among
-    /// them (TOOL-04), and neither are those that have no use yet.
+    /// them (TOOL-04), and neither are those that have no use yet. Firing comes last, if it is possible now.
     pub(crate) fn tools_of(&self, agent: AgentId) -> Vec<ToolSpec> {
-        let Some(toolbox) = self.room.toolboxes.get(&agent) else {
-            return Vec::new();
-        };
         if self.room.cannot_use_tools.contains(&agent) {
             return Vec::new();
         }
+        let toolbox = self.room.toolboxes.get(&agent);
         let allowed = toolbox
-            .all()
+            .into_iter()
+            .flat_map(Toolbox::all)
+            .filter(|tool| tool.name != FIRE_AT)
             .filter(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny)
             .filter(|tool| {
                 let (setup, events) = (&self.log.setup, &self.log.events);
@@ -63,6 +64,7 @@ impl Actor {
                 description: tool.description.clone(),
                 input: tool.input.clone(),
             })
+            .chain(self.action_of(agent))
             .collect()
     }
 
@@ -79,13 +81,59 @@ impl Actor {
         Ok(())
     }
 
-    /// Does what the model asked for, one call after the other. Says `false` if the turn was cut off.
+    /// Does what the model asked for, one call after the other. If the turn is over after that, it says how it
+    /// ended. A shot that is allowed ends it: what was asked for before it is still done, and nothing after it
+    /// (ELM-05).
     pub(crate) async fn use_tools(
         &mut self,
         turn: &mut Turn<'_>,
         reply: &mut Reply,
+    ) -> Result<Option<ReplyEnd>, Halt> {
+        let mut calls = std::mem::take(&mut reply.calls);
+        let Some(place) = self.first_shot(turn, &calls) else {
+            let done = self.use_these(turn, reply, calls).await?;
+            return Ok((!done).then_some(ReplyEnd::CutOff));
+        };
+        let mut from_shot = calls.split_off(place);
+        // What it said becomes its message, so it must not be saved with the calls before the shot.
+        let mut words = std::mem::take(&mut reply.text);
+        if let Some(end) = reply.before_calls.get(place) {
+            words.truncate(*end);
+        }
+        reply.data = None; // it belongs to a call that gets no answer
+        let done = calls.is_empty() || self.use_these(turn, reply, calls).await?;
+        reply.text = words;
+        if !done {
+            return Ok(Some(ReplyEnd::CutOff));
+        }
+        // Asked again, because the time may have run out meanwhile.
+        let end = match self.aim(turn.agent, &from_shot[0].input) {
+            Ok(shot) => {
+                from_shot.remove(0); // the event about the shot says all there is to say
+                reply.too_late = Some("This came after the shot, so it was not done.");
+                ReplyEnd::Fires(shot)
+            }
+            Err(why) if reply.text.trim().is_empty() => {
+                let events = self.calls_too_late(turn, from_shot, why, 0);
+                self.log.record_together(events).await?;
+                return Ok(None); // it is asked for its last words
+            }
+            Err(why) => {
+                reply.too_late = Some(why);
+                ReplyEnd::Finished(StopReason::Finished)
+            }
+        };
+        reply.calls = from_shot;
+        Ok(Some(end))
+    }
+
+    /// Says `false` if the turn was cut off.
+    async fn use_these(
+        &mut self,
+        turn: &mut Turn<'_>,
+        reply: &mut Reply,
+        calls: Vec<ToolCall>,
     ) -> Result<bool, Halt> {
-        let calls = std::mem::take(&mut reply.calls);
         let budget = self.room.budget(turn.agent);
         let data = reply.data.as_ref();
         turn.used += asking_size(budget, turn.used, &reply.text, &calls, data);
@@ -124,7 +172,8 @@ impl Actor {
     ) -> Result<Called, Halt> {
         let has_to_answer = self.has_to_answer(turn);
         turn.calls += 1;
-        if let Some(why) = why_not(turn, call, has_to_answer) {
+        let no_shot = self.why_no_shot(turn, call, has_to_answer);
+        if let Some(why) = no_shot.or_else(|| why_not(turn, call, has_to_answer)) {
             return Ok(Called::Refused(why));
         }
         let answer = self

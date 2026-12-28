@@ -7,11 +7,14 @@ import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { ProviderView } from './generated/ProviderView'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { Settings } from './generated/Settings'
+import type { ShotRules } from './generated/ShotRules'
 import type { TimeLimit } from './generated/TimeLimit'
 import type { ToolView } from './generated/ToolView'
 import { allGrants } from './tools'
 
 export const MOST_AGENTS = 10
+/** With fewer, a talk can be over after the first shot (ELM-12). */
+export const FEW_FOR_SHOTS = 4
 /** How many tokens an agent may read in one turn (CTX-04). */
 export const LEAST_READ = 2_000
 export const MOST_READ = 1_000_000
@@ -99,10 +102,13 @@ export interface Draft extends Limits {
   takesPart: boolean
   floor: FloorPolicy
   thinkingOffAll: boolean
+  /** Elimination (ELM-01, ELM-11). The numbers count only when it is on. */
+  shots: { on: boolean; rounds: number | null; most: number | null }
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
   saved: { id: string; request: string } | null
 }
 
+const ROUNDS_WITHOUT_SHOTS = 2
 let forms = 0
 
 export function newDraft(): Draft {
@@ -116,6 +122,7 @@ export function newDraft(): Draft {
     takesPart: false,
     floor: template.floor,
     thinkingOffAll: false,
+    shots: { on: false, rounds: ROUNDS_WITHOUT_SHOTS, most: null },
     limit: 'none',
     minutes: 60,
     clock: '',
@@ -193,10 +200,11 @@ type LimitSettings = Pick<
   'time_limit' | 'turn_limit' | 'cost_limit_micros' | 'last_speaker_seconds' | 'waiting_counts'
 >
 
+const whole = (value: number | null, least: number) =>
+  value !== null && Number.isInteger(value) && value >= least && value <= 1_000_000
+
 /** What to send to Hobha, or what is wrong. */
 export function toLimits(limits: Limits, now: Date): LimitSettings | string {
-  const whole = (value: number | null, least: number) =>
-    value !== null && Number.isInteger(value) && value >= least && value <= 1_000_000
   let time_limit: TimeLimit | null = null
   if (limits.limit === 'minutes') {
     const minutes = limits.minutes ?? 0
@@ -224,6 +232,15 @@ export function toLimits(limits: Limits, now: Date): LimitSettings | string {
     last_speaker_seconds: limits.lastSpeakerSeconds!,
     waiting_counts: limits.waitingCounts,
   }
+}
+
+function toShots({ on, rounds, most }: Draft['shots']): ShotRules | string {
+  if (!on) return { enabled: false, rounds_without_shots: ROUNDS_WITHOUT_SHOTS, max_shots: null }
+  if (!whole(rounds, 0)) return 'The rounds without shots must be a whole number, or 0.'
+  if (most !== null && !whole(most, 1)) {
+    return 'The number of shots must be a whole number above 0. Leave it empty for no limit.'
+  }
+  return { enabled: true, rounds_without_shots: rounds!, max_shots: most }
 }
 
 /** The other way round: the form for a conversation that runs. */
@@ -259,6 +276,8 @@ export function toRequest(draft: Draft, now: Date, tools: ToolView[] = []): NewS
   if (draft.files.some((file) => file.problem)) return 'One of your files cannot be used. Remove it first.'
   const limits = toLimits(draft, now)
   if (typeof limits === 'string') return limits
+  const shots = toShots(draft.shots)
+  if (typeof shots === 'string') return shots
   return {
     topic: draft.topic,
     terms: draft.terms,
@@ -267,6 +286,7 @@ export function toRequest(draft: Draft, now: Date, tools: ToolView[] = []): NewS
       user_takes_part: draft.takesPart,
       floor_policy: draft.floor,
       thinking_off_all: draft.thinkingOffAll,
+      shots,
       ...limits,
     },
     agents: draft.agents.map(({ form: _, grants, ...agent }) => ({

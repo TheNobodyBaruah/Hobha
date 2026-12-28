@@ -321,10 +321,10 @@ export class Talk {
     if (count > shown.events) {
       for (const event of this.#events.slice(shown.events, count)) this.#happened(event)
       shown.events = count
-      const { status, turns, takesPart } = moment(this.#events, count, atTheEnd.settings.user_takes_part)
+      const { status, turns, takesPart, out } = moment(this.#events, count, atTheEnd.settings.user_takes_part)
       const settings = { ...atTheEnd.settings, user_takes_part: takesPart }
-      // From Phase 6 on, agents can be out of the talk at the end, but not from the beginning.
-      const agents = atTheEnd.agents.map((agent) => ({ ...agent, state: 'active' as const }))
+      // Agents can be out of the talk at the end, but not from the beginning.
+      const agents = atTheEnd.agents.map((agent) => ({ ...agent, state: out[agent.id] ?? 'active' }))
       this.session = { ...atTheEnd, status, turns, settings, agents }
     }
     if (this.turn) this.turn.text = saidBy(line.speeches.get(this.turn.seq), position)
@@ -568,6 +568,16 @@ export class Talk {
       case 'MessagesLeftOut': {
         const { agent, why } = event.payload
         note(`${this.name({ agent })} goes on without the oldest messages, because there is no summary: ${why}`)
+        return
+      }
+      case 'ShotFired': {
+        const { shooter, target, reason } = event.payload
+        const [who, whom] = [this.name({ agent: shooter }), this.name({ agent: target })]
+        note(`${who} fired at ${whom}: “${reason}” ${whom} is out, and ${who} only listens from now on.`)
+        // Neither of them can speak any more.
+        const isOut = (agent: AgentId | null) => agent === shooter || agent === target
+        this.laterPicks = this.laterPicks.filter((agent) => !isOut(agent))
+        if (isOut(this.to)) this.to = null
         return
       }
       case 'SpeakerPicked':

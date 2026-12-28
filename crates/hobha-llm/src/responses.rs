@@ -94,8 +94,12 @@ impl Reader for Reply {
                 StreamItem::SummaryDelta("\n\n".into())
             }
             "response.output_item.done" => {
+                let is_call = event["item"]["type"] == "function_call";
                 self.output.push(event["item"].clone());
-                return Ok(Vec::new());
+                return Ok(is_call
+                    .then_some(StreamItem::CallBegins)
+                    .into_iter()
+                    .collect());
             }
             "response.completed" => {
                 finish(&event["response"], StopReason::Finished, end);

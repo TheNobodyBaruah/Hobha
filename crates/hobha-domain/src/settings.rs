@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Event, EventPayload, Role};
+use crate::{Event, EventPayload, Role, ShotRules};
 
 /// CONV-04.
 pub const MAX_AGENTS: usize = 10;
@@ -26,6 +26,8 @@ pub struct Settings {
     pub waiting_counts: bool,
     /// No agent thinks, or only as little as its model can. Each keeps its own setting for later (THK-05).
     pub thinking_off_all: bool,
+    /// May agents remove each other? It is chosen before the start and stays (ELM-01).
+    pub shots: ShotRules,
 }
 
 /// How much an agent's model should think before it answers (THK-05).
@@ -64,6 +66,7 @@ impl Default for Settings {
             floor_policy: FloorPolicy::RoundRobin,
             waiting_counts: true,
             thinking_off_all: false,
+            shots: ShotRules::default(),
         }
     }
 }
@@ -177,7 +180,9 @@ pub fn check_setup(roles: &[Role], settings: &Settings) -> Result<(), SetupRefus
         return Err(SetupRefused::NotEnoughSpeakers);
     }
     let no_time = settings.time_limit == Some(TimeLimit::RunningSeconds(0));
-    if no_time || settings.turn_limit == Some(0) || settings.cost_limit_micros == Some(0) {
+    let no_shots = settings.shots.max_shots == Some(0);
+    let no_turns = settings.turn_limit == Some(0);
+    if no_time || no_turns || no_shots || settings.cost_limit_micros == Some(0) {
         return Err(SetupRefused::LimitIsZero);
     }
     Ok(())

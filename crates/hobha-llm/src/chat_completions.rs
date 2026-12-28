@@ -138,8 +138,8 @@ impl Reply {
     }
 
     /// Adds a piece to the call that it belongs to. Some services leave out the number or the id, and some give
-    /// all calls the same number.
-    fn add_to_call(&mut self, piece: &Value) {
+    /// all calls the same number. Says whether a new call has begun.
+    fn add_to_call(&mut self, piece: &Value) -> bool {
         let index = piece["index"].as_u64();
         let id = piece["id"].as_str().unwrap_or_default();
         let name = piece["function"]["name"].as_str().unwrap_or_default();
@@ -172,6 +172,7 @@ impl Reply {
             Value::String(more) => call.arguments.push_str(more),
             whole => call.arguments = whole.to_string(), // it should be text, but not every service knows
         }
+        known.is_none()
     }
 }
 
@@ -276,7 +277,9 @@ impl Reader for Reply {
             }
             self.details.extend(details);
             for piece in delta.tool_calls.unwrap_or_default() {
-                self.add_to_call(&piece);
+                if self.add_to_call(&piece) {
+                    items.push(StreamItem::CallBegins);
+                }
             }
             if let Some(reason) = choice.finish_reason {
                 end.stopped = Some(match reason.as_str() {

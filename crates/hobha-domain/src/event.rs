@@ -85,6 +85,8 @@ pub enum CancelReason {
     Stopped,
     /// The app closed or crashed. The agent gets its turn again.
     Interrupted,
+    /// The agent fired without a word (ELM-04). The shot comes next.
+    Fired,
     /// The model did not answer. The text is shown to the user (RUN-10).
     Failed(String),
 }

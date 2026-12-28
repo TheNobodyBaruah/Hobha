@@ -51,6 +51,8 @@ pub struct MockReply {
     /// The thought is only a summary, as with some real providers.
     pub summary: bool,
     pub text: String,
+    /// What it says after it has asked for its tools.
+    pub text_after: String,
     /// What the model needs back with this reply.
     pub reasoning: Option<Value>,
     /// The tools it asks for, whether it may or not.
@@ -146,7 +148,8 @@ impl ChatProvider for MockProvider {
             let input: usize = request.messages.iter().map(|m| words(&m.whole()).len()).sum();
             let reply = mock.next_reply(request);
             let (thoughts, texts) = (words(&reply.thought), words(&reply.text));
-            let output = thoughts.len() + texts.len();
+            let texts_after = words(&reply.text_after);
+            let output = thoughts.len() + texts.len() + texts_after.len();
             for word in thoughts {
                 pause(reply.word_time).await;
                 yield Ok(if reply.summary {
@@ -156,6 +159,13 @@ impl ChatProvider for MockProvider {
                 });
             }
             for word in texts {
+                pause(reply.word_time).await;
+                yield Ok(StreamItem::TextDelta(word));
+            }
+            for _ in &reply.calls {
+                yield Ok(StreamItem::CallBegins);
+            }
+            for word in texts_after {
                 pause(reply.word_time).await;
                 yield Ok(StreamItem::TextDelta(word));
             }

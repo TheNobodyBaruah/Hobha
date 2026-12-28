@@ -16,6 +16,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use crate::Live;
 use crate::actor::{Actor, Halt, Next, message};
 use crate::attempts::{TurnItem, attempts};
+use crate::shots::Shot;
 
 /// How often a model may use tools in one turn (TOOL-09).
 const MOST_CALLS: u32 = 8;
@@ -52,12 +53,14 @@ pub(crate) struct Reply {
     /// What the model needs back with this reply (THK-04).
     pub data: Option<Value>,
     pub calls: Vec<ToolCall>,
-    /// The agent had to answer, for this reason, and its model asked for the `calls` all the same.
-    too_late: Option<&'static str>,
+    /// For each call, how long `text` was when the model began it.
+    pub before_calls: Vec<usize>,
+    /// Nothing is done about the `calls`, for this reason.
+    pub too_late: Option<&'static str>,
     usage: Vec<Usage>,
 }
 
-enum ReplyEnd {
+pub(crate) enum ReplyEnd {
     Finished(StopReason),
     /// It waits for its tools.
     UsesTools,
@@ -68,6 +71,8 @@ enum ReplyEnd {
     NoTools(String),
     /// By Stop, or because the time was up.
     CutOff,
+    /// The agent removes another one, and says nothing more (ELM-04).
+    Fires(Shot),
 }
 
 /// What came of waiting for something during a turn.
@@ -108,8 +113,8 @@ impl Actor {
             let (mut reply, end) = self.ask_model(&turn).await?;
             match end {
                 ReplyEnd::UsesTools => {
-                    if !self.use_tools(&mut turn, &mut reply).await? {
-                        break (Reply::default(), ReplyEnd::CutOff);
+                    if let Some(end) = self.use_tools(&mut turn, &mut reply).await? {
+                        break (reply, end);
                     }
                 }
                 // The service counts more than Hobha does. With half of it, it should fit (CTX-04).
@@ -139,6 +144,12 @@ impl Actor {
         }
         self.save_reply(&turn, reply, end).await?;
         for payload in std::mem::take(&mut self.meanwhile) {
+            // It could speak when the user picked it, but this turn may have removed it.
+            if let EventPayload::SpeakerPicked { agent } = payload
+                && self.check_can_speak(agent).is_err()
+            {
+                continue;
+            }
             self.log.record(payload).await?;
         }
         Ok(())
@@ -240,6 +251,7 @@ impl Actor {
                 self.log.send(Live::Thought { agent, turn, text });
             }
             TurnItem::Data(data) => reply.data = Some(data),
+            TurnItem::CallBegins => reply.before_calls.push(reply.text.len()),
             TurnItem::Call(call) => reply.calls.push(call),
             TurnItem::Usage(usage) => reply.usage.push(usage),
             TurnItem::Retrying {
@@ -252,6 +264,7 @@ impl Actor {
                 reply.is_summary = false;
                 reply.data = None;
                 reply.calls.clear();
+                reply.before_calls.clear();
                 self.log.send(Live::Retrying {
                     agent,
                     turn,
@@ -267,7 +280,9 @@ impl Actor {
         }
     }
 
-    /// The message, or the reason why there is none, comes last, because it closes the turn.
+    /// The message, or the reason why there is none, comes last, because it closes the turn. Only a shot comes
+    /// after it, so that everybody who heard the agent until then also hears its last words. All of it is saved
+    /// together, so there is never half a shot (ELM-04).
     async fn save_reply(
         &mut self,
         turn: &Turn<'_>,
@@ -292,6 +307,7 @@ impl Actor {
             reason: Some(reason),
         };
         let cut_off = !matches!(end, ReplyEnd::Finished(StopReason::Finished));
+        let mut shot = None;
         events.push(match end {
             ReplyEnd::Failed(why) | ReplyEnd::TooLong(why) | ReplyEnd::NoTools(why) => {
                 cancelled(CancelReason::Failed(why))
@@ -299,10 +315,23 @@ impl Actor {
             ReplyEnd::CutOff | ReplyEnd::UsesTools if nothing_said => {
                 cancelled(CancelReason::Stopped)
             }
+            ReplyEnd::Fires(allowed) => {
+                shot = Some(EventPayload::ShotFired {
+                    shooter: agent,
+                    target: allowed.target,
+                    reason: allowed.reason,
+                });
+                if nothing_said {
+                    cancelled(CancelReason::Fired)
+                } else {
+                    message(Author::Agent(agent), reply.text, None, false, sources)
+                }
+            }
             ReplyEnd::CutOff | ReplyEnd::UsesTools | ReplyEnd::Finished(_) => {
                 message(Author::Agent(agent), reply.text, None, cut_off, sources)
             }
         });
+        events.extend(shot);
         Ok(self.log.record_together(events).await?)
     }
 

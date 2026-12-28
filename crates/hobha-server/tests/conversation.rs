@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use futures::future::join_all;
 use hobha_domain::*;
-use hobha_llm::ProviderError;
+use hobha_llm::{ProviderError, ToolCall};
 use hobha_server::*;
 use hobha_store::{EventStore, PgStore};
 use hobha_testkit::{MemoryStore, MockReply, TestClock, with_database};
@@ -247,6 +247,65 @@ async fn agt_05_the_prompts_can_be_seen_before_the_start() {
     let refused = api.post("/api/prompt-preview", new).await;
     let refused = problem(refused, StatusCode::CONFLICT).await;
     assert_eq!(refused.reason, Reason::Setup(SetupRefused::NoTopic));
+}
+
+/// ELM-01, ELM-02 and ELM-11: the user's choice, what the agents are told about it, and a shot in the stream.
+#[tokio::test]
+async fn elm_01_elimination_is_chosen_during_the_setup() {
+    let call = ToolCall {
+        id: "call-1".into(),
+        name: "fire_at".into(),
+        input: json!({ "target": "Tom", "reason": "Too loud." }),
+    };
+    let fires = MockReply {
+        calls: vec![call],
+        ..MockReply::says("Enough.")
+    };
+    let (api, store) = Api::new(fires).await;
+    let mut new = new_session(&["Sam", "Riya", "Tom"]);
+    let told = async |new: &Value| -> String {
+        let answer = api.post("/api/prompt-preview", new.clone()).await;
+        let previews: Vec<PromptPreview> = answer.json().await.unwrap();
+        previews[0].prompt.clone()
+    };
+    assert!(!told(&new).await.contains("remove"));
+    new["settings"]["shots"] =
+        json!({ "enabled": true, "rounds_without_shots": 0, "max_shots": 1 });
+    assert!(told(&new).await.contains("You may remove one other agent"));
+    let mut wrong = new.clone();
+    wrong["settings"]["shots"]["max_shots"] = json!(0);
+    let refused = problem(api.post("/api/sessions", wrong).await, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::Setup(SetupRefused::LimitIsZero));
+
+    let new = api.create(new).await;
+    assert!(new.settings.shots.enabled);
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    let is_shot = |event: &Event| matches!(event.payload, EventPayload::ShotFired { .. });
+    let shot = loop {
+        let event = stream.event().await.expect("the shot should come");
+        if is_shot(&event) {
+            break event;
+        }
+    };
+    let expected = EventPayload::ShotFired {
+        shooter: new.agents[0].id,
+        target: new.agents[2].id,
+        reason: "Too loud.".into(),
+    };
+    assert_eq!(shot.payload, expected);
+    let states: Vec<AgentState> = api
+        .view(new.id)
+        .await
+        .agents
+        .iter()
+        .map(|a| a.state)
+        .collect();
+    use AgentState::{Active, Eliminated, Silenced};
+    assert_eq!(states, [Silenced, Active, Eliminated]);
+    let events = store.events(new.id).await.unwrap();
+    assert_eq!(events.iter().filter(|event| is_shot(event)).count(), 1);
+    api.done(&path(new.id, "/stop"), json!(null)).await;
 }
 
 /// So that a window that loads again finds the conversation that must have a Stop button.

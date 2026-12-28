@@ -2,6 +2,51 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: Elimination, the rule (M6.1)
+
+**The owner's decisions for Phase 6**
+
+- **The scene of a shot is silent in M6.2** and gets its sound with the mixer in M7.1.
+- **An eliminated agent may read the reason of the shot after "Let it read what happened next",** but not before. This
+  changed AFT-06.
+- **After a shot the next turn waits about 4 seconds,** so that the scene can be seen. Stop still works at once, and the
+  time counts. This comes with the scene in M6.2.
+- **An after-talk may be open while another conversation runs.** "Only one at a time" is about conversations (HIST-05).
+- **In an after-talk the agent still knows the files of its conversation,** although its tools are off.
+- **A model that cannot use tools cannot fire.** The setup says so, and Hobha does not search its text for a shot.
+- **There is no "ask me before each shot".** This changed ELM-11.
+
+**How a shot works (ELM-02 to ELM-06)**
+
+- **`fire_at` is offered like a tool but is none.** It needs no grant and is not in the grid. The rules are in
+  `hobha-domain`, and `hobha-tools` does not know it. No added tool can have its name.
+- **An agent gets it only while it could hit somebody:** after the first rounds, and until the maximum is reached. Its
+  prompt explains the rule from the beginning, but does not name the action, because small models would then call it
+  before they have it.
+- **What the model is told about it is always the same,** without a list of names or a count of shots. Otherwise the
+  beginning of each request would change (CTX-06), and earlier thinking would be refused (THK-04).
+- **What the agent said becomes its message, then comes the shot, and both are saved together.** So the target and the
+  others hear the last words. Without words the turn ends as `fired`, which is no failure.
+- **Tools that were asked for before the shot still run. Everything after the shot is dropped,** also text. For that the
+  four formats now say where in the text each call began (`CallBegins`).
+- **The shot is checked twice:** when the reply is complete, and again after the tools before it. The time may have run
+  out meanwhile.
+- **A shot without effect is answered like a refused tool,** with the reason. It counts towards the 8 calls of a turn.
+  Hobha does not ask again (ELM-13). If the rule is off, the answer is the same as for any name that does not exist.
+- **A small model fires without much reason.** Tried with `qwen3.5:4b`, four friendly agents, no thinking, and no other
+  tool. With 1 round without shots, two talks ended in the second round. With the default of 2, one talk had its first
+  shot in the third round and its second one six turns later. These are single trials. No maximum was tried, and no
+  large model.
+- **A reason is one line of at most 300 characters.** It stays in every prompt until the end, and in no summary.
+
+**Around it**
+
+- **The switch cannot be changed after the conversation was made.** It is part of the setup (ELM-01).
+- **Whether enough agents can speak is asked before each turn,** and not only after a shot. So it also ends a
+  conversation that was closed right after the shot. If it was paused, the user can still join the last agent.
+- **An agent that is out needs no provider.** A conversation can go on although its key was deleted.
+- **No migration:** the switch goes into the column `elimination`, which has been there since the beginning.
+
 ## 2026-12-27: Commands in a container (M5.6)
 
 **The owner's decisions**
