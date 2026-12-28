@@ -29,8 +29,10 @@
     reading: Reading | null
     /** Opens the private talk with one agent of a conversation that is over (AFT-01). */
     onaftertalk?: (agent: AgentId) => void
+    /** Opens the place where a private talk gets another model (AFT-07). */
+    onmodel: () => void
   }
-  let { talk, focus, onfocus, reading, onaftertalk }: Props = $props()
+  let { talk, focus, onfocus, reading, onaftertalk, onmodel }: Props = $props()
 
   let list = $state<HTMLElement>()
   const follow = new Follow()
@@ -190,6 +192,12 @@
       </div>
     {/if}
     {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
+    {#if talk.partner && talk.stuck}
+      <div class="row">
+        <span class="soft">Another model can go on with this talk. Choose one, and then write again.</span>
+        <button class="push" onclick={onmodel}>Choose another model…</button>
+      </div>
+    {/if}
     {#if talk.replay}
       <p class="soft">This is a replay. No model is asked, and nothing is changed.</p>
     {:else if session && talk.over}

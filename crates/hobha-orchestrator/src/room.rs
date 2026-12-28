@@ -14,12 +14,13 @@ use hobha_llm::{
     ChatProvider, ChatRequest, ProviderError, StopReason, StreamItem, Thinking, ToolSpec, Usage,
     Window,
 };
+use hobha_store::StoreError;
 use hobha_tools::{Mode, Toolbox};
 use tokio::time::{sleep, timeout};
 
 use crate::actor::{Actor, Halt};
 use crate::shots::FIRE_AT;
-use crate::{Connect, Live, Refused};
+use crate::{Connect, Live};
 
 /// A model on this computer may need a minute for a summary. After this the conversation goes on without one.
 const LONGEST_SUMMARY: Duration = Duration::from_secs(180);
@@ -100,7 +101,7 @@ struct Written {
 
 impl Actor {
     /// The user's choice, or the cheapest model that is in the conversation anyway.
-    pub async fn choose_writer(&mut self, connect: &dyn Connect) -> Result<(), Refused> {
+    pub async fn choose_writer(&mut self, connect: &dyn Connect) -> Result<(), StoreError> {
         let agents = &self.log.setup.agents;
         let chosen = self.log.app_settings().await?.summary_model;
         self.room.writer = None;

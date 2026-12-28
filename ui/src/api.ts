@@ -15,6 +15,7 @@ import type { LinkRequest } from './generated/LinkRequest'
 import type { McpServerRequest } from './generated/McpServerRequest'
 import type { McpServerView } from './generated/McpServerView'
 import type { McpToolsRequest } from './generated/McpToolsRequest'
+import type { ModelChoice } from './generated/ModelChoice'
 import type { NewSessionRequest } from './generated/NewSessionRequest'
 import type { Problem } from './generated/Problem'
 import type { PromptPreview } from './generated/PromptPreview'
@@ -133,6 +134,9 @@ export class Api {
   /** The private talk with one agent of an ended conversation. There is one with each agent (AFT-01). */
   aftertalk = (id: string, agent: AgentId): Promise<SessionView> =>
     this.#ask('POST', `/api/sessions/${id}/aftertalks`, { agent } satisfies AftertalkRequest)
+  /** From its next answer on, another model answers in this after-talk (AFT-07). */
+  chooseModel = (id: string, chosen: ModelChoice): Promise<void> =>
+    this.#ask('PUT', `/api/sessions/${id}/model`, chosen)
   /** The agent of an after-talk may read what happened after it was shot (AFT-06). */
   readOn = (id: string): Promise<void> => this.#ask('POST', `/api/sessions/${id}/read-on`)
   /** Newest first, one page at a time. */

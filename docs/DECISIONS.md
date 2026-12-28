@@ -2,6 +2,41 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: After-talks in the library (M6.4)
+
+**What the owner decided**
+
+- **The search of the library also looks in private talks (HIST-02).** The message is shown under its conversation, with
+  the agent's name, and opens there. Other agents still never see it (AFT-04).
+- **The export of a conversation does not contain its private talks (HIST-07),** because the file may be given to
+  somebody. Each private talk has its own Export button, and "Private talk with" stands in the name of its file.
+- **The model of a private talk can be changed at any time (AFT-07),** and not only if the old one is gone. When an answer
+  fails, the page offers it.
+
+**Another model (AFT-07)**
+
+- **It is an event of the after-talk** (`ModelChanged`), so it needs no migration. The conversation, the saved agent and
+  the other after-talks keep their model. In a conversation this event is refused.
+- **Hobha connects to the new model first.** If that is not possible, nothing is saved. Whether the service knows a model
+  of that name is only seen at the next answer, because a change asks no model and so costs nothing.
+- **After a failed answer the user writes again,** and the page says so. The new model then reads both messages.
+- **A change during an answer counts from the next one,** so that the cost of this answer is booked to the model that gave
+  it. If the user changes it several times during one answer, only the last choice is saved. The page shows the one that
+  waits, and it can be taken back.
+- **The new model gets the words, and not the earlier tool calls of this after-talk or hidden data.** Hidden data may only
+  go back to the model that it came from (THK-04), and a service can refuse the numbers of another one's calls.
+- **All that was known about the last model is forgotten:** how much it reads, and whether it can use tools. A summary that
+  is being written at that moment is dropped, and begins anew if the new model needs one.
+
+**The library (AFT-05, HIST-08)**
+
+- **It lists only private talks in which something was said.** Opening one without writing leaves nothing in the list.
+- **One query reads the private talks of a whole page,** so that a long library does not get slower with each of them.
+- **A private talk opens with its conversation behind it,** where "Back to the conversation" leads.
+- **While one is deleted, its conversation is locked,** so that it cannot be opened again at the same moment.
+
+**New address:** `PUT /api/sessions/{id}/model` with `provider` and `model`. It needs the token like all others (SEC-02).
+
 ## 2026-12-28: A container that stayed (TOOL-06)
 
 - **Hobha asks again if Docker does not delete a container,** every second, for at most the 150 seconds after which the
@@ -41,7 +76,7 @@ Newest first. Each entry says what was decided and why.
 - **`recall` searches the conversation and the after-talk,** and only what the agent may know at that moment.
 - **Deleting a conversation deletes its after-talks and their files,** also if one is open. If one folder cannot be deleted,
   nothing is.
-- **The library does not show after-talks before M6.4.** Until then they are reached through their conversation.
+- **The library shows them since M6.4.** Before that they were reached only through their conversation.
 
 **New addresses:** `POST /api/sessions/{id}/aftertalks` opens the after-talk with an agent, and
 `POST /api/sessions/{id}/read-on` lets it read the rest. Both need the token like all others (SEC-02).

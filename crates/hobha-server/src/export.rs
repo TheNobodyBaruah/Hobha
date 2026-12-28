@@ -1,7 +1,9 @@
 //! A whole conversation as one file (HIST-07).
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use hobha_domain::{Author, CancelReason, Event, EventPayload, SessionId, Source, Visibility};
+use hobha_domain::{
+    Author, CancelReason, Event, EventPayload, SessionId, SessionKind, Source, Visibility,
+};
 use hobha_store::StoreError;
 use serde::Serialize;
 use uuid::Uuid;
@@ -81,13 +83,19 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
         }
     }
 
-    let used = |id: &Uuid| {
-        let mut agents = conversation.agents.iter();
-        agents.any(|agent| agent.provider == Some(*id))
-    };
+    // Also those that answered in an after-talk only for a while (AFT-07).
+    let chosen = events.iter().filter_map(|event| match event.payload {
+        EventPayload::ModelChanged { provider, .. } => Some(provider),
+        _ => None,
+    });
+    let agents = conversation.agents.iter();
+    let used: Vec<Uuid> = agents
+        .filter_map(|agent| agent.provider)
+        .chain(chosen)
+        .collect();
     let mut services = Vec::new();
     for provider in rooms.saved.providers().await? {
-        if used(&provider.id) {
+        if used.contains(&provider.id) {
             services.push(Service {
                 id: provider.id,
                 name: provider.label,
@@ -108,7 +116,7 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
     let json = serde_json::to_string_pretty(&file).map_err(StoreError::Damaged)?;
     Ok(Exported {
         file_name: file_name(
-            &file.conversation.topic,
+            &title(&file.conversation),
             // The day it was where the user is.
             file.conversation
                 .created_at
@@ -117,6 +125,16 @@ pub async fn export(rooms: &Rooms, id: SessionId) -> Result<Exported, Problem> {
         ),
         json,
     })
+}
+
+/// A private talk has the topic of its conversation, and their files must not have the same name.
+fn title(conversation: &SessionView) -> String {
+    match (&conversation.kind, conversation.agents.first()) {
+        (SessionKind::Aftertalk, Some(agent)) => {
+            format!("Private talk with {}, {}", agent.name, conversation.topic)
+        }
+        _ => conversation.topic.clone(),
+    }
 }
 
 fn totals(events: &[Event]) -> Totals {

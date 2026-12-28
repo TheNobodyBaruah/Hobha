@@ -54,6 +54,7 @@ on_both_stores! {
     hist_08_delete_takes_everything_and_never_a_running_one
     aft_01_an_aftertalk_says_whose_it_is
     aft_01_an_aftertalk_needs_an_agent_of_its_conversation
+    aft_05_hist_02_private_talks_are_listed_and_found
     hist_05_aftertalks_run_beside_a_conversation
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
@@ -610,12 +611,99 @@ async fn aft_01_an_aftertalk_says_whose_it_is(store: Store) {
     // They belong to their conversations, and are not listed beside them.
     let listed = store.find(&Search::first(9)).await.unwrap();
     assert_eq!(listed.len(), 2);
-    add(&*store, talks[0].id, message(Author::User, "Pancakes"))
+}
+
+async fn aft_05_hist_02_private_talks_are_listed_and_found(store: Store) {
+    let (parent, other) = (draft(3), draft(2));
+    store.create(&parent).await.unwrap();
+    store.create(&other).await.unwrap();
+    let silent = aftertalk(&parent, 0);
+    let talks = [
+        aftertalk(&parent, 1),
+        aftertalk(&parent, 2),
+        aftertalk(&other, 0),
+    ];
+    for talk in talks.iter().chain([&silent]) {
+        store.create(talk).await.unwrap();
+    }
+    let me = Author::Agent(talks[0].agents[0].id);
+    add(
+        &*store,
+        talks[0].id,
+        message(Author::User, "Do you like 50% off?"),
+    )
+    .await
+    .unwrap();
+    add(&*store, talks[0].id, message(me, "Pancakes, honestly."))
         .await
         .unwrap();
-    let mut search = Search::first(9);
-    search.words = vec!["pancakes".into()];
-    assert_eq!(store.find(&search).await.unwrap().len(), 0);
+    add(&*store, talks[0].id, message(Author::User, "Pancakes?"))
+        .await
+        .unwrap();
+    add(&*store, talks[1].id, message(Author::User, "Waffles"))
+        .await
+        .unwrap();
+    add(&*store, talks[2].id, message(Author::User, "Pancakes"))
+        .await
+        .unwrap();
+    // Not something that was said.
+    add(&*store, talks[1].id, EventPayload::ToldTheRest {})
+        .await
+        .unwrap();
+
+    // Those with the newest message first, and none in which nobody has said anything.
+    let listed = store.private_talks(&[parent.id], &[]).await.unwrap();
+    let short: Vec<_> = listed
+        .iter()
+        .map(|talk| (talk.id, talk.messages, talk.last_at, talk.parent))
+        .collect();
+    let expected = [(0, 3, 4), (1, 1, 2)].map(|(n, messages, at): (usize, u32, i64)| {
+        (talks[n].id, messages, time(at), talks[n].parent.unwrap())
+    });
+    assert_eq!(short, expected);
+    assert!(listed.iter().all(|talk| talk.found.is_none()));
+    let both = store
+        .private_talks(&[parent.id, other.id], &[])
+        .await
+        .unwrap();
+    assert_eq!(both.len(), 3);
+    assert_eq!(store.private_talks(&[], &[]).await.unwrap(), []);
+
+    // The search finds the conversation, and says in which talk the words are.
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<String>>();
+    let search = |text: &str| Search {
+        words: words(text),
+        ..Search::first(9)
+    };
+    let found = store.find(&search("PANCAKES honest")).await.unwrap();
+    assert_eq!(
+        found,
+        [Found {
+            id: parent.id,
+            message: None
+        }]
+    );
+    let talk = &store
+        .private_talks(&[parent.id], &words("PANCAKES honest"))
+        .await
+        .unwrap()[0];
+    let hit = talk.found.as_ref().unwrap();
+    assert_eq!((hit.session, hit.seq), (talks[0].id, Seq(3)));
+    assert_eq!(hit.payload, message(me, "Pancakes, honestly."));
+    assert_eq!(store.find(&search("pancakes")).await.unwrap().len(), 2);
+    // All the words in one message, and `%` is a letter like any other.
+    assert_eq!(store.find(&search("pancakes waffles")).await.unwrap(), []);
+    assert_eq!(store.find(&search("50% off")).await.unwrap().len(), 1);
+    assert_eq!(store.find(&search("5%off")).await.unwrap(), []);
+
+    // One alone can go, also with its words.
+    store.delete(talks[0].id).await.unwrap();
+    assert_eq!(store.find(&search("honestly")).await.unwrap(), []);
+    assert_eq!(
+        store.private_talks(&[parent.id], &[]).await.unwrap().len(),
+        1
+    );
+    assert!(store.session(parent.id).await.is_ok());
 }
 
 async fn aft_01_an_aftertalk_needs_an_agent_of_its_conversation(store: Store) {

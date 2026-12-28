@@ -400,3 +400,55 @@ fn aft_05_earlier_steps_with_tools_are_not_sent_again() {
     assert!(prompt.iter().all(|message| message.results.is_empty()));
     knows(&talk.all_text(ME), "It is hot.");
 }
+
+/// AFT-07, THK-04. A search and an answer, with what the model needs back.
+fn looks_up(talk: &mut Table, id: &str, found: &str) {
+    talk.starts(ME);
+    let turn = talk.session.last_seq;
+    talk.add(EventPayload::ToolCallRequested {
+        agent: ME,
+        turn,
+        tool: "web_search".into(),
+        input: json!({ "query": "tea" }),
+        id: id.into(),
+        step: 0,
+        said: String::new(),
+        too_late: false,
+    });
+    let call = talk.session.last_seq;
+    talk.add(EventPayload::ToolCallFinished {
+        agent: ME,
+        call,
+        output: found.into(),
+        failed: false,
+        refused: false,
+        sources: Vec::new(),
+    });
+    talk.thinks(ME, Thought::ProviderData(json!({ "signature": id })));
+    talk.says(Author::Agent(ME), None, &format!("I read: {found}"));
+}
+
+#[test]
+fn aft_07_another_model_gets_the_words_but_not_the_data_of_the_last_one() {
+    let mut talk = asked(talk_with(RIYA, conversation()));
+    talk.tools = vec![tool("web_search")];
+    looks_up(&mut talk, "first-id", "Tea is hot.");
+    let before = format!("{:?}", talk.prompt(ME));
+    knows(&before, "first-id");
+    talk.add(EventPayload::ModelChanged {
+        agent: ME,
+        provider: Uuid::from_u128(7),
+        model: "other".into(),
+    });
+    let now = format!("{:?}", talk.prompt(ME));
+    knows(&now, "I read: Tea is hot.");
+    assert!(!now.contains("first-id"), "{now}");
+
+    // What the new one does is its own again.
+    talk.says(Author::User, None, "Once more, please.");
+    looks_up(&mut talk, "second-id", "Tea is green.");
+    talk.says(Author::User, None, "Thank you.");
+    let later = format!("{:?}", talk.prompt(ME));
+    knows(&later, "second-id");
+    assert!(!later.contains("first-id"), "{later}");
+}

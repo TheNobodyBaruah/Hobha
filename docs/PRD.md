@@ -224,7 +224,7 @@ Active → Silenced and Active → Eliminated are the only changes, and both are
 
 ### 5.3 Core events
 
-`SessionCreated`, `SessionStarted`, `SessionPaused`, `SessionResumed`, `SessionEnding`, `SessionEnded`, `TurnStarted`, `TurnCancelled`, `MessageCommitted`, `ThoughtRecorded`, `ToolCallRequested`, `ToolApprovalDecided`, `ToolCallFinished`, `SummaryCreated`, `MessagesLeftOut`, `UsageRecorded`, `ShotFired`, `TimeWarning`, `SettingChanged`, `SpeakerPicked`.
+`SessionCreated`, `SessionStarted`, `SessionPaused`, `SessionResumed`, `SessionEnding`, `SessionEnded`, `TurnStarted`, `TurnCancelled`, `MessageCommitted`, `ThoughtRecorded`, `ToolCallRequested`, `ToolApprovalDecided`, `ToolCallFinished`, `SummaryCreated`, `MessagesLeftOut`, `UsageRecorded`, `ShotFired`, `TimeWarning`, `SettingChanged`, `SpeakerPicked`, `ToldTheRest`, `ModelChanged`.
 
 Each event has a session id, a sequence number with no gaps, a time, a payload and a visibility:
 
@@ -369,13 +369,13 @@ What each provider allows (check again when building the adapter):
 ### 7.7 History
 
 - HIST-01 (P0) Every conversation is saved as it happens, with no save button.
-- HIST-02 (P0) The Library lists conversations with topic, date, participants, length and state. It can be searched by topic and by message text.
+- HIST-02 (P0) The Library lists conversations with topic, date, participants, length and state. It can be searched by topic and by message text. Each conversation lists its after-talks. The search also looks in them, and shows the message under their conversation (owner's decision).
 - HIST-03 (P0) An ended conversation opens **read-only** with its full chat, thoughts, tool activity, documents, cost and recordings.
 - HIST-04 (P0) An old conversation can be read while another is running, without disturbing it.
 - HIST-05 (P0) Only one conversation can be running in v1.0. Others can be paused. An after-talk does not count, so it can be open while a conversation runs.
 - HIST-06 (P1) **Replay** plays an ended conversation on the stage and in the chat from its events, with speed control, jumping to any place, and no model calls. Waits longer than 60 seconds are cut to 60 (owner's decision).
-- HIST-07 (P1) Export as JSON, with the agents' thoughts and instructions. Keys, the addresses of services and hidden data from providers are never in the file. The user chooses the place in the system's own window.
-- HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. That includes the files that its agents wrote, and the question says how many there are. Recordings on disk are kept unless the user ticks a box.
+- HIST-07 (P1) Export as JSON, with the agents' thoughts and instructions. Keys, the addresses of services and hidden data from providers are never in the file. The user chooses the place in the system's own window. The after-talks are not in the file, because it may be given to somebody. Each has an export of its own (owner's decision).
+- HIST-08 (P0) Delete removes the conversation and everything belonging to it after a confirmation. That includes the files that its agents wrote, and its after-talks. The question says how many there are of both. An after-talk can also be deleted alone. Recordings on disk are kept unless the user ticks a box.
 
 ### 7.8 The 3D stage
 
@@ -459,7 +459,7 @@ An optional rule for a conversation. The weapon is a chunky, rounded, toy-like *
 - AFT-04 (P0) What is said in one after-talk is not visible to other agents, and nothing is added to the original conversation.
 - AFT-05 (P0) After-talks are saved, listed under their conversation, and can be continued later. Tools are off unless the user turns them on. The agent still knows the files of its conversation.
 - AFT-06 (P0) For an eliminated agent, a button "Let it read what happened next" gives it the rest of the thread, and also the reason of the shot. Until then it does not know the reason (ELM-04).
-- AFT-07 (P0) If the agent's model is no longer available, the user can pick another. The app says that the replies come from a different model.
+- AFT-07 (P0) The user can pick another model for an after-talk at any time, and it is offered when the agent's model cannot answer (owner's decision). It counts from the next answer on, and only in this after-talk. The app says that the replies come from a different model.
 - AFT-08 (P1) On the stage, an eliminated creature appears recovered in its after-talk, with its normal faces.
 
 ### 7.11 Voices
@@ -818,6 +818,8 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
 | `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
+| `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
+| `PUT /api/sessions/{id}/model` | Another model for an after-talk |
 | `POST /api/recordings/start` · `/stop` | Recording |
 | `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |
 

@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
+use uuid::Uuid;
 
 use crate::{AgentId, GrantMode, Role, Seq, SessionId, SessionKind, Setting};
 
@@ -264,6 +265,13 @@ pub enum EventPayload {
     SpeakerPicked {
         agent: AgentId,
     },
+    /// In an after-talk: from here on another model answers for the agent (AFT-07). The conversation before it and
+    /// the saved agent keep theirs.
+    ModelChanged {
+        agent: AgentId,
+        provider: Uuid,
+        model: String,
+    },
     /// In an after-talk with an agent that was shot: from here on it also knows the reason, and what was said
     /// after that (AFT-06).
     ToldTheRest {},
@@ -311,6 +319,7 @@ impl EventPayload {
             | E::MessagesLeftOut { .. }
             | E::UsageRecorded { .. }
             | E::SpeakerPicked { .. }
+            | E::ModelChanged { .. }
             | E::ToldTheRest {}
             | E::SettingChanged(_) => Visibility::UserOnly,
         }
@@ -329,6 +338,7 @@ impl EventPayload {
             | E::ToolApprovalDecided { agent, .. }
             | E::ToolCallFinished { agent, .. }
             | E::GrantChanged { agent, .. }
+            | E::ModelChanged { agent, .. }
             | E::ToolsLeftOut { agent, .. }
             | E::MessagesLeftOut { agent, .. }
             | E::SpeakerPicked { agent }

@@ -187,7 +187,14 @@ impl Rooms {
     /// Deletes a conversation that is not running, with its after-talks (HIST-08). Whoever watches one of them sees
     /// the end of the stream.
     pub async fn delete(&self, id: SessionId) -> Result<(), Problem> {
-        self.store.session(id).await?; // so that no room is made for an unknown one
+        let parent = self.store.setup(id).await?.parent; // so that no room is made for an unknown one
+        // An after-talk must not be opened again while it is being deleted. A conversation is always locked before its
+        // after-talks, so two requests can never wait for each other.
+        let conversation = parent.map(|parent| self.room(parent.session));
+        let _others_wait = match &conversation {
+            Some(room) => Some(room.talk.lock().await),
+            None => None,
+        };
         let room = self.room(id);
         // While this is locked, nobody can open it, and no after-talk can be made.
         let mut talk = room.talk.lock().await;

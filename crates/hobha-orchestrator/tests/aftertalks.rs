@@ -2,8 +2,10 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use common::*;
 use hobha_domain::GrantMode::Allow;
 use hobha_domain::*;
@@ -692,4 +694,242 @@ async fn aft_05_an_answer_that_was_interrupted_comes_with_the_next_message() {
             "Agent: Yes and yes."
         ]
     );
+}
+
+/// Reaches a model by the provider of the agent, as the app does. `None` is for agents without one.
+struct ByProvider(HashMap<Option<Uuid>, MockProvider>);
+
+#[async_trait]
+impl Connect for ByProvider {
+    async fn connect(&self, setup: &NewSession) -> Providers {
+        let reached = setup.agents.iter().filter_map(|agent| {
+            let mock: Arc<dyn hobha_llm::ChatProvider> =
+                Arc::new(self.0.get(&agent.provider)?.clone());
+            Some((agent.id, mock))
+        });
+        reached.collect()
+    }
+
+    async fn provider(&self, id: Uuid) -> Option<Arc<dyn hobha_llm::ChatProvider>> {
+        Some(Arc::new(self.0.get(&Some(id))?.clone()))
+    }
+}
+
+const NEW: Uuid = Uuid::from_u128(70);
+const GONE: Uuid = Uuid::from_u128(71);
+
+/// An after-talk with Sam. Its model is `old`, and `new` is there as well.
+async fn with_two_models(table: &Table, old: Option<MockProvider>, new: &MockProvider) -> After {
+    let after = After::with(table, SAM, old.clone().unwrap_or_default()).await;
+    after.talk.close().await;
+    let mut models = HashMap::from([(Some(NEW), new.clone())]);
+    models.extend(old.map(|old| (None, old)));
+    let connect = Arc::new(ByProvider(models));
+    let talk = open_with(table, after.id, connect, Arc::new(WithoutTools)).await;
+    After { talk, ..after }
+}
+
+fn changes_of_model(events: &[Event]) -> usize {
+    let is_one = |event: &&Event| matches!(event.payload, EventPayload::ModelChanged { .. });
+    events.iter().filter(is_one).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn aft_07_another_model_goes_on_if_the_old_one_is_gone() {
+    let table = over().await;
+    let new = MockProvider::new([MockReply::says("It is me.")]);
+    let after = with_two_models(&table, None, &new).await;
+    let refused = after.talk.say("Hello?", None).await;
+    assert!(matches!(refused, Err(Refused::NoProvider(_))));
+
+    let before = (
+        table.events().await,
+        table.store.setup(table.id).await.unwrap(),
+        table.store.setup(after.id).await.unwrap(),
+    );
+    after
+        .talk
+        .change_model(NEW, " \"other/model\" ")
+        .await
+        .unwrap();
+    assert!(new.requests().is_empty(), "a change asks no model");
+    after.asks("Hello?").await;
+    assert_eq!(after.thread().await, ["User: Hello?", "Agent: It is me."]);
+    assert_eq!(new.requests()[0].model, "other/model");
+    // The conversation keeps its model, and what was saved at the beginning stays.
+    let now = (
+        table.events().await,
+        table.store.setup(table.id).await.unwrap(),
+        table.store.setup(after.id).await.unwrap(),
+    );
+    assert_eq!(now, before);
+
+    // It is remembered.
+    after.talk.close().await;
+    let connect = Arc::new(ByProvider(HashMap::from([(Some(NEW), new.clone())])));
+    let talk = open_with(&table, after.id, connect, Arc::new(WithoutTools)).await;
+    talk.say("And now?", None).await.unwrap();
+    pass(seconds(1)).await;
+    assert_eq!(new.requests()[1].model, "other/model");
+}
+
+#[tokio::test(start_paused = true)]
+async fn aft_07_a_running_aftertalk_goes_on_with_the_new_model() {
+    let table = over().await;
+    let (old, new) = (MockProvider::default(), MockProvider::default());
+    let after = with_two_models(&table, Some(old.clone()), &new).await;
+    after.asks("One").await;
+    after.talk.change_model(NEW, "other/model").await.unwrap();
+    after.asks("Two").await;
+    assert_eq!((old.requests().len(), new.requests().len()), (1, 1));
+    has(&format!("{:?}", new.requests()[0]), "Mock reply 1");
+    // The same one again is no change.
+    after.talk.change_model(NEW, "other/model").await.unwrap();
+    assert_eq!(changes_of_model(&after.events().await), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn aft_07_during_an_answer_the_change_waits_for_its_end() {
+    let table = over().await;
+    let old = MockProvider::new([hangs("Well")]);
+    let new = MockProvider::default();
+    let after = with_two_models(&table, Some(old.clone()), &new).await;
+    after.asks("One").await;
+    after.talk.change_model(NEW, "first/choice").await.unwrap();
+    after.talk.change_model(NEW, "other/model").await.unwrap();
+    assert_eq!(changes_of_model(&after.events().await), 0);
+    after.talk.stop().await.unwrap();
+    pass(seconds(1)).await;
+    let events = after.events().await;
+    assert_eq!(changes_of_model(&events), 1);
+    after.asks("Two").await;
+    assert_eq!(new.requests()[0].model, "other/model");
+}
+
+/// Back to the first one during the same answer.
+#[tokio::test(start_paused = true)]
+async fn aft_07_a_change_can_be_taken_back_during_the_answer() {
+    let table = over().await;
+    let old = MockProvider::new([hangs("Well"), MockReply::says("Still me.")]);
+    let mut models = HashMap::from([(Some(NEW), old.clone())]);
+    let after = After::with(&table, SAM, old.clone()).await;
+    after.talk.close().await;
+    models.insert(Some(GONE), MockProvider::default());
+    let connect = Arc::new(ByProvider(models));
+    let talk = open_with(&table, after.id, connect, Arc::new(WithoutTools)).await;
+    let after = After { talk, ..after };
+    after.talk.change_model(NEW, "first/model").await.unwrap();
+    after.asks("One").await;
+    after.talk.change_model(GONE, "other/model").await.unwrap();
+    after.talk.change_model(NEW, "first/model").await.unwrap();
+    after.talk.stop().await.unwrap();
+    pass(seconds(1)).await;
+    after.asks("Two").await;
+    assert_eq!(changes_of_model(&after.events().await), 1);
+    assert_eq!(after.thread().await.last().unwrap(), "Agent: Still me.");
+}
+
+/// What was measured and written for the last model does not count for the new one.
+#[tokio::test(start_paused = true)]
+async fn aft_07_a_change_while_a_summary_is_written_begins_anew() {
+    let table = too_long().await;
+    let old = MockProvider::new([hangs("They")]).with_window(16_000);
+    let new = MockProvider::default().with_window(1_000_000);
+    let after = with_two_models(&table, Some(old.clone()), &new).await;
+    after.asks("So?").await;
+    assert!(is_summary(&old.requests()[0]));
+    after.talk.change_model(NEW, "large/model").await.unwrap();
+    pass(seconds(500)).await;
+    assert_eq!((old.requests().len(), old.open_requests()), (1, 0));
+    // It reads twice as much as the last one, and so one summary is enough and not two.
+    let requests = new.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(is_summary(&requests[0]) && !is_summary(&requests[1]));
+    has(&format!("{:?}", requests[0]), "Tea 0.");
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.model == "large/model")
+    );
+    let thread = after.thread().await;
+    assert_eq!(thread, ["User: So?", "Agent: Mock reply 2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn aft_07_a_model_that_cannot_be_reached_changes_nothing() {
+    let table = over().await;
+    let new = MockProvider::default();
+    let after = with_two_models(&table, Some(MockProvider::default()), &new).await;
+    let gone = after.talk.change_model(GONE, "other/model").await;
+    assert!(matches!(gone, Err(Refused::NoProvider(_))));
+    let nameless = after.talk.change_model(NEW, " \" ").await;
+    assert!(matches!(
+        nameless,
+        Err(Refused::Setup(SetupRefused::NoModel))
+    ));
+    assert_eq!(after.events().await.len(), 1);
+    after.asks("So?").await;
+    assert_eq!(after.thread().await.len(), 2);
+
+    // The agents of a conversation keep their models.
+    let other = Table::with_mocks(settings(true), vec![MockProvider::default(); 2]).await;
+    let refused = other.talk.change_model(NEW, "other/model").await;
+    assert!(matches!(refused, Err(Refused::NotInAftertalk)));
+}
+
+/// What is known of the last model says nothing about the new one, and the user hears about each of them.
+#[tokio::test(start_paused = true)]
+async fn aft_07_a_new_model_is_offered_the_tools_again() {
+    let table = over().await;
+    let without = |text: &str| {
+        let fails = MockReply::fails(hobha_llm::ProviderError::NoTools);
+        MockProvider::new([fails, MockReply::says(text), MockReply::says(text)])
+    };
+    let (old, new) = (without("Hm."), without("Well."));
+    let after = with_two_models(&table, Some(old.clone()), &new).await;
+    after.talk.close().await;
+    let connect = ByProvider(HashMap::from([
+        (None, old.clone()),
+        (Some(NEW), new.clone()),
+    ]));
+    let tools = Arc::new(Pretend(vec![PretendTool::new("web_search")]));
+    let talk = open_with(&table, after.id, Arc::new(connect), tools).await;
+    let after = After { talk, ..after };
+    let granted = after.talk.grant(after.agent, "web_search", Allow).await;
+    granted.unwrap();
+    after.asks("One").await;
+    after.asks("Two").await;
+    after.talk.change_model(NEW, "other/model").await.unwrap();
+    after.asks("Three").await;
+    after.asks("Four").await;
+    for mock in [old, new] {
+        let requests = mock.requests();
+        let had: Vec<bool> = requests.iter().map(|r| !r.tools.is_empty()).collect();
+        assert_eq!(had, [true, false, false]);
+    }
+    let events = after.events().await;
+    let is_note = |event: &&Event| matches!(event.payload, EventPayload::ToolsLeftOut { .. });
+    assert_eq!(events.iter().filter(is_note).count(), 2);
+}
+
+/// What an answer costs belongs to the model that gave it.
+#[tokio::test(start_paused = true)]
+async fn aft_07_the_last_answer_is_booked_to_the_old_model() {
+    let table = over().await;
+    let old = MockProvider::with_word_time(seconds(2)).with_cost(5);
+    let after = with_two_models(&table, Some(old), &MockProvider::default()).await;
+    let setup = table.store.setup(after.id).await.unwrap();
+    let old_model = setup.agents[0].model.clone();
+    after.talk.say("One", None).await.unwrap();
+    pass(seconds(1)).await;
+    after.talk.change_model(NEW, "other/model").await.unwrap();
+    pass(seconds(30)).await;
+    after.asks("Two").await;
+    let events = after.events().await;
+    let used = events.iter().filter_map(|event| match &event.payload {
+        EventPayload::UsageRecorded { model, .. } => Some(model.as_str()),
+        _ => None,
+    });
+    let used: Vec<&str> = used.collect();
+    assert_eq!(used, [old_model.as_str(), "other/model"]);
 }

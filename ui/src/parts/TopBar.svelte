@@ -100,6 +100,10 @@
     <div class="topic">
       <h1>{talk.partner ? `Private talk with ${talk.partner.name}` : session.topic}</h1>
       {#if talk.partner}<p class="soft">About “{session.topic}”</p>{/if}
+      {#if talk.nextModel && talk.turn}<p class="soft">From the next answer on: {talk.nextModel.model}</p>{/if}
+      {#if talk.partner && session.aftertalk?.other_model}
+        <p class="soft">Answers now come from another model: {talk.partner.model}</p>
+      {/if}
       <p class="soft" role="status">{talk.replay ? `Replay: ${doing}` : doing}</p>
       {#if saved.text}<p class={saved.failed ? 'problem' : 'soft'} role="status">{saved.text}</p>{/if}
     </div>
@@ -132,7 +136,8 @@
         <button disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>
       {/if}
       {#if talk.partner}
-        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Thinking and tools…</button>
+        {#if session.status !== 'draft'}<button disabled={saved.busy} onclick={save}>Export</button>{/if}
+        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Model, thinking and tools…</button>
         <!-- It only cuts off the answer, so there is nothing to ask before (AFT-05). -->
         {#if talk.answers}<button class="main" disabled={talk.stopping} onclick={() => talk.stop()}>Stop</button>{/if}
       {:else if onback}

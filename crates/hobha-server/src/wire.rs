@@ -445,6 +445,8 @@ pub struct AftertalkView {
     /// Who its agent was there.
     pub agent: AgentId,
     pub knows: Knows,
+    /// Its answers come from another model than in the conversation (AFT-07).
+    pub other_model: bool,
 }
 
 /// What the agent of an after-talk knows of the conversation (AFT-02, AFT-06).
@@ -533,6 +535,23 @@ pub struct LibraryPage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct LibraryEntry {
     pub session: SessionView,
+    /// The first message that has the words that were searched for.
+    pub message: Option<FoundMessage>,
+    /// Its after-talks in which something was said (AFT-05).
+    pub private_talks: Vec<PrivateTalkView>,
+}
+
+/// An after-talk in the library. Its name and its avatar are those of the agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PrivateTalkView {
+    pub id: SessionId,
+    /// Who its agent was in the conversation.
+    pub agent: AgentId,
+    pub messages: u32,
+    /// When something was said last.
+    pub last_at: DateTime<Utc>,
+    /// How many files the agent wrote in it. They are deleted with it (HIST-08).
+    pub files_written: u32,
     /// The first message that has the words that were searched for.
     pub message: Option<FoundMessage>,
 }

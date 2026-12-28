@@ -87,7 +87,7 @@
     </div>
   {/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
-    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} {onaftertalk} />
+    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} {onaftertalk} onmodel={() => (changing = true)} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div

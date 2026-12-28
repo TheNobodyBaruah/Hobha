@@ -355,6 +355,13 @@ impl Conversation {
         self.ask(Request::Grant { agent, tool, mode }).await
     }
 
+    /// AFT-07: another model answers for the agent of an after-talk, from its next answer on. If that model cannot be
+    /// reached, nothing changes.
+    pub async fn change_model(&self, provider: Uuid, model: &str) -> Result<(), Refused> {
+        let model = model.to_owned();
+        self.ask(Request::ChangeModel { provider, model }).await
+    }
+
     /// AFT-06: the agent of an after-talk was shot, and may now read the reason and what happened after that. It
     /// answers only when the user writes something.
     pub async fn tell_the_rest(&self) -> Result<(), Refused> {

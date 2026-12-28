@@ -1,5 +1,6 @@
 //! What each address does.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -36,7 +37,8 @@ use crate::tools::{approve, grant, list_tools};
 use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
     AftertalkRequest, AftertalkView, AppChoices, FoundMessage, Knows, LibraryEntry, LibraryPage,
-    NewSessionRequest, PickRequest, PromptPreview, SayRequest, SessionView, Update,
+    NewSessionRequest, PickRequest, PrivateTalkView, PromptPreview, SayRequest, SessionView,
+    Update,
 };
 use crate::{http_tools, mcp};
 
@@ -90,6 +92,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         )
         .route("/api/sessions/{id}/aftertalks", post(open_aftertalk))
         .route("/api/sessions/{id}/read-on", post(read_on))
+        .route("/api/sessions/{id}/model", put(change_model))
         .route("/api/sessions/{id}/start", post(start))
         .route("/api/sessions/{id}/pause", post(pause))
         .route("/api/sessions/{id}/resume", post(resume))
@@ -225,11 +228,27 @@ async fn list_sessions(
     let mut found = rooms.store.find(&search).await?;
     let more = found.len() > LIBRARY_PAGE as usize;
     found.truncate(LIBRARY_PAGE as usize);
+    let ids: Vec<SessionId> = found.iter().map(|found| found.id).collect();
+    let mut talks: HashMap<SessionId, Vec<PrivateTalkView>> = HashMap::new();
+    for talk in rooms.store.private_talks(&ids, &search.words).await? {
+        let conversation = talks.entry(talk.parent.session).or_default();
+        conversation.push(PrivateTalkView {
+            id: talk.id,
+            agent: talk.parent.agent,
+            messages: talk.messages,
+            last_at: talk.last_at,
+            files_written: rooms.workspaces.count(talk.id).await,
+            message: talk.found.and_then(as_message),
+        });
+    }
     let entries = found.into_iter().map(|found| library_entry(&rooms, found));
     let mut entries = futures::stream::iter(entries).buffered(READ_TOGETHER);
     let mut conversations = Vec::new();
     while let Some(entry) = entries.next().await {
-        conversations.extend(entry?);
+        if let Some(mut entry) = entry? {
+            entry.private_talks = talks.remove(&entry.session.id).unwrap_or_default();
+            conversations.push(entry);
+        }
     }
     Ok(Json(LibraryPage {
         conversations,
@@ -243,17 +262,25 @@ async fn library_entry(rooms: &Rooms, found: Found) -> Result<Option<LibraryEntr
         Err(problem) if problem.reason == Reason::NotFound => return Ok(None),
         read => read?,
     };
-    let message = events.into_iter().find_map(|event| match event.payload {
-        EventPayload::MessageCommitted { author, text, .. } if Some(event.seq) == found.message => {
-            Some(FoundMessage {
-                seq: event.seq,
-                author,
-                text,
-            })
-        }
+    let message = events
+        .into_iter()
+        .find(|event| Some(event.seq) == found.message);
+    Ok(Some(LibraryEntry {
+        session,
+        message: message.and_then(as_message),
+        private_talks: Vec::new(), // they are read for all conversations at once
+    }))
+}
+
+fn as_message(event: Event) -> Option<FoundMessage> {
+    match event.payload {
+        EventPayload::MessageCommitted { author, text, .. } => Some(FoundMessage {
+            seq: event.seq,
+            author,
+            text,
+        }),
         _ => None,
-    });
-    Ok(Some(LibraryEntry { session, message }))
+    }
 }
 
 async fn open_session(State(rooms): App, Id(id): Id) -> Result<Json<SessionView>, Problem> {
@@ -275,10 +302,13 @@ pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Even
     for agent in &mut setup.agents {
         agent.grants = grants_after(std::mem::take(&mut agent.grants), agent.id, &events);
     }
+    for event in &events {
+        setup.take_in(&event.payload);
+    }
     let replayed = Progress::replay(setup.settings.clone(), &events);
     let (session, progress) = replayed.map_err(StoreError::Refused)?;
     let aftertalk = match setup.parent {
-        Some(parent) => Some(about_aftertalk(rooms, parent, &events).await?),
+        Some(parent) => Some(about_aftertalk(rooms, parent, &setup, &events).await?),
         None => None,
     };
     let files = rooms.workspaces.count(id).await;
@@ -290,6 +320,7 @@ pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Even
 async fn about_aftertalk(
     rooms: &Rooms,
     parent: Parent,
+    setup: &NewSession,
     events: &[Event],
 ) -> Result<AftertalkView, Problem> {
     let before = rooms.store.session(parent.session).await?;
@@ -301,10 +332,14 @@ async fn about_aftertalk(
         (true, false) => Knows::UntilRemoved,
         (true, true) => Knows::TheRestToo,
     };
+    let model = |agent: &NewAgent| (agent.provider, agent.model.clone());
+    let there = rooms.store.setup(parent.session).await?.agents;
+    let then = there.iter().find(|agent| agent.id == parent.agent);
     Ok(AftertalkView {
         parent: parent.session,
         agent: parent.agent,
         knows,
+        other_model: then.map(model) != setup.agents.first().map(model),
     })
 }
 
@@ -325,6 +360,13 @@ async fn open_aftertalk(
         StatusCode::OK
     };
     Ok((status, Json(view(&rooms, id).await?)))
+}
+
+/// AFT-07.
+async fn change_model(State(rooms): App, Id(id): Id, Body(chosen): Body<ModelChoice>) -> Done {
+    let talk = rooms.talk(id).await?;
+    talk.change_model(chosen.provider, &chosen.model).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// AFT-06.

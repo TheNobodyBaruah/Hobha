@@ -13,11 +13,12 @@ use hobha_context::Before;
 use hobha_domain::{
     AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seat,
     Seq, SessionKind, SessionStatus, Setting, SetupRefused, Source, TimeLimit, control,
-    enough_speakers, interruption, was_told_the_rest,
+    enough_speakers, interruption, model_name, was_told_the_rest,
 };
 use hobha_store::{NewAgent, StoreError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until};
+use uuid::Uuid;
 
 use crate::log::Log;
 use crate::room::Room;
@@ -60,6 +61,11 @@ pub enum Request {
         tool: String,
         mode: GrantMode,
     },
+    /// AFT-07.
+    ChangeModel {
+        provider: Uuid,
+        model: String,
+    },
     /// AFT-06.
     TellTheRest,
     /// The app is closing.
@@ -71,6 +77,10 @@ pub struct Actor {
     connect: Arc<dyn Connect>,
     /// How to reach every agent's model. Filled at each start and resume.
     pub(crate) providers: Providers,
+    /// The same with a model that the user has just chosen, until its event is saved (AFT-07).
+    new_providers: Option<Providers>,
+    /// How often another model has taken over. Whatever was prepared for the last one is of no use then.
+    takeovers: u32,
     /// How much each model reads, and what there is to read.
     pub(crate) room: Room,
     pub(crate) inbox: mpsc::Receiver<Command>,
@@ -126,6 +136,8 @@ impl Actor {
             log,
             connect,
             providers: Providers::new(),
+            new_providers: None,
+            takeovers: 0,
             room: Room::new(files, tools),
             inbox,
             pause_after_turn: false,
@@ -247,12 +259,14 @@ impl Actor {
     }
 
     /// Waits for something that has to be done before a turn. The user and the clock are still heard, and
-    /// nobody is speaking. `None` if the conversation does not go on, and then the work is dropped.
+    /// nobody is speaking. `None` if the conversation does not go on, or goes on with another model. Then the work is
+    /// dropped.
     pub(crate) async fn wait_for<T>(
         &mut self,
         work: impl Future<Output = T>,
     ) -> Result<Option<T>, Halt> {
         let mut work = std::pin::pin!(work);
+        let takeovers = self.takeovers;
         loop {
             let time = self.next_look();
             tokio::select! {
@@ -266,7 +280,7 @@ impl Actor {
                     self.look_at_the_time().await?;
                 }
             }
-            if self.log.session.status != SessionStatus::Running {
+            if self.log.session.status != SessionStatus::Running || self.takeovers != takeovers {
                 return Ok(None);
             }
         }
@@ -280,6 +294,9 @@ impl Actor {
             Request::Change(setting) => self.change(setting).await,
             Request::Approve { call, yes } => self.approve(call, yes).await,
             Request::Grant { agent, tool, mode } => self.grant(agent, tool, mode).await,
+            Request::ChangeModel { provider, model } => {
+                self.change_model(provider, &model, in_turn).await
+            }
             Request::TellTheRest => self.tell_the_rest(in_turn).await,
             Request::Leave => return Err(Halt::NobodyLeft), // it waits until the inbox closes
         };
@@ -376,6 +393,63 @@ impl Actor {
             self.log.record(pause).await?;
         }
         Ok(())
+    }
+
+    /// AFT-07. A change during an answer waits for its end, because what that answer costs belongs to the last model.
+    async fn change_model(
+        &mut self,
+        provider: Uuid,
+        model: &str,
+        in_turn: bool,
+    ) -> Result<(), Refused> {
+        if !self.is_aftertalk() {
+            return Err(Refused::NotInAftertalk);
+        }
+        let model = model_name(model);
+        if model.is_empty() {
+            return Err(Refused::Setup(SetupRefused::NoModel));
+        }
+        let agent = self.log.setup.agents.first();
+        let agent = agent.ok_or(Refused::UnknownAgent)?;
+        let (id, is_the_same) = (
+            agent.id,
+            agent.provider == Some(provider) && agent.model == model,
+        );
+        let changed = EventPayload::ModelChanged {
+            agent: id,
+            provider,
+            model,
+        };
+        let mut setup = self.log.setup.clone();
+        setup.take_in(&changed);
+        let providers = self.connect.connect(&setup).await;
+        if !providers.contains_key(&id) {
+            return Err(Refused::NoProvider(id));
+        }
+        // Only the last choice counts, if there were several during one answer.
+        self.meanwhile
+            .retain(|payload| !matches!(payload, EventPayload::ModelChanged { .. }));
+        self.new_providers = None;
+        if is_the_same {
+            return Ok(());
+        }
+        self.new_providers = Some(providers);
+        self.record_after_turn(changed, in_turn).await?;
+        if !in_turn {
+            self.meet_the_new_model().await?;
+        }
+        Ok(())
+    }
+
+    /// Once the choice is saved, everything that was known about the last model is forgotten.
+    pub(crate) async fn meet_the_new_model(&mut self) -> Result<(), StoreError> {
+        let Some(providers) = self.new_providers.take() else {
+            return Ok(());
+        };
+        self.providers = providers;
+        self.takeovers += 1;
+        self.room.forget_sizes();
+        self.choose_writer(&*self.connect.clone()).await
     }
 
     /// AFT-06. It works at any time, because no model is asked.
