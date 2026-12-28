@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::log::Log;
 use crate::room::Room;
 use crate::shots::Shot;
-use crate::{Connect, Live, Providers, Refused};
+use crate::{Connect, Live, Parts, Providers, Refused, Sound};
 
 /// RUN-08: when agents are told to wrap up.
 const WARNING: TimeDelta = TimeDelta::seconds(60);
@@ -82,6 +82,7 @@ pub enum Request {
 pub struct Actor {
     pub(crate) log: Log,
     connect: Arc<dyn Connect>,
+    sound: Arc<dyn Sound>,
     /// How to reach every agent's model. Filled at each start and resume.
     pub(crate) providers: Providers,
     /// The same with a model that the user has just chosen, until its event is saved (AFT-07).
@@ -134,21 +135,16 @@ pub(crate) enum Next<T> {
 }
 
 impl Actor {
-    pub fn new(
-        log: Log,
-        connect: Arc<dyn Connect>,
-        files: Arc<dyn crate::Files>,
-        tools: Arc<dyn crate::Tools>,
-        inbox: mpsc::Receiver<Command>,
-    ) -> Actor {
+    pub fn new(log: Log, parts: Parts, inbox: mpsc::Receiver<Command>) -> Actor {
         Actor {
             announced_end: None,
             log,
-            connect,
+            connect: parts.connect,
+            sound: parts.sound,
             providers: Providers::new(),
             new_providers: None,
             takeovers: 0,
-            room: Room::new(files, tools),
+            room: Room::new(parts.files, parts.tools),
             inbox,
             pause_after_turn: false,
             stop_now: false,
@@ -161,7 +157,10 @@ impl Actor {
     }
 
     pub async fn run(mut self) {
-        let result = match self.work().await {
+        let result = self.work().await;
+        // However it stopped, and before anything else is saved.
+        self.sound.silence(self.log.session.id);
+        let result = match result {
             Err(Halt::NobodyLeft) => self.leave().await,
             Err(Halt::Store(error)) => Err(error),
             Ok(()) => Ok(()),
@@ -253,8 +252,9 @@ impl Actor {
         }
     }
 
-    /// ELM-07: somebody has just fired.
-    pub(crate) fn scene_begins(&mut self) {
+    /// ELM-07: somebody has just fired, and that is saved.
+    pub(crate) fn scene_begins(&mut self, shooter: Author, target: AgentId) {
+        self.sound.shot(&self.log.setup, shooter, target);
         self.scene_ends = Some(Instant::now() + SCENE);
     }
 
@@ -620,6 +620,8 @@ impl Actor {
     }
 
     pub(crate) async fn end(&mut self, reason: EndReason) -> Result<(), StoreError> {
+        // Not after saving, because that can take a moment (VOI-10).
+        self.sound.silence(self.log.session.id);
         let mut events = vec![EventPayload::SessionEnding { reason }];
         // Nobody is left to finish speaking. While it was `ending` it would count as running, and
         // another conversation may be running now (HIST-05).

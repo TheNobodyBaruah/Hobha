@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_context::{Place, reading_limit};
 use hobha_domain::{
-    AgentId, Control, Event, GrantMode, Grants, Role, Seq, SessionId, SessionKind, SessionStatus,
-    Setting, Settings, SetupRefused, TimeLimit, UNFINISHED, check_agent_name, check_setup,
-    interruption, model_name, one_line,
+    AgentId, Author, Control, Event, GrantMode, Grants, Role, Seq, SessionId, SessionKind,
+    SessionStatus, Setting, Settings, SetupRefused, TimeLimit, UNFINISHED, check_agent_name,
+    check_setup, interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewAgent, NewSession, Parent, StoreError};
@@ -86,6 +86,54 @@ impl Tools for WithoutTools {
 
     async fn toolbox(&self, _: &NewSession, _: AgentId) -> Toolbox {
         Toolbox::default()
+    }
+}
+
+/// What can be heard of a conversation (VOI-13). Nothing here waits, and nothing here can fail, because no
+/// conversation may depend on a sound device (VOI-07).
+pub trait Sound: Send + Sync {
+    /// The scene of a shot begins now (ELM-07).
+    fn shot(&self, setup: &NewSession, shooter: Author, target: AgentId);
+
+    /// Nothing more of this conversation is heard (VOI-10).
+    fn silence(&self, id: SessionId);
+}
+
+/// For conversations that nobody hears.
+pub struct WithoutSound;
+
+impl Sound for WithoutSound {
+    fn shot(&self, _: &NewSession, _: Author, _: AgentId) {}
+
+    fn silence(&self, _: SessionId) {}
+}
+
+/// Everything that a conversation works with. All conversations share the same parts.
+#[derive(Clone)]
+pub struct Parts {
+    pub store: Arc<dyn EventStore>,
+    pub clock: Arc<dyn Clock>,
+    pub connect: Arc<dyn Connect>,
+    pub files: Arc<dyn Files>,
+    pub tools: Arc<dyn Tools>,
+    pub sound: Arc<dyn Sound>,
+}
+
+impl Parts {
+    /// Without files, tools and sound.
+    pub fn new(
+        store: Arc<dyn EventStore>,
+        clock: Arc<dyn Clock>,
+        connect: Arc<dyn Connect>,
+    ) -> Parts {
+        Parts {
+            store,
+            clock,
+            connect,
+            files: Arc::new(NoFiles),
+            tools: Arc::new(WithoutTools),
+            sound: Arc::new(WithoutSound),
+        }
     }
 }
 
@@ -254,7 +302,7 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Opens a draft or a paused conversation without files and tools. Nothing happens until `start` or `resume`.
+    /// Opens a draft or a paused conversation without files, tools and sound. Nothing happens until `start` or `resume`.
     pub async fn open(
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
@@ -262,22 +310,18 @@ impl Conversation {
         id: SessionId,
     ) -> Result<Conversation, Refused> {
         let (live, _) = broadcast::channel(LIVE_UPDATES);
-        let (files, tools) = (Arc::new(NoFiles), Arc::new(WithoutTools));
-        Conversation::open_on(live, store, clock, connect, files, tools, id).await
+        Conversation::open_on(live, Parts::new(store, clock, connect), id).await
     }
 
     /// Sends what happens to `live`, so that somebody can watch before the conversation is opened, and
     /// go on watching when it is opened again.
     pub async fn open_on(
         live: broadcast::Sender<Live>,
-        store: Arc<dyn EventStore>,
-        clock: Arc<dyn Clock>,
-        connect: Arc<dyn Connect>,
-        files: Arc<dyn Files>,
-        tools: Arc<dyn Tools>,
+        parts: Parts,
         id: SessionId,
     ) -> Result<Conversation, Refused> {
-        let log = Log::read(store.clone(), clock, live.clone(), id).await?;
+        let store = parts.store.clone();
+        let log = Log::read(store.clone(), parts.clock.clone(), live.clone(), id).await?;
         match log.session.status {
             SessionStatus::Draft | SessionStatus::Paused => {}
             SessionStatus::Running | SessionStatus::Ending => return Err(Refused::AlreadyOpen),
@@ -285,7 +329,7 @@ impl Conversation {
         }
         let kind = log.session.kind;
         let (commands, inbox) = mpsc::channel(COMMANDS);
-        tokio::spawn(Actor::new(log, connect, files, tools, inbox).run());
+        tokio::spawn(Actor::new(log, parts, inbox).run());
         Ok(Conversation {
             id,
             kind,

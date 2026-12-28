@@ -20,9 +20,9 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version named in rust-toolchain.toml
         run: rustup toolchain install
-      - name: Install what the app window needs on Linux
+      - name: Install what the app window and the sound need on Linux
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update -q && sudo apt-get install -q -y libwebkit2gtk-4.1-dev
+        run: sudo apt-get update -q && sudo apt-get install -q -y libwebkit2gtk-4.1-dev libasound2-dev
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -64,6 +64,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install what the sound needs on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update -q && sudo apt-get install -q -y libasound2-dev
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: postgres
         with:
@@ -119,4 +122,6 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - name: Install what the sound needs on Linux
+        run: sudo apt-get update -q && sudo apt-get install -q -y libasound2-dev
       - run: cargo test -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli --locked -- --include-ignored --skip managed

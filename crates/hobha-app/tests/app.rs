@@ -53,6 +53,7 @@ fn app(database: Database, secrets: &Arc<Notebook>) -> App {
             model: PathBuf::new(),
         },
         workspaces: "there-is-no-such-folder".into(),
+        speakers: Arc::new(hobha_app::Silent),
     })
 }
 
@@ -62,7 +63,7 @@ async fn set_name(connection: &Connection, name: &str) {
         .put(url)
         .bearer_auth(&connection.token);
     let body = format!(
-        r#"{{"user_name":"{name}","confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple"}}"#
+        r#"{{"user_name":"{name}","confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple","volume":80,"muted":false,"sound_effects":true}}"#
     );
     let request = request
         .header("Content-Type", "application/json")

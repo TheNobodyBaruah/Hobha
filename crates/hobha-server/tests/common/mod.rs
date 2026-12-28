@@ -2,13 +2,14 @@
 //! waiting for the network would look like waiting for nothing, and the clock would jump ahead.
 #![allow(dead_code)] // each test file uses only some of them
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{env, process};
 
 use hobha_domain::*;
 use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_llm::ChatProvider;
+use hobha_media::{Loudness, Scene, Silent, Speakers};
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_sandbox::Container;
 use hobha_server::*;
@@ -155,8 +156,41 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
         model: Arc::new(PretendModel::default()),
         web: Arc::new(PretendWeb),
         sandbox: Arc::new(Container::with(&[])),
+        speakers: Arc::new(Silent),
         workspaces: env::temp_dir().join(format!("hobha-server-{}", process::id())),
         allowed_origins: vec![WINDOW.into()],
+    }
+}
+
+/// Notes what it is told, and plays nothing.
+#[derive(Default)]
+pub struct PretendSpeakers(pub Mutex<Vec<Told>>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Told {
+    Play(Scene),
+    Silence(SessionId),
+    Set(Loudness),
+}
+
+impl PretendSpeakers {
+    /// What it was told since the last time.
+    pub fn told(&self) -> Vec<Told> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+impl Speakers for PretendSpeakers {
+    fn play(&self, scene: Scene) {
+        self.0.lock().unwrap().push(Told::Play(scene));
+    }
+
+    fn silence(&self, session: SessionId) {
+        self.0.lock().unwrap().push(Told::Silence(session));
+    }
+
+    fn set(&self, loudness: Loudness) {
+        self.0.lock().unwrap().push(Told::Set(loudness));
     }
 }
 

@@ -10,9 +10,7 @@ use common::*;
 use hobha_context::{Place, size};
 use hobha_domain::*;
 use hobha_llm::{ChatProvider, ProviderError};
-use hobha_orchestrator::{
-    Connect, Conversation, Files, Live, Providers, Refused, WithoutTools, create,
-};
+use hobha_orchestrator::{Connect, Conversation, Files, Live, Parts, Providers, Refused, create};
 use hobha_store::{AppSettings, Documents, EventStore, ModelChoice, NewDocument, NewSession};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use tokio::sync::broadcast;
@@ -120,11 +118,10 @@ async fn long(
     let (live, _) = broadcast::channel(10_000);
     let talk = Conversation::open_on(
         live,
-        store.clone(),
-        clock.clone(),
-        models,
-        shelf.clone(),
-        Arc::new(WithoutTools),
+        Parts {
+            files: shelf.clone(),
+            ..Parts::new(store.clone(), clock.clone(), models)
+        },
         new.id,
     );
     Long {
@@ -134,6 +131,7 @@ async fn long(
             clock,
             mocks,
             talk: talk.await.unwrap(),
+            heard: Arc::default(),
         },
         writer: writer.unwrap_or_default(),
         shelf,

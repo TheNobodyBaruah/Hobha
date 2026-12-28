@@ -5,8 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hobha_domain::{AgentId, SessionId, SessionKind, SessionStatus, TimeLimit, UNFINISHED};
+use hobha_media::Speakers;
 use hobha_orchestrator::{
-    Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, Tools, create_aftertalk, recover_one,
+    Clock, Connect, Conversation, LIVE_UPDATES, Live, Parts, Refused, Tools, create_aftertalk,
+    recover_one,
 };
 use hobha_store::{EventStore, Parent, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
@@ -18,6 +20,7 @@ use crate::added::Added;
 use crate::commands::Commands;
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
+use crate::sound::Heard;
 use crate::tools::BuiltIn;
 use crate::workspaces::Workspaces;
 use crate::{Options, closed};
@@ -35,6 +38,7 @@ pub struct Rooms {
     pub commands: Arc<Commands>,
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
+    pub speakers: Arc<dyn Speakers>,
     /// Held while the settings, a provider or a key change, because that takes several steps.
     pub changing: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
@@ -82,6 +86,7 @@ impl Rooms {
             added,
             commands,
             web: options.web,
+            speakers: options.speakers,
             library,
             workspaces,
             changing: tokio::sync::Mutex::default(),
@@ -113,11 +118,14 @@ impl Rooms {
         self.recover(id, &room).await?;
         let opened = Conversation::open_on(
             room.live.clone(),
-            self.store.clone(),
-            self.clock.clone(),
-            self.connect.clone(),
-            self.library.clone(),
-            self.tools.clone(),
+            Parts {
+                store: self.store.clone(),
+                clock: self.clock.clone(),
+                connect: self.connect.clone(),
+                files: self.library.clone(),
+                tools: self.tools.clone(),
+                sound: Arc::new(Heard(self.speakers.clone())),
+            },
             id,
         );
         let opened = opened.await?;
@@ -366,6 +374,7 @@ mod tests {
             model: Arc::new(PretendModel::default()),
             web: Arc::new(hobha_tools::Web::new().unwrap()),
             sandbox: Arc::new(hobha_sandbox::Container::with(&[])),
+            speakers: Arc::new(hobha_media::Silent),
             workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),
         };

@@ -378,6 +378,15 @@ fn stg_07_stg_08_stg_10_ui_07_older_settings_get_the_usual_stage() {
     assert_eq!(old.summary_model, None);
 }
 
+#[test]
+fn voi_06_voi_13_older_settings_get_sound() {
+    let old: AppSettings = serde_json::from_value(serde_json::json!({ "muted": false })).unwrap();
+    assert_eq!(
+        (old.volume, old.muted, old.sound_effects),
+        (80, false, true)
+    );
+}
+
 async fn the_users_choices_are_kept(store: Store) {
     assert_eq!(store.app_settings().await.unwrap(), AppSettings::default());
     for name in ["Asha", "Asha 🍵"] {
@@ -395,6 +404,9 @@ async fn the_users_choices_are_kept(store: Store) {
             web_search: Some(SearchService::Searxng {
                 address: "http://localhost:8080".into(),
             }),
+            volume: 35,
+            muted: true,
+            sound_effects: false,
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);

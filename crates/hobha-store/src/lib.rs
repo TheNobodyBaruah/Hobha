@@ -149,6 +149,12 @@ pub struct AppSettings {
     pub summary_model: Option<ModelChoice>,
     /// Without one, agents cannot search the web (TOOL-10).
     pub web_search: Option<SearchService>,
+    /// How loud Hobha is, from 0 to 100 (VOI-06).
+    pub volume: u8,
+    /// Apart from the volume, so that it is the same as before when the sound comes back.
+    pub muted: bool,
+    /// Are the sounds of a shot heard (VOI-13)?
+    pub sound_effects: bool,
 }
 
 /// Who searches the web for the agents. The key is not in here (SEC-01).
@@ -223,6 +229,9 @@ impl Default for AppSettings {
             room: RoomTheme::default(),
             summary_model: None,
             web_search: None,
+            volume: 80,
+            muted: false,
+            sound_effects: true,
         }
     }
 }

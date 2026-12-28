@@ -17,6 +17,7 @@ hobha-domain.workspace = true
 hobha-ingest.workspace = true
 hobha-llm.workspace = true
 hobha-mcp.workspace = true
+hobha-media.workspace = true
 hobha-orchestrator.workspace = true
 hobha-sandbox.workspace = true
 hobha-store.workspace = true

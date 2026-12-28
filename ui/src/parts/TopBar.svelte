@@ -5,6 +5,7 @@
   import { exportConversation, openFolder } from '../tauri'
   import { clock, costSoFar, turnCount } from '../words'
   import StopButton from './StopButton.svelte'
+  import Volume from './Volume.svelte'
 
   interface Props {
     talk: Talk
@@ -126,6 +127,8 @@
           {cost}
         </span>
       </span>
+      <!-- Whatever is opened from the library or as an after-talk has no sound yet. -->
+      {#if !onback && !talk.replay}<Volume {choices} />{/if}
       <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
       <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
       {#if session.files_written > 0}

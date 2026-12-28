@@ -10,7 +10,7 @@ use hobha_context::{USUAL_LIMIT, size};
 use hobha_domain::GrantMode::{Allow, Ask, Deny};
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, Refused};
+use hobha_orchestrator::{Conversation, Parts, Refused};
 use hobha_testkit::{MockProvider, MockReply};
 use hobha_tools::ToolError;
 use serde_json::json;
@@ -628,11 +628,14 @@ async fn ctx_06_requests_with_tools_only_grow() {
     table.talk.close().await;
     table.talk = Conversation::open_on(
         tokio::sync::broadcast::channel(100).0,
-        table.store.clone(),
-        table.clock.clone(),
-        Arc::new(providers(&table.mocks)),
-        Arc::new(hobha_orchestrator::NoFiles),
-        Arc::new(Pretend(tools())),
+        Parts {
+            tools: Arc::new(Pretend(tools())),
+            ..Parts::new(
+                table.store.clone(),
+                table.clock.clone(),
+                Arc::new(providers(&table.mocks)),
+            )
+        },
         table.id,
     )
     .await

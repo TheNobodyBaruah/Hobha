@@ -17,6 +17,7 @@ mod problem;
 mod recall;
 mod rooms;
 mod saved;
+mod sound;
 mod stream;
 mod tools;
 mod web;
@@ -31,6 +32,7 @@ use std::time::Duration;
 use hobha_context::SearchModel;
 use hobha_domain::SessionId;
 use hobha_ingest::ReadFile;
+use hobha_media::Speakers;
 use hobha_orchestrator::{Clock, Connect, recover};
 use hobha_sandbox::Sandbox;
 use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
@@ -78,6 +80,8 @@ pub struct Options {
     pub web: Arc<dyn GetPage>,
     /// Runs the commands of agents (TOOL-06).
     pub sandbox: Arc<dyn Sandbox>,
+    /// Where everything is heard.
+    pub speakers: Arc<dyn Speakers>,
     /// Where the files go that agents write, with a folder for each conversation.
     pub workspaces: PathBuf,
     /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
@@ -117,6 +121,8 @@ impl Server {
         rooms.workspaces.clean_up().await;
         rooms.store.save_tools(&tools::rows(&tools::own())).await?;
         rooms.added.refresh().await?;
+        let settings = rooms.store.app_settings().await?;
+        rooms.speakers.set(sound::chosen(&settings));
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
         // So that the first look at the grid does not have to wait for it.

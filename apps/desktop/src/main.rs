@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hobha_app::{
-    App, Connection, ConversationId, Database, DocumentTools, Keychain, OpenProblem, Setup,
+    App, Connection, ConversationId, Database, DocumentTools, Keychain, OpenProblem, Player, Setup,
 };
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -135,6 +135,7 @@ fn setup(app: &AppHandle) -> tauri::Result<Setup> {
         secrets: Arc::new(Keychain),
         allowed_origins: vec![ORIGIN.to_owned()],
         workspaces: app.path().app_local_data_dir()?.join("workspaces"),
+        speakers: Arc::new(Player::default()),
         documents: DocumentTools {
             program: env::current_exe()?,
             runtime: beside(app, "HOBHA_ONNXRUNTIME_DIR", "onnxruntime")?,

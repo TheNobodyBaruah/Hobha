@@ -2,6 +2,36 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: Sound (M7.1)
+
+**What the owner decided** (VOI-13): sounds only for the scene of a shot. Replays are silent for now, because the page
+plays them and the mixer is in the app. With "Less movement" the sounds still play.
+
+**New dependency: `cpal` 0.18.2** (Apache-2.0). It gives Hobha the sound device on Windows, macOS and Linux, and nothing
+more. Whatever is played is calculated by Hobha's own mixer (D9). Larger libraries bring a mixer of their own, and then
+recording (Phase 8) could not take the sound from ours. Only `crates/hobha-media/src/device.rs` knows it.
+
+- **macOS has to be 14.2 or newer,** says `cpal`. Hobha has not promised an older one anywhere.
+- **On Linux it needs ALSA:** `libasound2-dev` for building, and `libasound2` on the computer of the user (Phase 9).
+
+**How it works**
+
+- **The mixer only calculates.** So the tests need no sound device. It works with 48,000 moments a second in stereo, and
+  fits the result to whatever the device wants. Nothing gets louder than 1, and nothing begins or stops suddenly,
+  because that clicks: Stop, mute and volume take 15 thousandths of a second.
+- **A thread of its own opens the device,** so nobody who fires or presses Stop waits for a sound driver. The device is
+  only open while something is heard, and 5 seconds longer, because an open one can keep a computer from sleeping.
+- **Without a device everything goes on** (VOI-07). It is tried again while a scene lasts. If headphones are pulled out,
+  the next device goes on where the scene is by then. Nothing that was missed is played later.
+- **The conversation tells the sound when a scene begins,** after the shot is saved. It cannot wait for the sound, and
+  the sound cannot fail it. Whatever ends the conversation silences it before anything else is saved. Pause does not.
+- **Mute counts even if it cannot be saved.** The page then says that it will be forgotten.
+- **The volume is squared,** because we hear loudness that way. 80 is the usual one.
+- **The page saves its choices more rarely.** While one save is on its way, all newer choices wait together. Otherwise
+  moving the volume would save twenty times.
+- **The effects know the times of the picture** (`BEATS` in `ui/src/stage/scene.ts`), and a test compares both.
+- **All eleven shots are about equally loud,** measured as in broadcasting (ITU BS.1770).
+
 ## 2026-12-28: The trial of the voices (M7.0)
 
 **What the owner decided for Phase 7.** It is in the PRD as VOI-01 to VOI-13, and in RUN-06, RUN-07 and ELM-14.

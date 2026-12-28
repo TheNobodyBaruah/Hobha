@@ -1,1 +1,67 @@
 //! Audio mixing, window capture, ffmpeg and YouTube.
+//!
+//! So far only the sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds,
+//! and [`Player`] plays them on this computer. Recording (Phase 8) will take the sound from the same mixer.
+
+mod device;
+mod effects;
+mod feed;
+mod mixer;
+mod player;
+
+use hobha_domain::{Avatar, SessionId};
+
+pub use effects::{Side, scene, side_of, user_side};
+pub use mixer::{Frame, Mixer, RATE};
+pub use player::Player;
+
+/// Who fires in the scene of a shot (ELM-07, ELM-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shooter {
+    /// With the blaster, and a bolt of its own element.
+    Agent(Avatar),
+    /// With the laser.
+    User,
+}
+
+/// The scene of a shot, as it is heard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scene {
+    /// The conversation it belongs to. Silence is asked for one conversation at a time.
+    pub session: SessionId,
+    pub shooter: Shooter,
+    pub from: Side,
+    pub to: Side,
+}
+
+/// What the user chose (VOI-06, VOI-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loudness {
+    /// From 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+    pub effects: bool,
+}
+
+/// What can be heard from Hobha. Nothing here waits for the sound device, and nothing here can fail.
+pub trait Speakers: Send + Sync {
+    /// Plays the scene of a shot that begins now.
+    fn play(&self, scene: Scene);
+
+    /// Nothing more of this conversation is heard.
+    fn silence(&self, session: SessionId);
+
+    fn set(&self, loudness: Loudness);
+}
+
+/// For tests, and for Hobha without its window.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Silent;
+
+impl Speakers for Silent {
+    fn play(&self, _: Scene) {}
+
+    fn silence(&self, _: SessionId) {}
+
+    fn set(&self, _: Loudness) {}
+}

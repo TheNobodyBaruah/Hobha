@@ -10,6 +10,7 @@ publish.workspace = true
 hobha-domain.workspace = true
 hobha-embed.workspace = true
 hobha-ingest.workspace = true
+hobha-media.workspace = true
 hobha-orchestrator.workspace = true
 hobha-sandbox.workspace = true
 hobha-server.workspace = true

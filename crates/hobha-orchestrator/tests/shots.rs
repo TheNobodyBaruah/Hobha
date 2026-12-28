@@ -6,7 +6,7 @@ use common::*;
 use hobha_domain::GrantMode::Allow;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, NoFiles, Refused};
+use hobha_orchestrator::{Conversation, Parts, Refused};
 use hobha_store::EventStore;
 use hobha_testkit::{MockProvider, MockReply};
 use serde_json::json;
@@ -518,11 +518,7 @@ async fn elm_09_too_few_speakers_are_noticed_after_opening_again() {
     left.remove(&agent(1));
     table.talk = Conversation::open_on(
         tokio::sync::broadcast::channel(100).0,
-        table.store.clone(),
-        table.clock.clone(),
-        Arc::new(left),
-        Arc::new(NoFiles),
-        Arc::new(Pretend(Vec::new())),
+        Parts::new(table.store.clone(), table.clock.clone(), Arc::new(left)),
         table.id,
     )
     .await
@@ -841,6 +837,51 @@ async fn elm_07_run_06_run_07_stop_and_the_time_end_the_scene() {
         };
         assert_eq!((why, seconds), expected);
         assert_eq!(table.thread().await, ["Sam: One two three"]);
+    }
+}
+
+/// The sound begins with the scene, also that of the user's laser. Whatever ends the scene early also ends the sound.
+#[tokio::test(start_paused = true)]
+async fn voi_10_voi_13_a_shot_is_heard_until_somebody_stops_it() {
+    let settings = Settings {
+        shots: ShotRules {
+            user_may_fire: true,
+            ..on(100).shots
+        },
+        ..on(100)
+    };
+    for how in ["stop", "close", "time", "pause"] {
+        let settings = Settings {
+            time_limit: (how == "time").then_some(TimeLimit::RunningSeconds(5)),
+            ..settings.clone()
+        };
+        let tom = vec![slowly("One two three four")];
+        let scripts = vec![vec![sam_fires_slowly()], vec![], tom, vec![]];
+        let table = Table::running(settings, scripts).await;
+        let silence = Noise::Silence(table.id);
+        let fired = Noise::Shot(Author::Agent(agent(0)), agent(1));
+        pass(Duration::from_millis(4500)).await;
+        assert_eq!(table.heard.all(), [(0, fired)]);
+        match how {
+            "stop" => table.talk.stop().await.unwrap(),
+            "close" => table.talk.close().await,
+            "time" => pass(seconds(1)).await,
+            _ => {
+                // Pause lets it finish.
+                table.talk.pause().await.unwrap();
+                pass(seconds(20)).await;
+                assert_eq!(table.heard.all(), [(0, fired)]);
+                table.talk.resume().await.unwrap();
+                table.talk.fire(agent(2), "").await.unwrap();
+                pass(seconds(1)).await;
+                let laser = Noise::Shot(Author::User, agent(2));
+                assert_eq!(table.heard.all()[1].1, laser);
+                continue;
+            }
+        }
+        let heard = table.heard.all();
+        let after = if how == "time" { 2 } else { 1 };
+        assert_eq!(heard[..2], [(0, fired), (after, silence)], "{how}");
     }
 }
 

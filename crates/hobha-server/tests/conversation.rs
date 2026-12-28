@@ -9,6 +9,7 @@ use common::*;
 use futures::future::join_all;
 use hobha_domain::*;
 use hobha_llm::{ProviderError, ToolCall};
+use hobha_media::{Loudness, Scene, Shooter, side_of, user_side};
 use hobha_server::*;
 use hobha_store::{EventStore, PgStore};
 use hobha_testkit::{MemoryStore, MockReply, TestClock, with_database};
@@ -230,7 +231,7 @@ async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     ] {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
-            "room": room, "summary_model": null,
+            "room": room, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
         let answer = request.send().await.unwrap();
@@ -240,12 +241,92 @@ async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     }
 }
 
+/// The speakers learn the choices at once and at every start, and the choices are remembered.
+#[tokio::test]
+async fn voi_06_voi_13_volume_mute_and_effects_are_remembered() {
+    let store = Arc::new(MemoryStore::default());
+    let start = async || {
+        let speakers = Arc::new(PretendSpeakers::default());
+        let mocks = Mocks {
+            reply: says("Tea"),
+            times: 1,
+        };
+        let options = Options {
+            speakers: speakers.clone(),
+            ..options(store.clone(), Arc::new(mocks))
+        };
+        (Api::start(options).await, speakers)
+    };
+    let set = |volume, muted, effects| {
+        [Told::Set(Loudness {
+            volume,
+            muted,
+            effects,
+        })]
+    };
+    let (api, speakers) = start().await;
+    assert_eq!(speakers.told(), set(80, false, true));
+    let mut all: Value = api.get("/api/settings").await.json().await.unwrap();
+    // There is nothing louder than 100.
+    for (asked, volume) in [(35, 35), (0, 0), (200, 100)] {
+        all["volume"] = json!(asked);
+        all["muted"] = json!(true);
+        all["sound_effects"] = json!(false);
+        let request = api.request(Method::PUT, "/api/settings").json(&all);
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+        assert_eq!(speakers.told(), set(volume, true, false));
+        all["volume"] = json!(volume);
+        let saved: Value = api.get("/api/settings").await.json().await.unwrap();
+        assert_eq!(saved, all);
+    }
+    api.server.shutdown().await;
+    let (_again, speakers) = start().await;
+    assert_eq!(speakers.told(), set(100, true, false));
+}
+
+/// Everybody is heard from their seat, and with their own weapon. Stop silences this conversation.
+#[tokio::test]
+async fn voi_05_voi_10_voi_13_a_shot_is_heard_from_the_seats() {
+    let speakers = Arc::new(PretendSpeakers::default());
+    let mocks = Mocks {
+        reply: says("Tea"),
+        times: 9,
+    };
+    let options = Options {
+        speakers: speakers.clone(),
+        ..options(Arc::new(MemoryStore::default()), Arc::new(mocks))
+    };
+    let api = Api::start(options).await;
+    let mut new = new_session(&["Sam", "Riya", "Tom"]);
+    new["settings"]["floor_policy"] = json!("user_picks");
+    new["settings"]["shots"] = json!({ "enabled": false, "user_may_fire": true, "rounds_without_shots": 2, "max_shots": null });
+    let new = api.create(new).await;
+    let mut stream = api.watch(new.id, 0).await;
+    api.done(&path(new.id, "/start"), json!(null)).await;
+    speakers.told();
+    let shot = json!({ "target": new.agents[2].id, "reason": "Enough." });
+    api.done(&path(new.id, "/shot"), shot).await;
+    stream
+        .wait_for(|update| matches!(update, Update::Event { event } if matches!(event.payload, EventPayload::ShotFired { .. })))
+        .await;
+    api.done(&path(new.id, "/stop"), json!(null)).await;
+    let scene = Scene {
+        session: new.id,
+        shooter: Shooter::User,
+        from: user_side(),
+        to: side_of(2, 3),
+    };
+    let told = speakers.told();
+    assert_eq!(told[..2], [Told::Play(scene), Told::Silence(new.id)]);
+}
+
 #[tokio::test]
 async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let mut all = json!({
         "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
-        "room": "simple",
+        "room": "simple", "volume": 80, "muted": false, "sound_effects": true,
     });
     let save = |choices: &Value| {
         let request = api.request(Method::PUT, "/api/settings");
@@ -268,7 +349,16 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     assert_eq!(choices.summary_model, None);
     // Leaving one out would change it without anybody noticing.
     all["user_name"] = json!("Mina");
-    for name in ["confirm_stop", "look", "quality", "movement", "room"] {
+    for name in [
+        "confirm_stop",
+        "look",
+        "quality",
+        "movement",
+        "room",
+        "volume",
+        "muted",
+        "sound_effects",
+    ] {
         let mut half = all.clone();
         half.as_object_mut().unwrap().remove(name);
         problem(save(&half).await.unwrap(), StatusCode::BAD_REQUEST).await;
