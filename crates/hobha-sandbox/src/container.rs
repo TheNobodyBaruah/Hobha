@@ -225,27 +225,27 @@ struct Running {
 }
 
 impl Running {
-    /// Docker makes the container even if the program that asked for it ends too early. If it were deleted before that,
-    /// it would be made after all, and stay. So the start always goes on to its end, in a task of its own. If nobody
-    /// waits for the answer any more, the container is deleted then.
+    /// Docker makes the container even if the program that asked for it ends too early. So the start always goes on to
+    /// its end, in a task of its own. Until then the container belongs to that task, and nobody can delete it: Docker can
+    /// answer that a container is deleted, and still go on with its start. If nobody waits for the answer any more, the
+    /// container is dropped together with the answer.
     async fn start(program: String) -> Result<Running, String> {
         let running = Running {
             program,
             name: format!("hobha-bash-{}", Uuid::new_v4()),
         };
-        let (program, name) = (running.program.clone(), running.name.clone());
         let (answer, answered) = oneshot::channel();
         tokio::spawn(async move {
-            let arguments = lock_in(&name);
+            let arguments = lock_in(&running.name);
             let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            let end = ask_to_the_end(&program, &arguments).await;
-            if answer.send(end).is_err() {
-                delete(&program, &name);
-            }
+            let end = ask_to_the_end(&running.program, &arguments).await;
+            drop(answer.send((running, end)));
         });
-        let end = timeout(STEP, answered).await;
-        let end = end.map(|end| end.unwrap_or_else(|_| Err(io::Error::other("Hobha closes"))));
-        check("start", end).map(|()| running)
+        match timeout(STEP, answered).await {
+            Ok(Ok((running, end))) => check("start", Ok(end)).map(|()| running),
+            Ok(Err(_)) => Err(broken("start", "Hobha closes")),
+            Err(_) => Err(broken("start", "it took too long")),
+        }
     }
 
     async fn give(&self, files: &[File]) -> Result<(), String> {
@@ -389,5 +389,40 @@ mod tests {
         // It is a program, but it knows nothing about containers.
         let other = Container::with(&["there-is-no-such-program", "cargo"]);
         assert_eq!(other.state().await, State::NotRunning);
+    }
+
+    /// A pretend Docker that needs a second for each start, and writes down what it did.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tool_06_nothing_is_deleted_while_it_is_starting() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Instant;
+        use std::{env, fs};
+
+        let folder = env::temp_dir().join(format!("hobha-docker-{}", Uuid::new_v4()));
+        fs::create_dir(&folder).unwrap();
+        let (program, log) = (folder.join("docker"), folder.join("log"));
+        let script = format!(
+            "#!/bin/sh\ncase $1 in\n info) echo linux;;\n run) echo starts >> '{0}'; sleep 1; echo runs >> '{0}';;\n \
+             rm) echo deleted >> '{0}';;\n exec) sleep 9;;\nesac\n",
+            log.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let docker = Container::with(&[program.to_str().unwrap()]);
+        // Given up during the start, and after it.
+        for wait in [300, 2500] {
+            let _ = fs::remove_file(&log);
+            let given_up = timeout(Duration::from_millis(wait), docker.run("echo tea", &[])).await;
+            assert!(given_up.is_err());
+            let begun = Instant::now();
+            let done = || fs::read_to_string(&log).unwrap_or_default();
+            while !done().contains("deleted") && begun.elapsed() < Duration::from_secs(10) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            assert_eq!(done(), "starts\nruns\ndeleted\n", "after {wait} ms");
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 }
