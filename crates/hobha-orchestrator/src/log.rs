@@ -17,6 +17,7 @@ pub struct Log {
     store: Arc<dyn EventStore>,
     clock: Arc<dyn Clock>,
     live: broadcast::Sender<Live>,
+    /// With another model, if the user has chosen one in an after-talk (AFT-07).
     pub setup: NewSession,
     /// Only for an after-talk: the conversation it follows. Nothing is ever added to that (AFT-04).
     pub before: Option<Before>,
@@ -34,7 +35,7 @@ impl Log {
         live: broadcast::Sender<Live>,
         id: SessionId,
     ) -> Result<Log, StoreError> {
-        let setup = store.setup(id).await?;
+        let mut setup = store.setup(id).await?;
         let events = store.events(id).await?;
         let replayed = Progress::replay(setup.settings.clone(), &events);
         let (session, progress) = replayed.map_err(StoreError::Refused)?;
@@ -50,6 +51,7 @@ impl Log {
         }
         for event in &events {
             take_in_grant(&mut policy, &event.payload);
+            setup.take_in(&event.payload);
         }
         Ok(Log {
             store,
@@ -124,6 +126,7 @@ impl Log {
         self.session.apply(&event).map_err(StoreError::Refused)?;
         self.progress.apply(&self.session, &event);
         take_in_grant(&mut self.policy, &event.payload);
+        self.setup.take_in(&event.payload);
         self.events.push(event);
         Ok(())
     }

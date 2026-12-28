@@ -4,7 +4,7 @@ use std::path::Path;
 
 use hobha_domain::Setting;
 use hobha_server::*;
-use hobha_store::SavedAgent;
+use hobha_store::{ModelChoice, SavedAgent};
 use ts_rs::{Config, TS};
 
 /// Writes `ui/src/generated`. On GitHub, a later step checks that the committed files are the same.
@@ -25,6 +25,7 @@ fn prd_10_the_typescript_types_are_written() {
     PickRequest::export_all(&config).unwrap();
     AftertalkRequest::export_all(&config).unwrap();
     Setting::export_all(&config).unwrap();
+    ModelChoice::export_all(&config).unwrap();
     AppChoices::export_all(&config).unwrap();
     LibraryPage::export_all(&config).unwrap();
     Update::export_all(&config).unwrap();

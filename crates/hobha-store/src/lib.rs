@@ -56,7 +56,16 @@ pub trait EventStore: Send + Sync {
     /// The after-talks of this conversation, oldest first, each with who its agent was there.
     async fn aftertalks(&self, of: SessionId) -> Result<Vec<(AgentId, SessionId)>, StoreError>;
 
-    /// Conversations, newest first (HIST-02). After-talks belong to them, and are not among them.
+    /// The after-talks of all these conversations in which something was said, for the library (AFT-05). Those with the
+    /// newest message come first. `words` are the ones that are searched for.
+    async fn private_talks(
+        &self,
+        of: &[SessionId],
+        words: &[String],
+    ) -> Result<Vec<PrivateTalk>, StoreError>;
+
+    /// Conversations, newest first (HIST-02). After-talks belong to them, and are not among them. But a conversation
+    /// is also found by what was said in its after-talks.
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError>;
 
     /// Deletes a conversation with everything that belongs to it, also its after-talks and the documents
@@ -84,7 +93,7 @@ pub struct ToolRow {
 #[derive(Debug, Clone)]
 pub struct Search {
     /// Parts of words, in capital or small letters. All of them are in the topic, or all of them in one
-    /// message.
+    /// message, also of an after-talk.
     pub words: Vec<String>,
     pub status: Option<SessionStatus>,
     /// To go on after the last one that was found before.
@@ -108,8 +117,20 @@ impl Search {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
     pub id: SessionId,
-    /// The first message with all the words.
+    /// The first message with all the words. Not one of an after-talk.
     pub message: Option<Seq>,
+}
+
+/// An after-talk, as the library lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrivateTalk {
+    pub id: SessionId,
+    pub parent: Parent,
+    pub messages: u32,
+    /// When something was said last.
+    pub last_at: DateTime<Utc>,
+    /// The first message with all the words that are searched for.
+    pub found: Option<Event>,
 }
 
 /// The user's choices for the whole app. They are kept on this computer only.
@@ -250,6 +271,21 @@ pub struct NewAgent {
 }
 
 impl NewSession {
+    /// The setup as it is after this event. What was saved at the beginning stays (AFT-07).
+    pub fn take_in(&mut self, event: &EventPayload) {
+        if let EventPayload::ModelChanged {
+            agent,
+            provider,
+            model,
+        } = event
+        {
+            for own in self.agents.iter_mut().filter(|own| own.id == *agent) {
+                own.provider = Some(*provider);
+                own.model.clone_from(model);
+            }
+        }
+    }
+
     /// The event that begins the conversation's log.
     #[must_use]
     pub fn first_event(&self) -> Event {

@@ -22,8 +22,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
-    AppSettings, EventStore, Found, NewAgent, NewSession, Parent, SavedAgent, SavedItems,
-    SavedProvider, Search, StoreError, ToolRow,
+    AppSettings, EventStore, Found, NewAgent, NewSession, Parent, PrivateTalk, SavedAgent,
+    SavedItems, SavedProvider, Search, StoreError, ToolRow,
 };
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -329,6 +329,65 @@ impl EventStore for PgStore {
         Ok(aftertalks)
     }
 
+    async fn private_talks(
+        &self,
+        of: &[SessionId],
+        words: &[String],
+    ) -> Result<Vec<PrivateTalk>, StoreError> {
+        let words = words.iter().map(|word| pattern(word));
+        let rows = sqlx::query(
+            "SELECT sessions.id, parent_id, parent_agent_id, said.messages, said.last_at,
+                    hit.seq, hit.at, hit.kind, hit.payload
+             FROM sessions
+             JOIN LATERAL (
+               SELECT count(*) AS messages, max(at) AS last_at FROM events
+               WHERE session_id = sessions.id AND kind = 'MessageCommitted'
+             ) AS said ON said.messages > 0
+             LEFT JOIN LATERAL (
+               SELECT seq, at, kind, payload FROM events
+               WHERE session_id = sessions.id AND kind = 'MessageCommitted'
+                 AND cardinality($2) > 0 AND payload->>'text' ILIKE ALL ($2)
+               ORDER BY seq LIMIT 1
+             ) AS hit ON true
+             WHERE parent_id = ANY ($1)
+             ORDER BY said.last_at DESC, sessions.id",
+        )
+        .bind(of.iter().map(|id| id.0).collect::<Vec<Uuid>>())
+        .bind(words.collect::<Vec<String>>())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut talks = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = SessionId(row.try_get("id")?);
+            let found = match row.try_get::<Option<i64>, _>("seq")? {
+                Some(seq) => {
+                    let kind: String = row.try_get("kind")?;
+                    let payload: Value = row.try_get("payload")?;
+                    Some(Event {
+                        session: id,
+                        seq: read_seq(seq),
+                        at: row.try_get("at")?,
+                        payload: serde_json::from_value(
+                            json!({ "kind": kind, "payload": payload }),
+                        )?,
+                    })
+                }
+                None => None,
+            };
+            talks.push(PrivateTalk {
+                id,
+                parent: Parent {
+                    session: SessionId(row.try_get("parent_id")?),
+                    agent: AgentId(row.try_get("parent_agent_id")?),
+                },
+                messages: u32::try_from(row.try_get::<i64, _>("messages")?).unwrap_or(u32::MAX),
+                last_at: row.try_get("last_at")?,
+                found,
+            });
+        }
+        Ok(talks)
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
         let words = search.words.iter().map(|word| pattern(word));
         let rows = sqlx::query(
@@ -339,7 +398,11 @@ impl EventStore for PgStore {
                  AND cardinality($1) > 0 AND payload->>'text' ILIKE ALL ($1)
                ORDER BY seq LIMIT 1
              ) AS message ON true
-             WHERE kind = 'conversation' AND (topic ILIKE ALL ($1) OR message.seq IS NOT NULL)
+             WHERE kind = 'conversation' AND (topic ILIKE ALL ($1) OR message.seq IS NOT NULL OR EXISTS (
+                 SELECT FROM sessions AS talk JOIN events ON session_id = talk.id
+                 WHERE talk.parent_id = sessions.id AND events.kind = 'MessageCommitted'
+                   AND payload->>'text' ILIKE ALL ($1)
+               ))
                AND ($2 IS NULL OR status = $2)
                AND ($3 IS NULL OR (created_at, id) < (SELECT created_at, id FROM sessions WHERE id = $3))
              ORDER BY created_at DESC, id DESC LIMIT $4",

@@ -120,3 +120,20 @@ fn aft_05_an_aftertalk_has_no_limits() {
     }
     assert!(Setting::ThinkingOffAll(true).fits_an_aftertalk());
 }
+
+/// AFT-07. In a conversation every agent keeps the model that it was set up with (AGT-04).
+#[test]
+fn aft_07_only_an_aftertalk_can_get_another_model() {
+    let changed = |number| EventPayload::ModelChanged {
+        agent: agent(number),
+        provider: uuid::Uuid::from_u128(7),
+        model: "other".into(),
+    };
+    assert_eq!(changed(1).visibility(), Visibility::UserOnly);
+    let mut conversation = Log::running(2);
+    assert!(conversation.add(changed(1)).is_err());
+
+    let mut talk = Log::draft(SessionKind::Aftertalk, vec![participant(1, Role::Speaker)]);
+    talk.add(changed(1)).unwrap();
+    assert!(talk.add(changed(2)).is_err());
+}

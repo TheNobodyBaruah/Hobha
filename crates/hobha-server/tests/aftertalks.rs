@@ -91,6 +91,7 @@ async fn aft_01_an_aftertalk_opens_with_any_agent() {
             parent: old.id,
             agent: agent.id,
             knows,
+            other_model: false,
         };
         assert_eq!(talk.aftertalk, Some(about));
         // Pressing the button again goes on with the same one.
@@ -241,4 +242,135 @@ async fn aft_05_closing_hobha_pauses_an_aftertalk_and_a_message_goes_on() {
     assert_eq!(again.id, talk.id);
     says_until_answered(&api, talk.id, "Two").await;
     assert_eq!(api.view(talk.id).await.turns, 2);
+}
+
+#[tokio::test]
+async fn aft_05_hist_02_the_library_lists_and_finds_private_talks() {
+    let home = env::temp_dir().join(format!("hobha-listed-{}", uuid::Uuid::new_v4()));
+    let store = Arc::new(MemoryStore::default());
+    let mocks = Arc::new(Mocks {
+        reply: says("Pancakes, honestly."),
+        times: 9,
+    });
+    let api = Api::start(Options {
+        workspaces: home.clone(),
+        ..options(store.clone(), mocks)
+    })
+    .await;
+    let old = over(&api, &store).await;
+    let [sam, riya] = [0, 1].map(|n| old.agents[n].id);
+    let talk = open(&api, old.id, riya, StatusCode::CREATED).await;
+    open(&api, old.id, sam, StatusCode::CREATED).await;
+    says_until_answered(&api, talk.id, "What do you eat?").await;
+    std::fs::create_dir_all(home.join(talk.id.0.to_string())).unwrap();
+    std::fs::write(home.join(talk.id.0.to_string()).join("a.txt"), "a").unwrap();
+
+    let page = api.library("").await;
+    let listed = &page.conversations[0].private_talks;
+    // Nobody has said anything to Sam yet.
+    assert_eq!((page.conversations.len(), listed.len()), (1, 1));
+    let entry = &listed[0];
+    assert_eq!((entry.id, entry.agent), (talk.id, riya));
+    assert_eq!((entry.messages, entry.files_written), (2, 1));
+    assert_eq!(entry.message, None);
+
+    let page = api.library("?query=pancakes").await;
+    let entry = &page.conversations[0];
+    assert_eq!((entry.session.id, &entry.message), (old.id, &None));
+    let hit = entry.private_talks[0].message.as_ref().unwrap();
+    assert_eq!(hit.text, "Pancakes, honestly.");
+    assert_eq!(hit.author, Author::Agent(talk.agents[0].id));
+    assert_eq!(api.library("?query=waffles").await.conversations.len(), 0);
+
+    // The export of the conversation leaves the talk out, and the talk has a file of its own (HIST-07).
+    let whole = api.server.export(old.id).await.unwrap();
+    assert!(!whole.json.contains("honestly") && !whole.json.contains("What do you eat"));
+    let own = api.server.export(talk.id).await.unwrap();
+    assert!(own.json.contains("honestly") && !own.json.contains("Poor Tom"));
+    let name = &own.file_name;
+    assert!(name.starts_with("Private talk with Riya, Tea 20"), "{name}");
+
+    assert_eq!(delete(&api, talk.id).await, StatusCode::NO_CONTENT);
+    assert_eq!(api.library("").await.conversations[0].private_talks, []);
+    let again = open(&api, old.id, riya, StatusCode::CREATED).await;
+    assert_ne!(again.id, talk.id);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn aft_07_the_view_says_that_another_model_answers() {
+    let (api, store) = Api::new(says("Hm.")).await;
+    let old = over(&api, &store).await;
+    let talk = open(&api, old.id, old.agents[0].id, StatusCode::CREATED).await;
+    let choose = async |id: SessionId, model: &str| {
+        let chosen = json!({ "provider": uuid::Uuid::from_u128(7), "model": model });
+        let request = api.request(Method::PUT, &path(id, "/model"));
+        request.json(&chosen).send().await.unwrap()
+    };
+    let refused = choose(talk.id, " ").await;
+    assert!(refused.status().is_client_error());
+    assert!(!api.view(talk.id).await.aftertalk.unwrap().other_model);
+
+    assert_eq!(
+        choose(talk.id, "other/model").await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let now = api.view(talk.id).await;
+    assert!(now.aftertalk.unwrap().other_model);
+    assert_eq!(now.agents[0].model, "other/model");
+    assert_eq!(now.agents[0].provider, Some(uuid::Uuid::from_u128(7)));
+    // The conversation keeps its model.
+    assert_eq!(api.view(old.id).await, old);
+    let refused = problem(choose(old.id, "other/model").await, StatusCode::CONFLICT).await;
+    assert!([Reason::Over, Reason::NotInAftertalk].contains(&refused.reason));
+}
+
+/// Otherwise the user would get to see one that is gone a moment later.
+#[tokio::test]
+async fn aft_05_hist_08_an_aftertalk_that_is_being_deleted_is_not_opened_again() {
+    let store = Arc::new(SlowStore::default());
+    let api = Api::on(store.clone(), says("Hm.")).await;
+    let old = over(&api, &store.0).await;
+    let riya = old.agents[1].id;
+    let talk = open(&api, old.id, riya, StatusCode::CREATED).await;
+    let (deleted, again) = tokio::join!(delete(&api, talk.id), async {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        open(&api, old.id, riya, StatusCode::CREATED).await
+    });
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert_ne!(again.id, talk.id);
+    assert_eq!(api.view(again.id).await.id, again.id);
+}
+
+/// HIST-07: the file names each service that has answered, and not only the last one.
+#[tokio::test]
+async fn aft_07_the_export_names_every_service_that_answered() {
+    let store = Arc::new(MemoryStore::default());
+    let mocks = Arc::new(Mocks {
+        reply: says("Hm."),
+        times: 9,
+    });
+    let api = Api::start(Options {
+        saved: store.clone(),
+        ..options(store.clone(), mocks)
+    })
+    .await;
+    let old = over(&api, &store).await;
+    let talk = open(&api, old.id, old.agents[0].id, StatusCode::CREATED).await;
+    for label in ["First", "Second", "Never used"] {
+        let service = json!({ "kind": "ollama", "label": label, "address": null, "key": null });
+        let saved = api.post("/api/providers", service).await;
+        let saved: ProviderView = saved.json().await.unwrap();
+        if label != "Never used" {
+            let chosen = json!({ "provider": saved.id, "model": "small" });
+            let request = api.request(Method::PUT, &path(talk.id, "/model"));
+            let answer = request.json(&chosen).send().await.unwrap();
+            assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+        }
+    }
+    let file: Value =
+        serde_json::from_str(&api.server.export(talk.id).await.unwrap().json).unwrap();
+    let names = file["services"].as_array().unwrap().iter();
+    let names: Vec<&str> = names.map(|one| one["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["First", "Second"]);
 }

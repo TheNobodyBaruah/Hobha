@@ -247,6 +247,13 @@ impl Thread {
             {
                 thread.bases.push(Base::new(place, *up_to, None));
             }
+            if let EventPayload::ModelChanged { agent: own, .. } = &moment.event.payload
+                && *own == me
+                && moment.chapter == Chapter::Now
+            {
+                thread.forget_tools(asking);
+                offered = None;
+            }
             // `reading` is the only way to an event here. It leaves out what this agent may not know, such as
             // thoughts, or anything after it was shot (THK-03, ELM-04).
             let kind = match moment.reading {
@@ -373,6 +380,22 @@ impl Thread {
             thread.open = shown(turn.steps);
         }
         thread
+    }
+
+    /// Another model answers from here on (AFT-07). What the last one needs back is only for that one (THK-04), and the
+    /// numbers of its calls are its service's own, which another service can refuse. The agent's words stay.
+    fn forget_tools(&mut self, asking: u64) {
+        for part in &mut self.parts {
+            if let Kind::Own { began, text, .. } = &part.kind {
+                let own = Kind::Own {
+                    began: *began,
+                    text: text.clone(),
+                    data: None,
+                    steps: Vec::new(),
+                };
+                *part = Part::new(part.seq, own, asking);
+            }
+        }
     }
 
     /// What is left after `base`. Whatever says how things are now stays.

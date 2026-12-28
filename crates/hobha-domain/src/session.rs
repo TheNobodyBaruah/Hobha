@@ -131,7 +131,7 @@ impl Session {
             EventPayload::ShotFired {
                 shooter, target, ..
             } => self.apply_shot(*shooter, *target, event.seq)?,
-            EventPayload::ToldTheRest {} => {
+            EventPayload::ToldTheRest {} | EventPayload::ModelChanged { .. } => {
                 if self.kind != SessionKind::Aftertalk {
                     return Err(self.impossible_change());
                 }

@@ -68,14 +68,18 @@ impl Actor {
             .collect()
     }
 
-    /// Tells the user once in a conversation, not in every turn.
+    /// Tells the user once in a conversation, not in every turn. But once more for another model (AFT-07).
     pub(crate) async fn say_tools_are_left_out(
         &mut self,
         agent: AgentId,
         why: WhyNoTools,
     ) -> Result<(), Halt> {
         let payload = EventPayload::ToolsLeftOut { agent, why };
-        if !self.log.events.iter().any(|event| event.payload == payload) {
+        let mut of_this_model = self.log.events.iter().rev().take_while(|event| {
+            let payload = &event.payload;
+            !matches!(payload, EventPayload::ModelChanged { .. })
+        });
+        if !of_this_model.any(|event| event.payload == payload) {
             self.log.record(payload).await?;
         }
         Ok(())

@@ -4,6 +4,7 @@
   import { Choices } from './choices.svelte'
   import type { AgentId } from './generated/AgentId'
   import type { OpenProblem } from './generated/OpenProblem'
+  import type { PrivateTalkView } from './generated/PrivateTalkView'
   import { newDraft } from './draft'
   import type { SessionStatus } from './generated/SessionStatus'
   import type { SessionView } from './generated/SessionView'
@@ -87,12 +88,26 @@
     } else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))
     else watch(new Talk(api, session.id, message))
   }
+  /** Opens a private talk from the library, with its conversation behind it, where its way back leads. */
+  function openPrivate(api: Api, session: SessionView, { id, message }: PrivateTalkView) {
+    const startAt = message?.seq ?? null
+    if (after?.on === 'talk' && after.talk.id === id) {
+      after.talk.startAt = startAt // it is still open, perhaps with half a message in it
+      screen = 'talk'
+      return
+    }
+    open(api, session, null)
+    after?.talk.leave()
+    after = { talk: new Talk(api, id, startAt), on: screen }
+  }
   function goOn() {
     closeAfter('library')
     if (reading) watch(reading)
     reading = null
   }
+  /** A conversation, or one private talk. */
   function deleted(id: string) {
+    if (after?.talk.id === id) closeAfter(after.on)
     if (talk?.id === id) {
       closeAfter('talk')
       talk.leave()
@@ -201,6 +216,7 @@
         bind:search
         {talk}
         onopen={(session, message) => open(ready, session, message)}
+        onprivate={(session, aside) => openPrivate(ready, session, aside)}
         ondeleted={deleted}
       />
     {:else if screen === 'talk' && talk}

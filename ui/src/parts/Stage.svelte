@@ -98,6 +98,7 @@
 
 <style>
   .stage {
+    isolation: isolate; /* its layers stay below the open panel and the thoughts */
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     min-height: 0;

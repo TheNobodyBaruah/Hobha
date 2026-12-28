@@ -165,6 +165,7 @@ impl Progress {
             | EventPayload::SummaryCreated { .. }
             | EventPayload::MessagesLeftOut { .. }
             | EventPayload::ToldTheRest {}
+            | EventPayload::ModelChanged { .. }
             | EventPayload::ShotFired { .. } => {} // `next_speaker` looks at who can still speak
         }
         self.last_event = Some(event.at);

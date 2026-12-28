@@ -12,7 +12,9 @@ use hobha_llm::ChatProvider;
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_sandbox::Container;
 use hobha_server::*;
-use hobha_store::{AppSettings, EventStore, Found, NewSession, Search, StoreError, ToolRow};
+use hobha_store::{
+    AppSettings, EventStore, Found, NewSession, PrivateTalk, Search, StoreError, ToolRow,
+};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel};
 use hobha_tools::{Ask, Download, GetPage, Kind, Reply, WebError};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
@@ -327,11 +329,20 @@ impl EventStore for SlowStore {
         self.0.aftertalks(of).await
     }
 
+    async fn private_talks(
+        &self,
+        of: &[SessionId],
+        words: &[String],
+    ) -> Result<Vec<PrivateTalk>, StoreError> {
+        self.0.private_talks(of, words).await
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
         self.0.find(search).await
     }
 
     async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
+        sleep(Duration::from_millis(100)).await;
         self.0.delete(id).await
     }
 

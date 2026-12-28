@@ -8,8 +8,8 @@ use hobha_domain::{
 };
 use hobha_store::{
     AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, McpServer, Meaning,
-    MessagePiece, NewDocument, NewSession, Outline, Piece, SavedAgent, SavedItems, SavedProvider,
-    Search, SearchIn, StoreError, ToolFrom, ToolRow, Unread,
+    MessagePiece, NewDocument, NewSession, Outline, Piece, PrivateTalk, SavedAgent, SavedItems,
+    SavedProvider, Search, SearchIn, StoreError, ToolFrom, ToolRow, Unread,
 };
 use uuid::Uuid;
 
@@ -156,23 +156,36 @@ impl EventStore for MemoryStore {
         Ok(aftertalks.collect())
     }
 
+    async fn private_talks(
+        &self,
+        of: &[SessionId],
+        words: &[String],
+    ) -> Result<Vec<PrivateTalk>, StoreError> {
+        let saved = self.saved.lock().unwrap();
+        let talks = saved.values().filter_map(|saved| {
+            let parent = saved
+                .setup
+                .parent
+                .filter(|parent| of.contains(&parent.session))?;
+            let is_message =
+                |event: &&Event| matches!(event.payload, EventPayload::MessageCommitted { .. });
+            let messages: Vec<&Event> = saved.events.iter().filter(is_message).collect();
+            Some(PrivateTalk {
+                id: saved.setup.id,
+                parent,
+                messages: u32::try_from(messages.len()).unwrap_or(u32::MAX),
+                last_at: messages.iter().map(|event| event.at).max()?,
+                found: first_with(saved, words).cloned(),
+            })
+        });
+        let mut talks: Vec<PrivateTalk> = talks.collect();
+        talks.sort_by_key(|talk| (Reverse(talk.last_at), talk.id.0));
+        Ok(talks)
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
-        let words: Vec<String> = search
-            .words
-            .iter()
-            .map(|word| word.to_lowercase())
-            .collect();
-        let has_all = |text: &str| {
-            let text = text.to_lowercase();
-            words.iter().all(|word| text.contains(word))
-        };
-        let message = |saved: &Saved| {
-            let mut events = saved.events.iter().filter(|_| !words.is_empty());
-            let found = events.find(|event| {
-                matches!(&event.payload, EventPayload::MessageCommitted { text, .. } if has_all(text))
-            });
-            found.map(|event| event.seq)
-        };
+        let words = &search.words;
+        let message = |saved: &Saved| first_with(saved, words).map(|event| event.seq);
         let place = |saved: &Saved| (saved.setup.at, saved.setup.id.0);
 
         let saved = self.saved.lock().unwrap();
@@ -192,7 +205,18 @@ impl EventStore for MemoryStore {
                     .status
                     .is_none_or(|status| saved.session.status == status)
             })
-            .filter(|saved| has_all(&saved.setup.topic) || message(saved).is_some())
+            .filter(|one| {
+                let is_its = |talk: &&Saved| {
+                    let parent = talk.setup.parent;
+                    parent.is_some_and(|parent| parent.session == one.setup.id)
+                };
+                has_all(&one.setup.topic, words)
+                    || message(one).is_some()
+                    || saved
+                        .values()
+                        .filter(is_its)
+                        .any(|talk| message(talk).is_some())
+            })
             .collect();
         found.sort_by_key(|saved| Reverse(place(saved)));
         let found = found.into_iter().take(search.most as usize);
@@ -649,4 +673,18 @@ impl MemoryStore {
 /// HIST-05: one conversation at a time. After-talks do not count.
 fn is_running(session: &Session) -> bool {
     session.kind == SessionKind::Conversation && UNFINISHED.contains(&session.status)
+}
+
+/// Are all the words in this text, in capital or small letters?
+fn has_all(text: &str, words: &[String]) -> bool {
+    let text = text.to_lowercase();
+    words.iter().all(|word| text.contains(&word.to_lowercase()))
+}
+
+/// The first message with all the words. Without words there is none.
+fn first_with<'a>(saved: &'a Saved, words: &[String]) -> Option<&'a Event> {
+    let mut events = saved.events.iter().filter(|_| !words.is_empty());
+    events.find(|event| {
+        matches!(&event.payload, EventPayload::MessageCommitted { text, .. } if has_all(text, words))
+    })
 }

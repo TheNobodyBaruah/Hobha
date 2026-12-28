@@ -154,6 +154,7 @@ impl Actor {
             }
             self.log.record(payload).await?;
         }
+        self.meet_the_new_model().await?;
         Ok(())
     }
 

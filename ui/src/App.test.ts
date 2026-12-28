@@ -63,7 +63,7 @@ const session = (more = {}) => ({
   running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, aftertalk: null, ...more,
 })
 const library = (...sessions: object[]) => ({
-  conversations: sessions.map((session) => ({ session, message: null })),
+  conversations: sessions.map((session) => ({ session, message: null, private_talks: [] })),
   more: false,
 })
 const refuse = (reason: string, message: string) => Response.json({ reason, message, agent: null }, { status: 409 })
@@ -1306,7 +1306,7 @@ test('hist-02 search shows the message, and opens the conversation there', async
   answers['GET /api/sessions?query=ph'] = () => new Promise<object>((resolve) => (answerLate = resolve))
   const message = { seq: 2, author: { agent: 'a1' }, text: 'It is a <b>smartphone</b> age.' }
   answers['GET /api/sessions?query=phone+%3F&state=ended'] = () => ({
-    conversations: [{ session: one, message }],
+    conversations: [{ session: one, message, private_talks: [] }],
     more: false,
   })
   const box = document.querySelector<HTMLInputElement>('input[type=search]')!
@@ -1344,7 +1344,7 @@ test('hist-02 a found message is shown in the conversation that is already in th
   send(said(3, { agent: 'a1' }, 'Two cups.'))
   await see('Two cups.')
   const message = { seq: 2, author: { agent: 'a1' }, text: 'One phone.' }
-  answers['GET /api/sessions?'] = () => ({ conversations: [{ session: session(), message }], more: false })
+  answers['GET /api/sessions?'] = () => ({ conversations: [{ session: session(), message, private_talks: [] }], more: false })
   press('Library')
   await see('Sam: One phone.')
   const jumped = vi.fn()
@@ -2222,8 +2222,8 @@ test('tool-03 added tools start at Deny, and their risk is explained once for ea
 
 const reply = (more: object = {}) =>
   session({
-    id: 's2', kind: 'aftertalk', status: 'draft', agents: [person('b1', 'Riya', 'emberling')], turns: 0,
-    aftertalk: { parent: 's1', agent: 'a2', knows: 'until_removed' }, ...more,
+    id: 's2', kind: 'aftertalk', status: 'draft', agents: [{ ...person('b1', 'Riya', 'emberling'), provider: 'p1', model: 'm' }], turns: 0,
+    aftertalk: { parent: 's1', agent: 'a2', knows: 'until_removed', other_model: false }, ...more,
   })
 
 /** An ended conversation in which Sam fired at Riya, and the after-talk with Riya. */
@@ -2318,7 +2318,7 @@ test('aft-06 the user lets an eliminated agent read what happened next', async (
   expect(shown()).toContain('Riya does not know the reason of the shot, or what happened after it.')
   press('Let it read what happened next')
   await vi.waitFor(() => expect(times('POST /api/sessions/s2/read-on')).toBe(1))
-  now({ last_seq: 2, aftertalk: { parent: 's1', agent: 'a2', knows: 'the_rest_too' } })
+  now({ last_seq: 2, aftertalk: { parent: 's1', agent: 'a2', knows: 'the_rest_too', other_model: false } })
   send(event(2, 'ToldTheRest', {}))
   await see('Riya has read the reason of the shot, and what happened after it.')
   await vi.waitFor(() => {
@@ -2339,7 +2339,7 @@ test('aft-06 if that fails, the button is there again', async () => {
 
 test('aft-05 its tools can be turned on before the first message, and there are no limits', async () => {
   await withRiya()
-  press('Thinking and tools…')
+  press('Model, thinking and tools…')
   await see('Off, from the next answer on')
   await see('Deny” counts at once')
   for (const name of ['Who speaks next', 'Only listen', 'How long', 'Until I press Stop']) expect(shown(), name).not.toContain(name)
@@ -2348,7 +2348,9 @@ test('aft-05 its tools can be turned on before the first message, and there are 
   await vi.waitFor(() =>
     expect(sent('PUT /api/sessions/s2/grants')).toEqual([{ agent: 'b1', tool: 'read_document', mode: 'allow' }]),
   )
+  await vi.waitFor(() => expect(document.querySelector('form.card')).toBeNull())
   expect(times('PATCH /api/sessions/s2/settings')).toBe(0)
+  expect(times('PUT /api/sessions/s2/model')).toBe(0) // it was not touched
 })
 
 test('aft-01 hist-05 an after-talk from the library leaves the running conversation its Stop', async () => {
@@ -2387,4 +2389,221 @@ test('aft-01 hist-02 the library opens the conversation itself, also if its afte
   press('Tea?')
   await see('Milk first.')
   expect(shown()).not.toContain('Private talk')
+})
+
+const mine: ProviderView = { id: 'p2', kind: 'openai_compatible', label: 'My computer', address: 'http://localhost:11434/v1', has_key: false }
+
+/** Fills in the form of a private talk. */
+function setModel(provider: string, model: string) {
+  const list = [...document.querySelectorAll<HTMLSelectElement>('form select')].find((one) =>
+    [...one.options].some((option) => option.textContent === provider),
+  )!
+  list.selectedIndex = [...list.options].findIndex((option) => option.textContent === provider)
+  list.dispatchEvent(new Event('change', { bubbles: true }))
+  type('Name of the model', model)
+}
+
+test('aft-07 another model is chosen in a private talk, and the chat says so', async () => {
+  answers['GET /api/providers'] = () => [nvidia, mine]
+  const { send, now } = await withRiya()
+  expect(shown()).not.toContain('Choose another model')
+  press('Model, thinking and tools…')
+  await see('My computer')
+  const name = () => document.querySelector<HTMLInputElement>('form input[spellcheck=false]')!
+  expect(name().value).toBe('m')
+  setModel('My computer', '  ')
+  press('Save changes')
+  expect(shown()).toContain('Choose a provider and write the name of a model.')
+  setModel('My computer', ' other/model ')
+  answers['PUT /api/sessions/s2/model'] = () => refuse('no_provider', 'Riya has no key.')
+  press('Save changes')
+  await see('Riya has no key.')
+  expect(name().value).toBe(' other/model ') // it is still there, to be corrected
+
+  answers['PUT /api/sessions/s2/model'] = () => undefined
+  press('Save changes')
+  await vi.waitFor(() => expect(document.querySelector('form.card')).toBeNull())
+  expect(sent('PUT /api/sessions/s2/model').at(-1)).toEqual({ provider: 'p2', model: 'other/model' })
+  now({
+    last_seq: 2, agents: [{ ...person('b1', 'Riya', 'emberling'), provider: 'p2', model: 'other/model' }],
+    aftertalk: { parent: 's1', agent: 'a2', knows: 'until_removed', other_model: true },
+  })
+  send(event(2, 'ModelChanged', { agent: 'b1', provider: 'p2', model: 'other/model' }))
+  await see("From here on, Riya's answers come from a different model: other/model.")
+  await see('Answers now come from another model: other/model')
+})
+
+test('aft-07 a model whose provider was deleted can be replaced', async () => {
+  answers['GET /api/providers'] = () => [mine]
+  const { now } = await withRiya()
+  now({ agents: [{ ...person('b1', 'Riya', 'emberling'), provider: null, model: 'm' }] })
+  answers['POST /api/sessions/s2/messages'] = () => refuse('no_provider', 'Riya has no provider.')
+  type('Your message', 'Why you?')
+  press('Send')
+  await see('Riya has no provider.')
+  press('Choose another model…')
+  await see('My computer')
+  setModel('My computer', 'other/model')
+  press('Save changes')
+  await vi.waitFor(() =>
+    expect(sent('PUT /api/sessions/s2/model')).toEqual([{ provider: 'p2', model: 'other/model' }]),
+  )
+  expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Why you?') // nothing typed is lost
+})
+
+test('aft-07 another model is offered when an answer fails, until one arrives', async () => {
+  const { send } = await withRiya()
+  const fails = (seq: number) => event(seq, 'TurnCancelled', { agent: 'b1', turn: seq - 1, reason: { failed: 'the service is down' } })
+  send(event(2, 'TurnStarted', { agent: 'b1', tools: [] }))
+  send(fails(3))
+  await see('Riya could not answer: the service is down')
+  await see('Another model can go on with this talk. Choose one, and then write again.')
+  send(event(4, 'TurnStarted', { agent: 'b1', tools: [] }))
+  send(said(5, agent('b1'), 'Here I am.'))
+  await see('Here I am.')
+  expect(shown()).not.toContain('Another model can go on')
+  send(event(6, 'TurnStarted', { agent: 'b1', tools: [] }))
+  send(fails(7))
+  await see('Another model can go on')
+  send(event(8, 'ModelChanged', { agent: 'b1', provider: 'p1', model: 'n' }))
+  await see('come from a different model: n.')
+  expect(shown()).not.toContain('Another model can go on')
+})
+
+test('hist-07 a private talk has an export of its own, once something was said', async () => {
+  const { send, now } = await withRiya()
+  now({ status: 'running', last_seq: 3 })
+  send(event(2, 'SessionStarted', {}))
+  send(said(3, 'user', 'Why you?'))
+  await see('Why you?')
+  vi.mocked(exportConversation).mockResolvedValueOnce('Private talk.json')
+  await vi.waitFor(() => press('Export'))
+  await see('Saved as “Private talk.json”.')
+  expect(exportConversation).toHaveBeenLastCalledWith('s2')
+})
+
+const aside = (more: object = {}) =>
+  ({ id: 's2', agent: 'a2', messages: 3, last_at: '2026-12-24T11:00:00Z', files_written: 0, message: null, ...more })
+/** The library with one conversation that has these private talks. */
+const withTalks = (session: object, ...private_talks: object[]) =>
+  ({ conversations: [{ session, message: null, private_talks }], more: false })
+
+test('aft-05 hist-02 the library lists private talks, and opens them with their conversation behind', async () => {
+  const { send } = await withRiya()
+  const ended = session({ status: 'ended', agents: afterwards, last_seq: 2, clock_runs: false })
+  const message = { seq: 3, author: agent('b1'), text: 'Ask <b>Sam</b>, please.' }
+  answers['GET /api/sessions?'] = () => withTalks(ended, aside({ message }), aside({ id: 's3', agent: 'a1', messages: 1 }))
+  type('Your message', 'Half a')
+  press('Library')
+  await see('Private talk with Riya')
+  await see('Private talk with Sam')
+  expect(shown()).toContain('3 messages')
+  expect(shown()).toContain('1 message ')
+  expect(shown()).toContain('Riya: Ask <b>Sam</b>, please.') // and not “An agent”
+  // The one that is open already keeps what was typed.
+  press('Private talk with Riya')
+  await see('About “Tea?”')
+  expect(document.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Half a')
+  send(event(2, 'SessionStarted', {}))
+
+  // Another one takes its place. It is opened by its number, and no new one is made.
+  const made = times('POST /api/sessions/s1/aftertalks')
+  answers['GET /api/sessions/s3'] = () => reply({ id: 's3', agents: [person('c1', 'Sam', 'dewdrop')], last_seq: 2 })
+  answers['GET /api/sessions/s3/events?after=0'] = () => new Response(new ReadableStream({}))
+  press('Library')
+  await see('Private talk with Sam')
+  press('Private talk with Sam')
+  await see('Write the first message to Sam.')
+  expect(times('POST /api/sessions/s1/aftertalks')).toBe(made)
+  press('← Back to the conversation')
+  await see('Milk first.')
+})
+
+test('hist-02 a found message of a private talk is shown there', async () => {
+  const ended = session({ status: 'ended', agents: afterwards, last_seq: 2, clock_runs: false })
+  const message = { seq: 3, author: agent('b1'), text: 'Ask Sam.' }
+  answers['GET /api/sessions?'] = () => withTalks(ended, aside({ message }))
+  answers['GET /api/sessions/s1'] = () => ended
+  answers['GET /api/sessions/s1/events?after=0'] = () => events(said(1, agent('a1'), 'Milk first.'))
+  answers['GET /api/sessions/s2'] = () => reply({ status: 'paused', last_seq: 3 })
+  answers['GET /api/sessions/s2/events?after=0'] = () => events(said(2, 'user', 'Why?'), said(3, agent('b1'), 'Ask Sam.'))
+  open()
+  await see('Who speaks next')
+  press('Library')
+  await see('Riya: Ask Sam.')
+  const jumped = vi.fn()
+  Element.prototype.scrollIntoView = function () {
+    jumped(this.textContent)
+  }
+  press('Private talk with Riya')
+  await vi.waitFor(() => expect(jumped).toHaveBeenCalledWith(expect.stringContaining('Ask Sam.')))
+  press('← Back to the conversation')
+  await see('This conversation is over')
+  press('← Library')
+  await see('3 messages')
+})
+
+test('hist-08 deleting says how many private talks go too, and one can go alone', async () => {
+  await withRiya()
+  const ended = session({ status: 'ended', agents: afterwards, last_seq: 2, clock_runs: false })
+  answers['GET /api/sessions?'] = () => withTalks(ended, aside({ files_written: 2 }), aside({ id: 's3', agent: 'a1', files_written: 1 }))
+  press('Library')
+  await see('Private talk with Sam')
+  press('Delete “Tea?”')
+  await see('is lost, and so are its 2 private talks and the 3 files that its agents wrote.')
+  press('No')
+  press('Delete the private talk with Riya')
+  await see('is lost, and so are the 2 files that Riya wrote.')
+  press('Yes, delete')
+  await vi.waitFor(() => expect(shown()).not.toContain('Private talk with Riya'))
+  expect(times('DELETE /api/sessions/s2')).toBe(1)
+  expect(times('DELETE /api/sessions/s1')).toBe(0)
+  press('Delete “Tea?”')
+  await see('is lost, and so are its private talk and the file that its agents wrote.')
+  // It was open in the place of its conversation, which is there again.
+  press('Conversation')
+  await see('Milk first.')
+  expect(shown()).not.toContain('Private talk with Riya')
+})
+
+test('aft-07 a model that was chosen during an answer is shown, and can be taken back', async () => {
+  answers['GET /api/providers'] = () => [nvidia, mine]
+  answers['PUT /api/sessions/s2/model'] = () => undefined
+  const { send, now } = await withRiya()
+  now({ status: 'running', last_seq: 3 })
+  send(event(2, 'SessionStarted', {}))
+  send(event(3, 'TurnStarted', { agent: 'b1', tools: [] }))
+  await see('Riya is thinking…')
+  const choose = async (provider: string, model: string) => {
+    press('Model, thinking and tools…')
+    await see('My computer')
+    setModel(provider, model)
+    press('Save changes')
+    await vi.waitFor(() => expect(document.querySelector('form.card')).toBeNull())
+  }
+  await choose('My computer', 'other/model')
+  await see('From the next answer on: other/model')
+  // A choice that fails leaves the one before.
+  answers['PUT /api/sessions/s2/model'] = () => refuse('no_provider', 'Riya has no key.')
+  press('Model, thinking and tools…')
+  await see('My computer')
+  expect(document.querySelector<HTMLInputElement>('form input[spellcheck=false]')!.value).toBe('other/model')
+  setModel('NVIDIA', 'third')
+  press('Save changes')
+  await see('Riya has no key.')
+  expect(shown()).toContain('From the next answer on: other/model')
+  press('Cancel')
+  // Back to the first one. No event says so, because nothing has changed.
+  answers['PUT /api/sessions/s2/model'] = () => undefined
+  await choose('NVIDIA', 'm')
+  expect(sent('PUT /api/sessions/s2/model').at(-1)).toEqual({ provider: 'p1', model: 'm' })
+  expect(shown()).not.toContain('From the next answer on')
+
+  await choose('My computer', 'other/model')
+  await see('From the next answer on: other/model')
+  send(said(4, agent('b1'), 'Well.'))
+  send(event(5, 'ModelChanged', { agent: 'b1', provider: 'p2', model: 'other/model' }))
+  send(event(6, 'TurnStarted', { agent: 'b1', tools: [] }))
+  await see('come from a different model: other/model.')
+  expect(shown()).not.toContain('From the next answer on')
 })

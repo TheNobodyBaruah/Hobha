@@ -8,6 +8,7 @@ import type { AgentView } from './generated/AgentView'
 import type { Author } from './generated/Author'
 import type { Event } from './generated/Event'
 import type { GrantMode } from './generated/GrantMode'
+import type { ModelChoice } from './generated/ModelChoice'
 import type { SessionView } from './generated/SessionView'
 import type { Setting } from './generated/Setting'
 import type { Source } from './generated/Source'
@@ -104,6 +105,10 @@ export class Talk {
   stopping = $state(false)
   /** The agent of an after-talk gets to read the rest, but not before its answer is over (AFT-06). */
   telling = $state(false)
+  /** The model of an after-talk could not answer, so another one is offered (AFT-07). */
+  stuck = $state(false)
+  /** The model that takes over after the answer that is going on (AFT-07). */
+  nextModel = $state.raw<ModelChoice | null>(null)
   question = $state.raw<Question | null>(null)
   /** The shot whose scene can be seen right now (ELM-07). */
   scene = $state.raw<Shot | null>(null)
@@ -267,6 +272,17 @@ export class Talk {
     return told
   }
 
+  /** AFT-07. Choosing the one that answers now takes back a choice that still waits. */
+  async chooseModel(chosen: ModelChoice): Promise<boolean> {
+    const before = this.nextModel
+    this.nextModel = chosen // before asking, because the change itself may arrive before the answer
+    const done = await this.#attempt(() => this.#api.chooseModel(this.id, chosen))
+    const now = this.partner
+    if (!done) this.nextModel = before
+    else if (chosen.provider === now?.provider && chosen.model === now.model) this.nextModel = null
+    return done
+  }
+
   /** Sends what was typed. If that fails, it stays in the box. */
   async say(): Promise<boolean> {
     const typed = this.typed
@@ -279,7 +295,14 @@ export class Talk {
     message.to ??= this.to
     this.typed = ''
     this.later.push(message)
-    const said = await this.#attempt(() => this.#api.say(this.id, message))
+    const said = await this.#attempt(async () => {
+      try {
+        await this.#api.say(this.id, message)
+      } catch (error) {
+        if (this.partner && error instanceof Refusal && error.reason === 'no_provider') this.stuck = true
+        throw error
+      }
+    })
     if (said) this.to = null
     else {
       this.#saidAlready(message.text)
@@ -394,6 +417,8 @@ export class Talk {
     this.waiting = false
     this.summing = false
     this.question = null
+    this.stuck = false
+    this.nextModel = null
     this.toolless = {}
     this.later = []
     this.laterPicks = []
@@ -558,6 +583,7 @@ export class Talk {
         const { author, text, to, cut_off, sources } = event.payload
         if (author === 'user') this.#saidAlready(text)
         else {
+          this.stuck = false
           this.#thought('not_available', '') // unless there is one
           this.#endTurn()
           this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
@@ -610,7 +636,18 @@ export class Talk {
       case 'TurnCancelled': {
         this.#endTurn()
         const { agent, reason } = event.payload
-        if (typeof reason === 'object' && reason) note(`${this.name({ agent })} could not answer: ${reason.failed}`)
+        if (typeof reason === 'object' && reason) {
+          note(`${this.name({ agent })} could not answer: ${reason.failed}`)
+          this.stuck = this.partner !== null
+        }
+        return
+      }
+      case 'ModelChanged': {
+        const { agent, model } = event.payload
+        this.stuck = false
+        this.nextModel = null
+        delete this.toolless[agent] // the new one may be able to use them
+        note(`From here on, ${this.name({ agent })}'s answers come from a different model: ${model}.`)
         return
       }
       case 'SummaryCreated':

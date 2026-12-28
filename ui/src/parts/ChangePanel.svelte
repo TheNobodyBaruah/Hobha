@@ -1,8 +1,9 @@
-<!-- What can be changed while a conversation runs or is paused (CONV-05, RUN-02, RUN-07, RUN-09). -->
+<!-- What can be changed while a conversation runs or is paused (CONV-05, RUN-02, RUN-07, RUN-09, AFT-07). -->
 <script lang="ts">
   import type { Api } from '../api'
   import { toForm, toLimits } from '../draft'
   import type { AgentView } from '../generated/AgentView'
+  import type { ProviderView } from '../generated/ProviderView'
   import type { Setting } from '../generated/Setting'
   import type { Settings } from '../generated/Settings'
   import type { ThinkingView } from '../generated/ThinkingView'
@@ -37,8 +38,8 @@
 
   /** What each agent's model can do about its thinking, as soon as Hobha has said so. */
   const models = $state<Record<string, ThinkingView>>({})
-  async function askAbout({ id, provider, model }: AgentView) {
-    if (!provider) return
+  async function askAbout({ id, provider, model }: Pick<AgentView, 'id' | 'provider' | 'model'>) {
+    if (!provider || !model) return
     // Without an answer there is only no notice.
     const answer = await api.thinking(provider, model).catch(() => null)
     if (answer) models[id] = answer
@@ -50,6 +51,34 @@
       .map(({ id, name, thinking }) => ({ id, name, note: thinkingNote(models[id] ?? null, thinking, thinkingOff) }))
       .filter(({ note }) => note),
   )
+
+  // Only the agent of a private talk can get another model (AFT-07).
+  // svelte-ignore state_referenced_locally
+  const partner = $state.snapshot(talk.partner)
+  /** The user may have chosen another one already, which waits for the end of an answer. */
+  // svelte-ignore state_referenced_locally
+  const current = talk.nextModel ?? { provider: partner?.provider ?? null, model: partner?.model ?? '' }
+  let provider = $state(current.provider)
+  let model = $state(current.model)
+  let providers = $state<ProviderView[]>([])
+  if (partner) {
+    // One that was deleted since then is not in the list, so nothing is chosen there.
+    // svelte-ignore state_referenced_locally
+    void api.providers().then((all) => (providers = all), () => {})
+  }
+  const chosen = $derived({ provider, model: model.trim() })
+  const isNew = $derived(partner !== null && (chosen.provider !== current.provider || chosen.model !== current.model))
+  function askAnew() {
+    if (!partner) return
+    delete models[partner.id] // what is known is about the other one
+    void askAbout({ id: partner.id, ...chosen })
+  }
+  // svelte-ignore state_referenced_locally
+  if (talk.nextModel) askAnew()
+  async function saveModel(): Promise<boolean> {
+    if (!isNew || !chosen.provider) return true
+    return talk.chooseModel({ provider: chosen.provider, model: chosen.model })
+  }
 
   let tools = $state<ToolView[]>([])
   // Without an answer the rest of the form still works.
@@ -81,6 +110,10 @@
     const after = toLimits(limits, new Date())
     wrong = typeof after === 'string' ? after : ''
     if (typeof after === 'string') return
+    if (isNew && (!chosen.provider || !chosen.model)) {
+      wrong = 'Choose a provider and write the name of a model.'
+      return
+    }
     const changes: Setting[] = []
     // Compared as filled in: the same clock time could otherwise be taken for tomorrow's.
     const same = (['limit', 'minutes', 'clock'] as const).every((field) => limits[field] === formBefore[field])
@@ -99,7 +132,7 @@
     if (takesPart !== before.user_takes_part) changes.push({ name: 'user_takes_part', value: takesPart })
     if (thinkingOff !== before.thinking_off_all) changes.push({ name: 'thinking_off_all', value: thinkingOff })
     busy = true
-    const work = [saveGrants, ...changes.map((change) => () => talk.change(change))]
+    const work = [saveGrants, saveModel, ...changes.map((change) => () => talk.change(change))]
     for (const change of work) {
       if (!(await change())) {
         wrong = talk.problem
@@ -124,6 +157,22 @@
       <legend>Who speaks next</legend>
       <label><input type="radio" bind:group={floor} value="round_robin" /> Everyone in turn</label>
       <label><input type="radio" bind:group={floor} value="user_picks" /> I pick each speaker</label>
+    </fieldset>
+    {:else}
+    <fieldset>
+      <legend>Model</legend>
+      <label class="field">
+        Provider
+        <select bind:value={provider} onchange={askAnew}>
+          {#if !providers.some(({ id }) => id === provider)}<option value={provider}>Choose one…</option>{/if}
+          {#each providers as { id, label } (id)}<option value={id}>{label}</option>{/each}
+        </select>
+      </label>
+      <label class="field">
+        Name of the model
+        <input bind:value={model} onchange={askAnew} spellcheck="false" />
+      </label>
+      <p class="soft">It counts from the next answer on, and only in this private talk.</p>
     </fieldset>
     {/if}
     <fieldset>

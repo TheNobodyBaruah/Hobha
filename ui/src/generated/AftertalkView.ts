@@ -10,4 +10,8 @@ export type AftertalkView = { parent: SessionId,
 /**
  * Who its agent was there.
  */
-agent: AgentId, knows: Knows, };
+agent: AgentId, knows: Knows, 
+/**
+ * Its answers come from another model than in the conversation (AFT-07).
+ */
+other_model: boolean, };
