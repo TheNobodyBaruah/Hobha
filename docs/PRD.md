@@ -184,7 +184,7 @@ hobha/
 | Type sharing | `ts-rs`, Rust → TypeScript | Generated files are never edited by hand |
 | 3D | Three.js r187 or later, `WebGLRenderer`, glTF binary (`.glb`) | Pin the exact version: minor releases remove old APIs |
 | 3D assets | Blender, run headless with Python scripts | |
-| Local voices | Kokoro-82M (Apache-2.0) on the ONNX Runtime that Hobha has already, with `loqui-g2p` (MIT) turning text into sounds | Instead of `sherpa-onnx` (owner's decision), after the trial in M7.0. No `espeak-ng`: it is under the GPL |
+| Local voices | Kokoro-82M (Apache-2.0), the small version of 92 MB (owner's decision), on the ONNX Runtime that Hobha has already, with `loqui-g2p` (MIT) turning text into sounds | Instead of `sherpa-onnx` (owner's decision), after the trial in M7.0. No `espeak-ng`: it is under the GPL |
 | Window capture | Behind a `WindowCapture` trait; crate chosen in spike S3 | `xcap`, `pinray` and `scap` are candidates |
 | Encoding | ffmpeg, as a bundled separate program | Check the licence of the build you ship (H.264 encoders differ) |
 
@@ -956,7 +956,7 @@ Each phase ends with something the owner can run.
 
 ### Phase 7: Voices
 
-- M7.0 Trial: samples of the ten voices, speed and memory of two sizes of the model on the owner's computer. The owner chooses before M7.1.
+- M7.0 Trial: samples of the ten voices, speed and memory of two sizes of the model on the owner's computer. The owner chose the small one.
 - M7.1 Audio mixer, playback, volume, mute, sound effects, also for the scene of M6.2 and the user's laser.
 - M7.2 Local voices, download with its size, ten defaults, a choice for each agent with a "Listen" button.
 - M7.3 Mouth movement, timing with bubbles and chat, preparing the next turn, speed, skipping a speech, muting one agent.

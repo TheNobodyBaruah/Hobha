@@ -22,7 +22,12 @@ Newest first. Each entry says what was decided and why.
 missed as they were written:** the memory for the longest text, by both sizes, and words that are left out silently.
 Both have an answer below. With pieces of at most about 154 signs, both sizes stay under the mark for memory.
 
-**Still open, for the owner:** this limit, how it sounds, which size, and which voices.
+**What the owner chose after listening**
+
+- **The small model (92 MB).** It saves download and memory, and does not sound very different from the large one.
+- **The model gets at most about one long sentence at a time.**
+- **The ten voices of the trial become the defaults.** The owner had no objection to any of them. Each agent can get
+  another one (M7.2).
 
 The marks were written down before measuring. The processor is a Ryzen 5 4600H with 6 cores, and 6 threads were used:
 
@@ -66,7 +71,7 @@ The marks were written down before measuring. The processor is a Ryzen 5 4600H w
 - It is three months old and little used, so it stays behind one small part of `hobha-voice`. It becomes a dependency
   only with M7.2.
 
-**Not verified:** how it sounds, because only a person can judge that; macOS; and the speed beside the 3D room.
+**Not verified:** macOS, and the speed beside the 3D room.
 
 **Open for M7.3:** what happens to words that were written but not yet spoken when Hobha is killed. No committed message
 may be lost (PRD, section 12), but such words are not committed yet (VOI-09).
