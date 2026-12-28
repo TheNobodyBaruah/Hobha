@@ -15,8 +15,9 @@ Newest first. Each entry says what was decided and why.
 - **The two are out only when the scene is over.** Until then the page says "firing" and "hit", although the saved state
   has already changed.
 - **The last words leave the bubble when the bolt flies,** because they would hide it. They stay in the chat.
-- **The whole reason is shown, up to 300 characters.** A long one gets smaller letters, so that it does not hide the
-  target. In the flat view it is on the table, in the place of the bubble. It is text, never HTML (SEC-06).
+- **The whole reason is shown, up to 300 characters.** A long one gets smaller letters, so that the target
+  can be seen. In the flat view it is on the table, in the place of the bubble. In a narrow window a long one covers the
+  buttons of the stage or the names of others for these seconds. It is text, never HTML (SEC-06).
 
 **How it looks**
 
@@ -27,6 +28,18 @@ Newest first. Each entry says what was decided and why.
 - **The shooter says "listening" in the 3D room,** as ELM-07 asks. The flat view keeps the word "silenced" and the faded
   head, because everybody who listens has the word "listening" there.
 - **With less movement there is only the caption.** The two change their faces, but nobody moves and nothing flies.
+
+**Speed (STG-07).** Measured at 1080p with ten creatures and the user on integrated graphics (AMD Radeon), in a hidden
+Edge and not in the real window. One picture may take 16.7 ms for 60 pictures per second:
+
+| Milliseconds for one picture (middle value) | Calm | In the scene |
+|---|---|---|
+| Simple, High | 8.0 to 8.1 | 8.1 to 8.4 |
+| Living room, High | 8.9 to 9.0 | 9.0 to 9.3 |
+| Horror, High | 8.8 to 9.2 | 8.7 to 10.3 |
+| Living room, Low | 5.0 to 5.2 | 5.0 to 5.3 |
+
+The first picture of a scene, when its shapes are made, took 10 to 23 ms.
 
 **In a replay (HIST-06)**
 

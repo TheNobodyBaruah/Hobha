@@ -149,7 +149,15 @@
     line-height: 1.3;
   }
 
-  /* On the table, where there is nobody. */
+  /* In a narrow window it lies over the buttons for these seconds, and not over the front row. */
+  @media (max-width: 45rem) {
+    .caption.long {
+      z-index: 3;
+      bottom: 0.5rem;
+    }
+  }
+
+  /* On the table. In a narrow window it can cover the names of others, but not the two in the scene. */
   .caption.flat {
     top: 51%;
     bottom: auto;

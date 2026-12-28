@@ -360,7 +360,8 @@ export class Talk {
     const goes = this.replay?.playing ?? false
     this.scene =
       fired?.kind === 'ShotFired' ? { ...fired.payload, at: position - shot!.at, since: performance.now(), goes } : null
-    const flies = this.scene && this.scene.at >= BEATS.fires * 1000
+    // Gone when the bolt flies, and not back after the scene, also not in a fast replay.
+    const flies = shot !== undefined && shot.index > last && position - shot.at >= BEATS.fires * 1000
     this.#justSaid = author === 'user' || flies ? null : { agent: author.agent, text }
   }
 

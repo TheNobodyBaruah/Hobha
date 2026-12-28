@@ -1173,14 +1173,14 @@ test('elm-07 stg-06 an old shot has no scene, and run-06 Stop ends one at once',
 
 test('elm-07 hist-06 a replay shows the scene at any place, and stands still in it when it is paused', async () => {
   open()
-  const old = session({ id: 'old', topic: 'Old tea', status: 'ended', clock_runs: false, agents: afterwards, last_seq: 6 })
+  const old = session({ id: 'old', topic: 'Old tea', status: 'ended', clock_runs: false, agents: afterwards, last_seq: 7 })
   answers['GET /api/sessions?'] = () => library(old)
   answers['GET /api/sessions/old'] = () => old
   const when = (seconds: number) => new Date(Date.parse('2026-12-24T10:00:00Z') + seconds * 1000).toISOString()
   answers['GET /api/sessions/old/events?after=0'] = () =>
-    events(event(1, 'SessionStarted', {}, when(0)), fires(2, when(10)), event(3, 'TurnStarted', { agent: 'a3' }, when(10)),
-      event(4, 'MessageCommitted', { author: { agent: 'a3' }, text: 'Oh dear.', to: null, replying_to: null, cut_off: false }, when(20)),
-      event(5, 'SessionEnding', { reason: 'not_enough_speakers' }, when(20)), event(6, 'SessionEnded', {}, when(20))) // prettier-ignore
+    events(event(1, 'SessionStarted', {}, when(0)), event(2, 'MessageCommitted', { author: { agent: 'a1' }, text: 'Enough.', to: null, replying_to: null, cut_off: false }, when(10)),
+      fires(3, when(10)), event(4, 'TurnStarted', { agent: 'a3' }, when(10)), event(5, 'MessageCommitted', { author: { agent: 'a3' }, text: 'Oh dear.', to: null, replying_to: null, cut_off: false }, when(20)),
+      event(6, 'SessionEnding', { reason: 'not_enough_speakers' }, when(20)), event(7, 'SessionEnded', {}, when(20))) // prettier-ignore
   await see('New conversation')
   press('Library')
   await see('Old tea')
@@ -1202,6 +1202,16 @@ test('elm-07 hist-06 a replay shows the scene at any place, and stands still in 
   jump(14.5) // the old conversation did not wait, but its replay does
   expect(caption()).toBeUndefined()
   expect(room.played.at(-1)).toMatchObject({ scene: null, moods: { a1: 'silenced', a2: 'eliminated', a3: 'thinking' } })
+  const words = () => document.querySelector('.bubble span')?.textContent
+  for (const speed of ['1×', '8×']) {
+    press(speed)
+    jump(10.5)
+    expect(words()).toBe('Enough.')
+    for (const later of [11.5, 13.5, 14.1, 15]) {
+      jump(later)
+      expect(words(), `${later} s at ${speed}`).not.toBe('Enough.') // gone with the bolt, and they stay away
+    }
+  }
   press('End replay')
   expect(caption()).toBeUndefined()
 })
