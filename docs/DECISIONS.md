@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: No container is deleted while it is starting (TOOL-06)
+
+- **A container can only be deleted after its start has ended.** Before, an agent that was stopped during the start sent
+  the delete at once, and a second one after the start.
+- **Why:** on GitHub's computers one container still stayed after the last fix, on `main` too. Docker never refused, so
+  asking again did not help. Docker also answers "done" if there is no such container.
+- **What is not proven:** that Docker keeps a container which is deleted in the middle of its start. It fits what was
+  seen there, but in about 370 tries on the owner's PC it did not happen.
+
 ## 2026-12-28: After-talks in the library (M6.4)
 
 **What the owner decided**
