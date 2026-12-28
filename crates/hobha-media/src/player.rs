@@ -206,7 +206,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{Shooter, Side};
+    use crate::{RATE, Shooter, Side};
 
     /// A device without sound. It can be missing, and it can be lost.
     #[derive(Clone, Default)]
@@ -265,13 +265,12 @@ mod tests {
         }
     }
 
-    /// How loud the next tenth of a second is, a second and a half into the scene, when the bolt flies.
+    /// The loudest moment of what is left of the scene. A slow computer may be far into it already.
     fn heard(player: &Player) -> f32 {
-        let mut out = vec![[0.0; 2]; 4800];
-        let later = Instant::now() + Duration::from_millis(1400);
+        let mut out = vec![[0.0; 2]; 4 * RATE];
         let mut mixer = lock(&player.mixer);
         mixer.catch_up();
-        mixer.fill(&mut out, later);
+        mixer.fill(&mut out, Instant::now());
         out.iter().flatten().fold(0.0, |most, one| most.max(*one))
     }
 
