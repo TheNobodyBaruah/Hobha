@@ -2,6 +2,82 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: The trial of the voices (M7.0)
+
+**What the owner decided for Phase 7.** It is in the PRD as VOI-01 to VOI-13, and in RUN-06, RUN-07 and ELM-14.
+
+- **English only at first.** Conversations in other languages stay text.
+- **Kokoro runs on the ONNX Runtime that Hobha has already,** and not through `sherpa-onnx`, if the trial works.
+- **With voices on, the text appears sentence by sentence with the voice.** If a speaker is cut off, only what was heard
+  stays.
+- **A turn that is prepared meanwhile is thrown away if the user writes or fires.** It may not use tools or fire before
+  it is its turn.
+- **Sound effects have a switch of their own,** on by default, and are made in code.
+- **Gemini is the first cloud provider.** OpenAI's speech models end on 2027-01-06.
+- Stop and shots silence a voice at once, and Pause lets it finish. Speaking counts towards the time limit. Thoughts,
+  code, links and the user's messages are not read aloud. Voices come slightly from the side of the seat. After-talks can
+  have voices, but only one conversation is heard at a time.
+
+**Result: fast enough on the owner's Windows PC,** with Hobha's own `onnxruntime.dll` 1.31 and `ort`. **But two marks were
+missed as they were written:** the memory for the longest text, by both sizes, and words that are left out silently.
+Both have an answer below. With pieces of at most about 154 signs, both sizes stay under the mark for memory.
+
+**What the owner chose after listening**
+
+- **The small model (92 MB).** It saves download and memory, and does not sound very different from the large one.
+- **The model gets at most about one long sentence at a time.**
+- **The ten voices of the trial become the defaults.** The owner had no objection to any of them. Each agent can get
+  another one (M7.2).
+
+The marks were written down before measuring. The processor is a Ryzen 5 4600H with 6 cores, and 6 threads were used:
+
+| | Mark | Large (326 MB) | Small (92 MB) |
+|---|---|---|---|
+| Work for 10 seconds of speech | 5 s | 2.8 to 3.0 s | 3.4 s |
+| Wait after a usual first sentence | 2 s | 1.1 s | 1.3 s |
+| Wait for the first sound in a talk, middle and longest | | 1.1 and 2.5 s | 1.3 and 2.7 s |
+| The same wait while a local model (Ollama) writes | | 1.9 and 3.8 s | 2.0 and 4.3 s |
+| Most memory, sentence by sentence | 1 GB | 0.77 GB | 0.56 GB |
+| Most memory, longest possible text at once | 1 GB | **1.43 GB, missed** | **1.19 GB, missed** |
+| Work for 10 seconds with 3 threads | | 3.7 s | 4.1 s |
+| Work for 10 seconds, 6 threads, while Ollama writes | | 5.0 s | 5.4 s |
+
+- **Memory is what was in use at most.** For the longest text, 1.62 and 1.39 GB were reserved.
+- **A talk of 73 seconds had no hole between two sentences** in any of these cases, also beside Ollama. But
+  its text was there from the beginning. A model that still writes was not tried.
+- **The small model is not faster,** in either order of measuring. It only saves download and memory.
+- **Three threads look like enough.** They need a third more time and half of the processor. That was not tried beside
+  Ollama or the 3D room.
+- **The longest piece in that talk had 154 signs.** Longer sentences would have to be split, for example at a comma, which
+  was not tried. The limit has to be kept, because the memory grows with the length and is not given back.
+- **ONNX Runtime can be told not to keep memory** (`with_arena_allocator(false)`). That saves up to 0.26 GB at the end,
+  but the work takes 1.5 times as long, so it stays on.
+- **The model puts 0.3 to 0.5 seconds of silence around everything.** Hobha has to shorten it between two sentences.
+- **Some voices are louder than a sound file allows** for a few moments (up to 1.26 of 1). The mixer needs a limit.
+
+**Text into sounds: `loqui-g2p` 0.4.0**
+
+- It needs no file and no internet, and knows American and British English. Opening it takes 0.6 seconds and 0.17 GB for
+  both. Its code is under the MIT licence, and the word lists and small models in it under Apache-2.0, so the list of
+  licences has to name them (M10.3). It has no GPL code, according to its `NOTICE`.
+- **Words in other scripts, such as Chinese, Hindi or Russian, are left out silently.** This is what spoke against
+  `sherpa-onnx` too. But here the package tells which words have no sounds, so Hobha can notice it (M7.2).
+- **In 45 texts no sign was unknown to the model.** Right were simple names, money, years, "1990s", "9:30 pm", "Dr.",
+  "AI", "USA", "GPT-5", curly apostrophes, and "read" in both tenses.
+- **Wrong or odd:** "km", "kg" and "mph" are spelled, "St. Louis" becomes "S. T. Louis", "café" and "naïve" lose their
+  accent and sound wrong, "°C" is only "C", "3/4" is "three four", dates such as 24.12.2026 are read as numbers, "a lead
+  pipe" sounds like "to lead", and names such as "Siobhan" are guessed. Hobha can write some of these out before (M7.2).
+- `[word](/sounds/)` in a text changes how a word is said. Agents must not be able to use that by accident.
+- It is three months old and little used, so it stays behind one small part of `hobha-voice`. It becomes a dependency
+  only with M7.2.
+
+**Not verified:** macOS, and the speed beside the 3D room.
+
+**Open for M7.3:** what happens to words that were written but not yet spoken when Hobha is killed. No committed message
+may be lost (PRD, section 12), but such words are not committed yet (VOI-09).
+
+The trial program is not in the repository.
+
 ## 2026-12-28: The user can fire at agents (M6.5)
 
 **What the owner decided (ELM-14)**
