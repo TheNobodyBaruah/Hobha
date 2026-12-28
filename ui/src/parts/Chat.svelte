@@ -27,15 +27,19 @@
     onfocus: (agent: AgentId) => void
     /** Only for reading. */
     reading: Reading | null
+    /** Opens the private talk with one agent of a conversation that is over (AFT-01). */
+    onaftertalk?: (agent: AgentId) => void
   }
-  let { talk, focus, onfocus, reading }: Props = $props()
+  let { talk, focus, onfocus, reading, onaftertalk }: Props = $props()
 
   let list = $state<HTMLElement>()
   const follow = new Follow()
 
   const session = $derived(talk.session)
-  const open = $derived(!reading && !talk.replay && (session?.status === 'running' || session?.status === 'paused'))
-  const picks = $derived(open && (session?.settings.floor_policy === 'user_picks' || talk.waiting))
+  const open = $derived(
+    !reading && !talk.replay && (session?.status === 'running' || session?.status === 'paused' || !!talk.partner),
+  )
+  const picks = $derived(open && !talk.partner && (session?.settings.floor_policy === 'user_picks' || talk.waiting))
   const avatar = (agent: AgentId) => session?.agents.find((other) => other.id === agent)?.avatar
 
   // Follows the newest words, unless the user has scrolled up to read.
@@ -145,7 +149,9 @@
           </li>
         {/if}
       {:else}
-        {#if !talk.turn}<li class="small soft">Nobody has spoken yet.</li>{/if}
+        {#if !talk.turn}
+          <li class="small soft">{talk.partner ? `Write the first message to ${talk.partner.name}.` : 'Nobody has spoken yet.'}</li>
+        {/if}
       {/each}
       {#if talk.turn}
         {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
@@ -177,11 +183,25 @@
         After this turn: {talk.laterPicks.map((agent) => talk.name({ agent })).join(', ')}.
       </p>
     {/if}
+    {#if talk.partner && session?.aftertalk?.knows === 'until_removed'}
+      <div class="row">
+        <span class="soft">{talk.partner.name} does not know the reason of the shot, or what happened after it.</span>
+        <button class="push" disabled={talk.telling} onclick={() => talk.letReadOn()}>Let it read what happened next</button>
+      </div>
+    {/if}
     {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
     {#if talk.replay}
       <p class="soft">This is a replay. No model is asked, and nothing is changed.</p>
     {:else if session && talk.over}
       <p class="soft">This conversation is over, and can only be read.</p>
+      {#if onaftertalk}
+        <div class="row" role="group" aria-label="Private talks">
+          <span class="soft">Talk in private with</span>
+          {#each session.agents as { id, name } (id)}
+            <button aria-label="Talk with {name}" onclick={() => onaftertalk(id)}>{name}</button>
+          {/each}
+        </div>
+      {/if}
     {:else if reading?.blockedBy}
       <p class="soft">
         This conversation can only be read while “{reading.blockedBy}” is running. Pause or stop that one to go on here.
@@ -204,17 +224,19 @@
       <form onsubmit={send}>
         <textarea
           aria-label="Your message"
-          placeholder={talk.waiting ? 'It is your turn. Write a message…' : 'Write a message…'}
+          placeholder={talk.partner ? `Write to ${talk.partner.name}…` : talk.waiting ? 'It is your turn. Write a message…' : 'Write a message…'}
           bind:value={talk.typed}
           onkeydown={key}></textarea>
         <div class="row">
-          <label class="row">
-            <span class="soft">To</span>
-            <select bind:value={talk.to}>
-              <option value={null}>everyone</option>
-              {#each talk.speakers as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
-            </select>
-          </label>
+          {#if !talk.partner}
+            <label class="row">
+              <span class="soft">To</span>
+              <select bind:value={talk.to}>
+                <option value={null}>everyone</option>
+                {#each talk.speakers as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
           <button class="main push" disabled={!talk.typed.trim()}>Send</button>
         </div>
       </form>

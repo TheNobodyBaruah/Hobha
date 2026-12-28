@@ -103,6 +103,24 @@ impl Seat {
             _ => Reading::Nothing,
         }
     }
+
+    /// What an agent that was shot learns of `event` when the user lets it read what happened next (AFT-06). It
+    /// begins with the shot, now with the reason, and goes to the end. For everybody else there is no rest.
+    #[must_use]
+    pub fn read_the_rest<'a>(&self, event: &'a Event) -> Reading<'a> {
+        let is_later = match (self.state, self.state_seq) {
+            (AgentState::Eliminated, Some(shot)) => event.seq >= shot,
+            _ => false,
+        };
+        match &event.payload {
+            _ if !is_later => Reading::Nothing,
+            // It is about messages that come here as well.
+            EventPayload::SummaryCreated { .. } => Reading::Nothing,
+            payload @ EventPayload::SessionEnded {} => Reading::All(payload),
+            payload if payload.visibility() == Visibility::Public => Reading::All(payload),
+            _ => Reading::Nothing,
+        }
+    }
 }
 
 /// ELM-09: can the conversation go on? Ask this after a shot. The moderator does not count.

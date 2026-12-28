@@ -1,22 +1,24 @@
 //! What one agent has heard and said, in parts that can be left out one by one.
 
 use hobha_domain::{
-    AgentId, Author, Event, EventPayload, Progress, Reading, Seq, Session, Setting, Thought,
-    TimeLimit, one_line,
+    AgentId, Author, Event, EventPayload, Progress, Reading, Seq, Setting, Thought, TimeLimit,
+    one_line,
 };
 use hobha_llm::{ChatMessage, ChatRole, ToolCall, ToolResult};
 use hobha_store::NewSession;
 use serde_json::Value;
 
+use crate::aftertalk::turning_point;
 use crate::budget::{
     Budget, asking_size, result_size, sends_data, shorten, shorten_step, size, tokens,
 };
 use crate::prompt::{name, quote, user_label};
+use crate::story::{Chapter, Moment, Story};
 
 /// One thing that somebody said, or that happened.
 #[derive(Debug, Clone)]
 pub(crate) struct Part {
-    /// The event that it comes from.
+    /// The place in the story that it comes from.
     pub seq: Seq,
     pub kind: Kind,
     /// How many tokens it takes. It is counted once, because it is needed very often.
@@ -110,6 +112,8 @@ impl Step {
 pub(crate) enum About {
     /// Who was removed always stays.
     Shot,
+    /// What an after-talk is, and what the agent was told in it. This always stays, too.
+    Talk,
     Time,
     User,
 }
@@ -212,9 +216,7 @@ pub(crate) struct Thread {
 impl Thread {
     /// `longest` is how much of a single message is shown, and `your_turn` the line that asks for an answer.
     pub fn read(
-        setup: &NewSession,
-        session: &Session,
-        events: &[Event],
+        story: &Story,
         agent: AgentId,
         budget: Budget,
         longest: u64,
@@ -229,23 +231,28 @@ impl Thread {
         };
         let asking = size(&[ChatMessage::new(ChatRole::User, your_turn)]) + 1;
         let mut thread = Thread::default();
-        let mut news = News::new(setup, longest);
+        let mut news = News::new(story.setup, longest);
         let mut turn: Option<Turn> = None;
         let mut offered: Option<&[String]> = None;
-        let seat = session.seat(agent);
-        for (position, event) in events.iter().enumerate() {
-            let seq = event.seq;
+        for moment in story.moments(agent) {
+            let Moment {
+                place, setup, me, ..
+            } = moment;
             // Hobha itself reads this one, to know what was in the prompts. The agent is not shown it.
             if let EventPayload::MessagesLeftOut {
                 agent: own, up_to, ..
-            } = &event.payload
-                && *own == agent
+            } = &moment.event.payload
+                && *own == me
+                && moment.chapter == Chapter::Now
             {
-                thread.bases.push(Base::new(seq, *up_to, None));
+                thread.bases.push(Base::new(place, *up_to, None));
             }
-            // `read` is the only way to an event here. It leaves out what this agent may not know, such as
+            // `reading` is the only way to an event here. It leaves out what this agent may not know, such as
             // thoughts, or anything after it was shot (THK-03, ELM-04).
-            let kind = match seat.map_or(Reading::Nothing, |seat| seat.read(event)) {
+            let kind = match moment.reading {
+                _ if let Some(line) = turning_point(story, &moment, true) => {
+                    Some(Kind::State(About::Talk, line))
+                }
                 Reading::Nothing => continue,
                 Reading::ShotWithoutReason { shooter, .. } => {
                     let shooter = name(setup, shooter);
@@ -254,17 +261,20 @@ impl Thread {
                 }
                 Reading::All(payload) => match payload {
                     EventPayload::TurnStarted { tools, .. } => {
+                        turn = Some(Turn::began(place));
+                        if moment.chapter != Chapter::Now {
+                            continue; // there it was another prompt
+                        }
                         // The list of tools comes before everything else in a request. If it has changed,
                         // earlier thinking was made with another prompt.
                         if offered.is_some_and(|before| before != tools) {
-                            thread.no_data_up_to = Some(seq);
+                            thread.no_data_up_to = Some(place);
                         }
                         offered = Some(tools);
                         thread.turns.push(Began {
-                            seq,
+                            seq: place,
                             has_tools: !tools.is_empty(),
                         });
-                        turn = Some(Turn::began(seq));
                         continue;
                     }
                     EventPayload::ThoughtRecorded {
@@ -294,7 +304,7 @@ impl Thread {
                             input: input.clone(),
                         };
                         if let Some(turn) = &mut turn {
-                            turn.asks_for(seq, *step, said, call);
+                            turn.asks_for(moment.event.seq, *step, said, call);
                         }
                         continue;
                     }
@@ -313,22 +323,22 @@ impl Thread {
                     EventPayload::SummaryCreated { up_to, text } => {
                         thread
                             .bases
-                            .push(Base::new(seq, *up_to, Some(text.clone())));
+                            .push(Base::new(place, *up_to, Some(text.clone())));
                         continue;
                     }
                     EventPayload::MessageCommitted {
                         author: Author::Agent(author),
                         text,
                         ..
-                    } if *author == agent => {
-                        let turn = turn.take().unwrap_or(Turn::began(seq));
+                    } if *author == me => {
+                        let turn = turn.take().unwrap_or(Turn::began(place));
                         let data = turn.data;
                         let steps = shown(turn.steps);
                         let short = |data: &Value| tokens(&data.to_string()) <= longest;
                         let all = steps.iter().map(|step| &step.data).chain([&data]);
                         let is_short = all.flatten().all(short);
                         if !is_short {
-                            thread.no_data_up_to = Some(seq);
+                            thread.no_data_up_to = Some(place);
                         }
                         let own = Kind::Own {
                             began: turn.began,
@@ -339,7 +349,7 @@ impl Thread {
                             data: data.filter(short),
                             steps,
                         };
-                        thread.parts.push(Part::new(seq, own, asking));
+                        thread.parts.push(Part::new(place, own, asking));
                         thread.parts.extend(turn.meanwhile);
                         continue;
                     }
@@ -349,11 +359,11 @@ impl Thread {
                         thread.parts.extend(meanwhile.unwrap_or_default());
                         continue;
                     }
-                    payload => news.tell(setup, Some(agent), payload, &events[..=position]),
+                    payload => news.tell(setup, Some(me), payload, moment.so_far),
                 },
             };
             let Some(kind) = kind else { continue };
-            let part = Part::new(seq, kind, asking);
+            let part = Part::new(place, kind, asking);
             match &mut turn {
                 Some(turn) => turn.meanwhile.push(part),
                 None => thread.parts.push(part),
@@ -380,7 +390,7 @@ impl Thread {
         self.parts.iter().filter(move |part| {
             !covered(part)
                 || match &part.kind {
-                    Kind::State(About::Shot, _) => true,
+                    Kind::State(About::Shot | About::Talk, _) => true,
                     Kind::State(..) => still_true.contains(&Some(part.seq)),
                     _ => false,
                 }
@@ -489,6 +499,19 @@ impl News {
                 };
                 Kind::Heard(format!("{author}{to}:\n{}", self.said(text)))
             }
+            // Only in an after-talk. During the conversation it says nothing more.
+            EventPayload::ShotFired {
+                shooter,
+                target,
+                reason,
+            } if Some(*shooter) == me => Kind::State(
+                About::Shot,
+                format!(
+                    "[You removed {} from the conversation, and only listened from then on. The reason you gave:]\n{}",
+                    name(setup, *target),
+                    self.said(reason)
+                ),
+            ),
             EventPayload::ShotFired {
                 shooter,
                 target,

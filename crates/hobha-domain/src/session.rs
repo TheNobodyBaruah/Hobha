@@ -131,6 +131,11 @@ impl Session {
             EventPayload::ShotFired {
                 shooter, target, ..
             } => self.apply_shot(*shooter, *target, event.seq)?,
+            EventPayload::ToldTheRest {} => {
+                if self.kind != SessionKind::Aftertalk {
+                    return Err(self.impossible_change());
+                }
+            }
 
             // These are part of the record, but do not change the state.
             EventPayload::TurnCancelled { .. }

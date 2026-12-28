@@ -1,5 +1,6 @@
 // The local API (PRD section 10).
 
+import type { AftertalkRequest } from './generated/AftertalkRequest'
 import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { ApprovedTool } from './generated/ApprovedTool'
@@ -129,6 +130,11 @@ export class Api {
   create = (setup: NewSessionRequest): Promise<SessionView> => this.#ask('POST', '/api/sessions', setup)
   session = (id: string): Promise<SessionView> => this.#ask('GET', `/api/sessions/${id}`)
   deleteSession = (id: string): Promise<void> => this.#ask('DELETE', `/api/sessions/${id}`)
+  /** The private talk with one agent of an ended conversation. There is one with each agent (AFT-01). */
+  aftertalk = (id: string, agent: AgentId): Promise<SessionView> =>
+    this.#ask('POST', `/api/sessions/${id}/aftertalks`, { agent } satisfies AftertalkRequest)
+  /** The agent of an after-talk may read what happened after it was shot (AFT-06). */
+  readOn = (id: string): Promise<void> => this.#ask('POST', `/api/sessions/${id}/read-on`)
   /** Newest first, one page at a time. */
   library(search: { query?: string; state?: SessionStatus | null; olderThan?: string }): Promise<LibraryPage> {
     const asked = new URLSearchParams()

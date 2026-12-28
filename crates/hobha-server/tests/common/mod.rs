@@ -323,6 +323,10 @@ impl EventStore for SlowStore {
         self.0.with_status(any_of).await
     }
 
+    async fn aftertalks(&self, of: SessionId) -> Result<Vec<(AgentId, SessionId)>, StoreError> {
+        self.0.aftertalks(of).await
+    }
+
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError> {
         self.0.find(search).await
     }

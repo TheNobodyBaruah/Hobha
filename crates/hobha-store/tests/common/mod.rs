@@ -39,6 +39,18 @@ pub fn draft(speakers: usize) -> NewSession {
     }
 }
 
+/// An after-talk with this agent of a conversation.
+pub fn aftertalk(parent: &NewSession, agent: usize) -> NewSession {
+    NewSession {
+        kind: SessionKind::Aftertalk,
+        parent: Some(Parent {
+            session: parent.id,
+            agent: parent.agents[agent].id,
+        }),
+        ..draft(1)
+    }
+}
+
 /// Saves the next event of a conversation.
 pub async fn add(
     store: &dyn EventStore,

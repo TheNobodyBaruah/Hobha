@@ -201,9 +201,7 @@ fn thk_04_the_open_turn_keeps_its_data() {
     let long = json!({ "signature": "word ".repeat(100) });
     step(&mut table, 0, "", Some(long.clone()), &["Tea."]);
     let prompt = build_prompt(
-        &table.setup,
-        &table.session,
-        &table.events,
+        &table.story(),
         SAM,
         table.budget,
         table.files(),
@@ -286,7 +284,7 @@ fn ctx_05_a_place_that_a_tool_showed_can_be_named_later() {
     let mut table = with_tools();
     table.starts(SAM);
     step(&mut table, 0, "", None, &["[7] \"tea.pdf\":\nTea."]);
-    let named = |agent| named_sources("As it says [7].", &[], &table.events, agent).len();
+    let named = |agent| named_sources("As it says [7].", &[], &table.story(), agent).len();
     assert_eq!(named(SAM), 1);
     assert_eq!(named(RIYA), 0, "she was not shown it");
 }
@@ -309,7 +307,7 @@ fn ctx_04_the_limit_holds_with_tools() {
     for tokens_in_all in [4_096, 8_192, 200_000] {
         let mut table = with_tools();
         table.budget = Budget::new(None, Window::known(tokens_in_all));
-        assert!(has_room(&table.setup, SAM, table.budget, &table.tools));
+        assert!(has_room(&table.story(), SAM, table.budget, &table.tools));
         for n in 0..300 {
             table.says(
                 Author::Agent(RIYA),
@@ -335,12 +333,12 @@ fn ctx_04_the_limit_holds_with_tools() {
     // With long instructions there may be no room for tools. The agent can still take part without them.
     let mut table = with_tools();
     let smallest = Budget::new(Some(LEAST_LIMIT), Window::known(200_000));
-    while has_room(&table.setup, SAM, smallest, &table.tools) {
+    while has_room(&table.story(), SAM, smallest, &table.tools) {
         table.setup.agents[0]
             .system_prompt
             .push_str("You like tea. ");
     }
-    assert!(has_room(&table.setup, SAM, smallest, &[]));
+    assert!(has_room(&table.story(), SAM, smallest, &[]));
 }
 
 /// An agent that writes a long file, and says a lot before it, is shown the start and the end of both.
@@ -473,14 +471,6 @@ fn ctx_04_an_answer_is_possible_without_the_results() {
         tools: &table.tools,
         without_results: true,
     };
-    let prompt = build_prompt(
-        &table.setup,
-        &table.session,
-        &table.events,
-        SAM,
-        table.budget,
-        table.files(),
-        without,
-    );
+    let prompt = build_prompt(&table.story(), SAM, table.budget, table.files(), without);
     assert_eq!(prompt.messages, first);
 }

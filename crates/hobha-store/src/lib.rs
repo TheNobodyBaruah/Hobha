@@ -53,7 +53,10 @@ pub trait EventStore: Send + Sync {
     /// Conversations and after-talks in one of these states, oldest first.
     async fn with_status(&self, any_of: &[SessionStatus]) -> Result<Vec<SessionId>, StoreError>;
 
-    /// Conversations and after-talks, newest first (HIST-02).
+    /// The after-talks of this conversation, oldest first, each with who its agent was there.
+    async fn aftertalks(&self, of: SessionId) -> Result<Vec<(AgentId, SessionId)>, StoreError>;
+
+    /// Conversations, newest first (HIST-02). After-talks belong to them, and are not among them.
     async fn find(&self, search: &Search) -> Result<Vec<Found>, StoreError>;
 
     /// Deletes a conversation with everything that belongs to it, also its after-talks and the documents
@@ -207,8 +210,8 @@ impl Default for AppSettings {
 pub struct NewSession {
     pub id: SessionId,
     pub kind: SessionKind,
-    /// For an after-talk, the conversation it follows.
-    pub parent: Option<SessionId>,
+    /// Only for an after-talk.
+    pub parent: Option<Parent>,
     pub topic: String,
     pub terms: String,
     /// What agents call the user. Without it they say "the user".
@@ -219,6 +222,14 @@ pub struct NewSession {
     /// The documents it uses, which are saved already.
     pub documents: Vec<Uuid>,
     pub at: DateTime<Utc>,
+}
+
+/// The conversation that an after-talk follows, and who its agent was there. In the after-talk that agent has a new
+/// id, because it is another copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parent {
+    pub session: SessionId,
+    pub agent: AgentId,
 }
 
 /// A copy of an agent's settings, so that editing the saved agent later changes nothing (AGT-04).

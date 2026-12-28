@@ -27,6 +27,8 @@ pub struct Table {
     pub searched: bool,
     /// What every agent may use.
     pub tools: Vec<ToolSpec>,
+    /// The conversation before this one, if this is an after-talk.
+    pub before: Option<Before>,
 }
 
 pub fn tool(name: &str) -> ToolSpec {
@@ -77,6 +79,7 @@ impl Table {
             files: Vec::new(),
             searched: false,
             tools: Vec::new(),
+            before: None,
         };
         table.add(EventPayload::SessionStarted {});
         table
@@ -117,18 +120,18 @@ impl Table {
     }
 
     pub fn prompt_with(&self, agent: AgentId, files: Files) -> Vec<ChatMessage> {
-        let prompt = build_prompt(
-            &self.setup,
-            &self.session,
-            &self.events,
-            agent,
-            self.budget,
-            files,
-            self.offer(),
-        )
-        .messages;
+        let prompt = build_prompt(&self.story(), agent, self.budget, files, self.offer()).messages;
         assert!(size(&prompt) <= self.budget.prompt(), "{}", size(&prompt));
         prompt
+    }
+
+    pub fn story(&self) -> Story<'_> {
+        Story {
+            setup: &self.setup,
+            session: &self.session,
+            events: &self.events,
+            before: self.before.as_ref(),
+        }
     }
 
     pub fn offer(&self) -> Offer<'_> {
@@ -161,15 +164,7 @@ impl Table {
 
     pub fn next_summary_for(&self, agent: AgentId) -> Option<SummaryTask> {
         let all = (self.budget, self.budget, self.budget);
-        let task = next_summary(
-            &self.setup,
-            &self.session,
-            &self.events,
-            agent,
-            all,
-            self.files(),
-            &self.tools,
-        )?;
+        let task = next_summary(&self.story(), agent, all, self.files(), &self.tools)?;
         assert!(size(&task.messages) <= self.budget.prompt());
         Some(task)
     }

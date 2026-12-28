@@ -139,7 +139,9 @@ impl Actor {
             let spent = std::mem::take(&mut reply.usage);
             self.log.record_together(self.usage(agent, spent)).await?;
         };
-        if self.stop_now && self.log.session.status == SessionStatus::Running {
+        // Taken back, because an after-talk goes on after it.
+        let stopped = std::mem::take(&mut self.stop_now);
+        if stopped && !self.is_aftertalk() && self.log.session.status == SessionStatus::Running {
             self.end(EndReason::UserStopped).await?;
         }
         self.save_reply(&turn, reply, end).await?;
@@ -300,7 +302,7 @@ impl Actor {
             events.extend(self.calls_too_late(turn, calls, why, events.len()));
         }
         let nothing_said = reply.text.trim().is_empty();
-        let sources = named_sources(&reply.text, &reply.given, &self.log.events, agent);
+        let sources = named_sources(&reply.text, &reply.given, &self.log.story(), agent);
         let cancelled = |reason| EventPayload::TurnCancelled {
             agent,
             turn: turn.began,
@@ -393,15 +395,7 @@ impl Actor {
             tools: &turn.tools,
             without_results: turn.without_results,
         };
-        let prompt = build_prompt(
-            &log.setup,
-            &log.session,
-            &log.events,
-            agent,
-            budget,
-            files,
-            offer,
-        );
+        let prompt = build_prompt(&log.story(), agent, budget, files, offer);
         let request = ChatRequest {
             model: self.model(agent),
             messages: prompt.messages,

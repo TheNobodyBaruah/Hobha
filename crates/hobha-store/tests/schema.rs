@@ -111,7 +111,8 @@ async fn prd_8_the_database_refuses_impossible_conversations() {
 async fn prd_8_an_aftertalk_can_run_beside_a_conversation() {
     with_database(async |url| {
         let store = PgStore::open(&url).await.unwrap();
-        let parent = store.create(&draft(2)).await.unwrap().session;
+        let conversation = draft(2);
+        let parent = store.create(&conversation).await.unwrap().session;
         let reason = EndReason::UserStopped;
         for payload in [
             EventPayload::SessionStarted {},
@@ -120,9 +121,7 @@ async fn prd_8_an_aftertalk_can_run_beside_a_conversation() {
         ] {
             add(&store, parent, payload).await.unwrap();
         }
-        let mut aftertalk = draft(1);
-        aftertalk.kind = SessionKind::Aftertalk;
-        aftertalk.parent = Some(parent);
+        let aftertalk = aftertalk(&conversation, 1);
         store.create(&aftertalk).await.unwrap();
         let other = store.create(&draft(2)).await.unwrap().session;
         for id in [other, aftertalk.id] {

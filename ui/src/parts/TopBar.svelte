@@ -14,7 +14,7 @@
     /** Are the agents' thoughts open? */
     thoughts: boolean
     onleave: () => void
-    /** Only for reading: there is no way to change anything (HIST-03). */
+    /** To the library, where there is no way to change anything (HIST-03), or from an after-talk to its conversation. */
     onback?: () => void
   }
   let {
@@ -66,6 +66,7 @@
 
   const doing = $derived.by(() => {
     if (!session) return ''
+    if (talk.partner && !talk.answers) return 'Nobody else can hear this'
     if (session.status === 'draft') return 'Not started'
     if (session.status === 'ended') return 'Ended'
     if (session.status === 'paused') return 'Paused'
@@ -95,13 +96,15 @@
 
 {#if session}
   <div class="bar">
-    {#if onback}<button onclick={onback}>← Library</button>{/if}
+    {#if onback}<button onclick={onback}>{talk.partner ? '← Back to the conversation' : '← Library'}</button>{/if}
     <div class="topic">
-      <h1>{session.topic}</h1>
+      <h1>{talk.partner ? `Private talk with ${talk.partner.name}` : session.topic}</h1>
+      {#if talk.partner}<p class="soft">About “{session.topic}”</p>{/if}
       <p class="soft" role="status">{talk.replay ? `Replay: ${doing}` : doing}</p>
       {#if saved.text}<p class={saved.failed ? 'problem' : 'soft'} role="status">{saved.text}</p>{/if}
     </div>
     <div class="row">
+      {#if !talk.partner}
       <span class="numbers">
         {#if !talk.replay}
         <strong role="timer" class={{ problem: left !== null && left < 60_000 && !talk.over }}>
@@ -112,6 +115,7 @@
         {/if}
         <span class="soft">{turns}</span>
       </span>
+      {/if}
       <span class="numbers">
         <span>{talk.tokens.toLocaleString()} tokens</span>
         <span class="soft">
@@ -127,7 +131,11 @@
         <button disabled={saved.busy} onclick={save}>Export</button>
         <button disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>
       {/if}
-      {#if onback}
+      {#if talk.partner}
+        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Thinking and tools…</button>
+        <!-- It only cuts off the answer, so there is nothing to ask before (AFT-05). -->
+        {#if talk.answers}<button class="main" disabled={talk.stopping} onclick={() => talk.stop()}>Stop</button>{/if}
+      {:else if onback}
         <!-- Nothing else to press. -->
       {:else if talk.over}
         <button class="main" onclick={onleave}>New conversation</button>

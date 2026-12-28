@@ -151,8 +151,8 @@ impl Actor {
             self.room.toolboxes.insert(agent, toolbox);
         }
         let mut tools = self.tools_of(agent);
-        if !has_room(&self.log.setup, agent, budget, &tools) {
-            if !has_room(&self.log.setup, agent, budget, &[]) {
+        if !has_room(&self.log.story(), agent, budget, &tools) {
+            if !has_room(&self.log.story(), agent, budget, &[]) {
                 return self.cannot_read_this(agent).await;
             }
             // It can still take part without them.
@@ -175,7 +175,7 @@ impl Actor {
         let mut found = Vec::new();
         if let Files::Found(_) = self.files_for(budget) {
             let before = self.log.session.last_seq;
-            let question = search_question(&self.log.setup, &self.log.events);
+            let question = search_question(&self.log.story(), agent);
             match self.wait_for(files.find(&documents, &question)).await? {
                 // If the user wrote something meanwhile, the agent should look for that too.
                 Some(places) if self.log.session.last_seq == before => found = places,
@@ -226,9 +226,7 @@ impl Actor {
         let smallest = everyone.min_by_key(|budget| budget.prompt());
         let writer = self.room.writer_budget;
         next_summary(
-            &self.log.setup,
-            &self.log.session,
-            &self.log.events,
+            &self.log.story(),
             agent,
             (
                 budget,

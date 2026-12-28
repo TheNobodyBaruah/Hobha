@@ -4,14 +4,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hobha_domain::{SessionId, SessionStatus, TimeLimit, UNFINISHED};
+use hobha_domain::{AgentId, SessionId, SessionKind, SessionStatus, TimeLimit, UNFINISHED};
 use hobha_orchestrator::{
-    Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, Tools, recover_one,
+    Clock, Connect, Conversation, LIVE_UPDATES, Live, Refused, Tools, create_aftertalk, recover_one,
 };
-use hobha_store::{EventStore, SavedItems, Secrets, StoreError};
+use hobha_store::{EventStore, Parent, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
 use tokio::sync::{broadcast, watch};
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::added::Added;
 use crate::commands::Commands;
@@ -168,24 +169,59 @@ impl Rooms {
         self.added.stop_all().await;
     }
 
-    /// Deletes a conversation that is not running (HIST-08). Whoever watches it sees the end of the
-    /// stream.
+    /// The after-talk with this agent, and whether it is a new one. There is one with each agent.
+    pub async fn aftertalk(&self, parent: Parent) -> Result<(SessionId, bool), Problem> {
+        self.store.session(parent.session).await?; // so that no room is made for an unknown one
+        let room = self.room(parent.session);
+        // While this is locked, the conversation cannot be deleted, and nobody else makes the same after-talk.
+        let _others_wait = room.talk.lock().await;
+        let there = self.store.aftertalks(parent.session).await?;
+        if let Some((_, id)) = there.iter().find(|(agent, _)| *agent == parent.agent) {
+            return Ok((*id, false));
+        }
+        let ids = (SessionId(Uuid::new_v4()), AgentId(Uuid::new_v4()));
+        create_aftertalk(&*self.store, parent, ids, self.clock.now()).await?;
+        Ok((ids.0, true))
+    }
+
+    /// Deletes a conversation that is not running, with its after-talks (HIST-08). Whoever watches one of them sees
+    /// the end of the stream.
     pub async fn delete(&self, id: SessionId) -> Result<(), Problem> {
         self.store.session(id).await?; // so that no room is made for an unknown one
         let room = self.room(id);
-        // While this is locked, nobody can open it.
+        // While this is locked, nobody can open it, and no after-talk can be made.
         let mut talk = room.talk.lock().await;
-        if UNFINISHED.contains(&self.store.session(id).await?.status) {
+        let session = self.store.session(id).await?;
+        // An after-talk never ends. Even if it only waits for the user, it counts as running.
+        if session.kind == SessionKind::Conversation && UNFINISHED.contains(&session.status) {
             return Err(StoreError::StillRunning.into());
         }
-        // A paused one may still be open, and could write into what is being deleted.
+        let aftertalks = self.store.aftertalks(id).await?;
+        let mut ids: Vec<SessionId> = aftertalks.into_iter().map(|(_, id)| id).collect();
+        let rooms: Vec<Arc<Room>> = ids.iter().map(|id| self.room(*id)).collect();
+        // Those that are open could write into what is being deleted.
         if let Some(open) = talk.take() {
             open.close().await;
         }
-        let files = self.workspaces.set_aside(id).await?;
+        let mut locked = Vec::new(); // until everything is gone
+        for room in &rooms {
+            let mut talk = room.talk.lock().await;
+            if let Some(open) = talk.take() {
+                open.close().await;
+            }
+            locked.push(talk);
+        }
+        ids.push(id);
+        // If one of the folders cannot be taken away, all of them go back.
+        let mut files = Vec::new();
+        for id in &ids {
+            files.push(self.workspaces.set_aside(*id).await?);
+        }
         self.store.delete(id).await?;
-        files.delete().await;
-        self.rooms.lock().unwrap().remove(&id);
+        for files in files {
+            files.delete().await;
+        }
+        self.rooms.lock().unwrap().retain(|id, _| !ids.contains(id));
         Ok(())
     }
 
@@ -238,12 +274,11 @@ impl Rooms {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use hobha_domain::{Avatar, EndReason, Event, EventPayload, Role, SessionKind, Settings};
+    use hobha_domain::{Avatar, EndReason, Event, EventPayload, Role, Settings};
     use hobha_ingest::Reader;
     use hobha_orchestrator::{Providers, SystemClock};
     use hobha_store::{NewAgent, NewSession};
     use hobha_testkit::{MemoryStore, Notebook, PretendModel};
-    use uuid::Uuid;
 
     use super::*;
 

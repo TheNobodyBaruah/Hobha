@@ -216,6 +216,13 @@ pub struct PickRequest {
     pub agent: AgentId,
 }
 
+/// With which agent of the conversation (AFT-01).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AftertalkRequest {
+    pub agent: AgentId,
+}
+
 /// Something that agents can be allowed to use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ToolView {
@@ -405,6 +412,8 @@ pub struct AppChoices {
 pub struct SessionView {
     pub id: SessionId,
     pub kind: SessionKind,
+    /// Only for an after-talk.
+    pub aftertalk: Option<AftertalkView>,
     pub topic: String,
     pub terms: String,
     pub user_name: Option<String>,
@@ -427,6 +436,26 @@ pub struct SessionView {
     pub files_written: u32,
     /// The newest event this includes.
     pub last_seq: Seq,
+}
+
+/// The conversation that an after-talk follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AftertalkView {
+    pub parent: SessionId,
+    /// Who its agent was there.
+    pub agent: AgentId,
+    pub knows: Knows,
+}
+
+/// What the agent of an after-talk knows of the conversation (AFT-02, AFT-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Knows {
+    Everything,
+    /// It was shot. The user can let it read the rest.
+    UntilRemoved,
+    /// It was shot, and the user has let it read the rest.
+    TheRestToo,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -452,6 +481,7 @@ impl SessionView {
         setup: NewSession,
         session: &Session,
         progress: Progress,
+        aftertalk: Option<AftertalkView>,
         files_written: u32,
         now: DateTime<Utc>,
     ) -> SessionView {
@@ -473,6 +503,7 @@ impl SessionView {
         SessionView {
             id: setup.id,
             kind: setup.kind,
+            aftertalk,
             topic: setup.topic,
             terms: setup.terms,
             user_name: setup.user_name,

@@ -21,8 +21,12 @@
     share: number
     onleave: () => void
     reading?: Reading | null
+    /** From an after-talk back to its conversation. */
+    onback?: () => void
+    /** Opens the after-talk with this agent, once the conversation is over (AFT-01). */
+    onaftertalk?: (agent: AgentId) => void
   }
-  let { api, talk, choices, share = $bindable(), onleave, reading = null }: Props = $props()
+  let { api, talk, choices, share = $bindable(), onleave, reading = null, onback, onaftertalk }: Props = $props()
 
   let changing = $state(false)
   let thoughts = $state(false)
@@ -37,7 +41,7 @@
   onDestroy(() => talk.replay?.pause())
 
   const status = $derived(talk.session?.status)
-  const canChange = $derived(!talk.replay && (status === 'running' || status === 'paused'))
+  const canChange = $derived(!talk.replay && (status === 'running' || status === 'paused' || !!talk.partner))
 
   function closeThoughts() {
     thoughts = false
@@ -66,7 +70,7 @@
 </script>
 
 <div class="talk">
-  <TopBar bind:this={bar} {talk} {choices} bind:changing bind:thoughts {onleave} onback={reading?.onback} />
+  <TopBar bind:this={bar} {talk} {choices} bind:changing bind:thoughts {onleave} onback={onback ?? reading?.onback} />
   {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
   {#if changing && canChange && talk.session}
     <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
@@ -83,7 +87,7 @@
     </div>
   {/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
-    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} />
+    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} {onaftertalk} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
