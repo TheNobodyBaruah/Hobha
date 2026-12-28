@@ -59,12 +59,18 @@ pub fn scene(shooter: Shooter, from: Side, to: Side) -> Vec<Frame> {
     shot.make_as_loud_as(SHOT * to_our_ears(shooter));
     all.mix(&shot);
     hit(&mut all, to);
-    stars(&mut all, to);
+    let mut end = Track::new();
+    breaks(&mut end, to);
+    end.make_as_loud_as(BREAK);
+    all.mix(&end);
     all.frames
 }
 
 /// How loud every shot is, so that no creature has a stronger blaster than the others.
 const SHOT: f32 = 0.11;
+
+/// The end of the target is the strongest moment of the scene.
+const BREAK: f32 = 0.16;
 
 /// Our ears hear high tones louder than low ones, and [`loudness`] does not know that. These numbers were measured
 /// (ITU BS.1770).
@@ -76,20 +82,21 @@ fn to_our_ears(shooter: Shooter) -> f32 {
     }
 }
 
-/// Up on the stool, and at the end down again.
+/// Up on the stool, and at the end down again. The way down is soft, so that the pieces of the target are still heard.
 fn jump(track: &mut Track, side: Side) {
-    for (at, lasts, hertz, bend) in [
-        (JUMPS, STANDS - JUMPS, 230.0, 1.2),
-        (SITS, DOWN, 460.0, -1.2),
+    for (at, lasts, hertz, bend, level) in [
+        (JUMPS, STANDS - JUMPS, 230.0, 1.2, 1.0),
+        (SITS, DOWN, 460.0, -1.2, 0.25),
     ] {
         let mut swing = Swing::default();
-        track.add(at, lasts, [side; 2], 0.2, |time| {
+        track.add(at, lasts, [side; 2], 0.2 * level, |time| {
             let part = time / lasts;
             // It trembles a little, like a spring.
             let tremble = 0.08 * (time * 15.0 * TAU).sin() * (1.0 - part);
             swing.next(hertz * (bend * part + tremble).exp2()) * (PI * part).sin().sqrt()
         });
-        track.note(at + lasts, [side; 2], 0.25, Note::new(150.0, 0.04, WOOD));
+        let lands = Note::new(150.0, 0.04, WOOD);
+        track.note(at + lasts, [side; 2], 0.25 * level, lands);
     }
 }
 
@@ -100,24 +107,37 @@ fn hit(track: &mut Track, side: Side) {
     track.note(HITS, here, 0.25, Note::new(130.0, 0.09, PURE).bent(-0.5));
 }
 
-/// The target turns into stars.
-fn stars(track: &mut Track, side: Side) {
-    let begins = GONE - 0.05;
+/// When it breaks, a moment before the picture shows only pieces.
+const BREAKS: f32 = GONE - 0.05;
+
+/// The target breaks: a hard crack, and many sharp pieces, like a thick plate on a stone floor. There is no melody in
+/// it, because this is not a prize (the owner's decision).
+fn breaks(track: &mut Track, side: Side) {
+    let mut chance = Noise(43);
+    track.blast(BREAKS, 0.5, side, 0.9, (9000.0, 900.0), 0.07);
+    track.blast(BREAKS + 0.05, 0.5, side, 0.45, (6000.0, 1500.0), 0.12);
     track.note(
-        begins,
+        BREAKS,
         [side; 2],
-        0.3,
-        Note::new(420.0, 0.05, PURE).bent(1.4),
+        0.6,
+        Note::new(180.0, 0.07, WOOD).bent(-1.2),
     );
-    // Five tones that fit together in any order.
-    let tones = [
-        1046.5, 1568.0, 1318.5, 2093.0, 1760.0, 2637.0, 2349.3, 3136.0,
-    ];
-    for (i, hertz) in tones.into_iter().enumerate() {
-        // They fly apart.
-        let far = Side(side.0 + if i % 2 == 0 { -0.5 } else { 0.5 });
-        let at = begins + 0.04 + 0.075 * i as f32;
-        track.note(at, [side, far], 0.13, Note::new(hertz, 0.13, BELL));
+    for i in 0..46 {
+        let part = i as f32 / 46.0;
+        let time = 0.02 + 0.8 * part * part + chance.up_to(0.02);
+        let far = Side(side.0 + chance.next() * 0.7);
+        // No two pieces fit together, so nobody hears a tune.
+        let piece = Note::new(
+            1100.0 + chance.up_to(4200.0),
+            0.01 + chance.up_to(0.022),
+            METAL,
+        );
+        track.note(
+            BREAKS + time,
+            [far; 2],
+            (0.36 - 0.24 * part) * (0.4 + chance.up_to(0.6)),
+            piece,
+        );
     }
 }
 
@@ -427,6 +447,17 @@ impl Track {
             // Quickly there, and slowly gone.
             let loud = (part / 0.15).min(1.0) * (1.0 - part);
             only.next(noise.next(), hertz) * flutter * loud
+        });
+    }
+
+    /// Something that bursts: noise that is there at once, and gets duller while it fades. `hertz` is the highest tone
+    /// that is left of it, at the beginning and at the end.
+    fn blast(&mut self, at: f32, lasts: f32, side: Side, level: f32, hertz: (f32, f32), fall: f32) {
+        let (mut noise, mut only) = (Noise((at * 1e6) as u32 | 1), Only::default());
+        self.add(at, lasts, [side; 2], level, |time| {
+            let left = (-time / fall).exp();
+            only.next(noise.next(), hertz.1 + (hertz.0 - hertz.1) * left);
+            (only.low * 2.5).tanh() * left * (1.0 - time / lasts)
         });
     }
 

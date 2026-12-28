@@ -44,7 +44,7 @@ fn main() -> io::Result<()> {
         save(&folder.join(format!("{name}.wav")), &heard)?;
         if i == 0 {
             save(&folder.join("part-jump.wav"), part(&heard, 0.0, 0.9))?;
-            save(&folder.join("part-stars.wav"), part(&heard, 2.88, 3.3))?;
+            save(&folder.join("part-breaks.wav"), part(&heard, 2.4, 4.0))?;
         }
     }
     let heard = through_the_mixer(scene(Shooter::User, user_side(), to));

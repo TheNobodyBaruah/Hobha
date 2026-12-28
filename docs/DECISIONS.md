@@ -31,6 +31,9 @@ recording (Phase 8) could not take the sound from ours. Only `crates/hobha-media
   moving the volume would save twenty times.
 - **The effects know the times of the picture** (`BEATS` in `ui/src/stage/scene.ts`), and a test compares both.
 - **All eleven shots are about equally loud,** measured as in broadcasting (ITU BS.1770).
+- **The target shatters,** like a thick plate on a stone floor (owner's decision, after listening to three versions). The
+  first version was a row of small bells, and sounded as if somebody had won points. The jump down at the end of the
+  scene is soft, because it covered the falling pieces.
 
 ## 2026-12-28: The trial of the voices (M7.0)
 
