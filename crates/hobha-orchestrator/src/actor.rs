@@ -16,7 +16,7 @@ use hobha_domain::{
 };
 use hobha_store::{NewAgent, StoreError};
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::log::Log;
 use crate::room::Room;
@@ -29,6 +29,9 @@ const WARNING: TimeDelta = TimeDelta::seconds(60);
 const WARNING_WHILE_PAUSED: TimeDelta = TimeDelta::seconds(120);
 /// RUN-10.
 const FAILURES_BEFORE_PAUSE: u32 = 3;
+/// ELM-07: how long nobody speaks after a shot, so that its scene can be seen. The page shows it in the same time
+/// (`ui/src/stage/scene.ts`).
+const SCENE: Duration = Duration::from_secs(4);
 /// The computer may sleep, or its clock may be changed, so the time is looked at again this often.
 const LONGEST_SLEEP: Duration = Duration::from_secs(10);
 
@@ -77,6 +80,8 @@ pub struct Actor {
     pub(crate) stop_now: bool,
     /// When the last speaker is cut off. `None` while there is still time.
     pub(crate) grace_ends: Option<Instant>,
+    /// When the scene of the last shot is over. `None` if nobody has fired, or once that was waited for.
+    scene_ends: Option<Instant>,
     /// What the last answer about a tool was.
     pub(crate) said_yes: bool,
     /// What the user wrote during a turn, and whom they picked. Saved after it, because the end of a
@@ -123,6 +128,7 @@ impl Actor {
             pause_after_turn: false,
             stop_now: false,
             grace_ends: None,
+            scene_ends: None,
             said_yes: false,
             meanwhile: Vec::new(),
         }
@@ -176,6 +182,14 @@ impl Actor {
         if self.look_at_the_time().await? {
             return Ok(());
         }
+        // Before everything else, because the last shot can also end the conversation.
+        if let Some(end) = self.scene_ends {
+            // It stays if the user pauses meanwhile, so that the rest is waited for afterwards.
+            if self.wait_for(sleep_until(end)).await?.is_some() {
+                self.scene_ends = None;
+            }
+            return Ok(());
+        }
         let progress = &self.log.progress;
         let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
         let cost_unknown = progress.cost_limit_fails();
@@ -208,6 +222,11 @@ impl Actor {
             }
             FloorDecision::NobodyCanSpeak => Ok(self.end(EndReason::NotEnoughSpeakers).await?),
         }
+    }
+
+    /// ELM-07: somebody has just fired.
+    pub(crate) fn scene_begins(&mut self) {
+        self.scene_ends = Some(Instant::now() + SCENE);
     }
 
     /// Waits for the user or the clock, whichever comes first.

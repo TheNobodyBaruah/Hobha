@@ -11,6 +11,7 @@ use hobha_store::EventStore;
 use hobha_testkit::{MockProvider, MockReply};
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 const FIRE_AT: &str = "fire_at";
 
@@ -757,5 +758,139 @@ async fn elm_04_no_words_from_anyone_who_is_out_whatever_they_try() {
                 _ => {}
             }
         }
+    }
+}
+
+/// How many seconds after the first shot each of the later events came.
+fn after_the_shot(events: &[Event]) -> Vec<(i64, &EventPayload)> {
+    let fired = |event: &Event| matches!(event.payload, EventPayload::ShotFired { .. });
+    let place = events.iter().position(fired).expect("a shot");
+    let later = events[place + 1..].iter();
+    later
+        .map(|event| ((event.at - events[place].at).num_seconds(), &event.payload))
+        .collect()
+}
+
+/// Sam needs three seconds for its words, and then fires at Riya.
+fn sam_fires_slowly() -> MockReply {
+    MockReply {
+        word_time: seconds(1),
+        ..says_and_fires("One two three", "Riya")
+    }
+}
+
+/// ELM-07: the scene of a shot can be seen before anybody speaks again.
+#[tokio::test(start_paused = true)]
+async fn elm_07_the_next_turn_waits_for_the_scene() {
+    let sam = vec![fires_at("Riya")];
+    let table = Table::running(on(3), vec![sam, vec![], vec![], vec![]]).await;
+    table.ended().await;
+    let events = table.events().await;
+    let later = after_the_shot(&events);
+    assert!(matches!(
+        later[0],
+        (4, EventPayload::TurnStarted { agent: next, .. }) if *next == agent(2)
+    ));
+    // Only a shot is waited for. The turn after that comes at once, as always.
+    assert!(later.iter().all(|(seconds, _)| *seconds == 4), "{later:?}");
+}
+
+/// The last shot can end the conversation, and is seen as well.
+#[tokio::test(start_paused = true)]
+async fn elm_07_the_end_waits_for_the_scene() {
+    let sam = || vec![fires_at("Riya")];
+    for (turns, agents, why) in [
+        (100, 3, EndReason::NotEnoughSpeakers),
+        (1, 4, EndReason::TurnLimit),
+    ] {
+        let mut scripts = vec![vec![]; agents];
+        scripts[0] = sam();
+        let table = Table::running(on(turns), scripts).await;
+        assert_eq!(table.ended().await, why);
+        let events = table.events().await;
+        let later = after_the_shot(&events);
+        assert_eq!(later[0], (4, &EventPayload::SessionEnding { reason: why }));
+    }
+}
+
+/// RUN-06: Stop does not wait for the scene, and RUN-07: neither does the time limit.
+#[tokio::test(start_paused = true)]
+async fn elm_07_run_06_run_07_stop_and_the_time_end_the_scene() {
+    for stops in [true, false] {
+        let settings = Settings {
+            time_limit: (!stops).then_some(TimeLimit::RunningSeconds(5)),
+            ..on(100)
+        };
+        let scripts = vec![vec![sam_fires_slowly()], vec![], vec![], vec![]];
+        let table = Table::running(settings, scripts).await;
+        pass(Duration::from_millis(4500)).await;
+        assert_eq!(shots(&table.events().await).len(), 1);
+        if stops {
+            table.talk.stop().await.unwrap();
+        }
+        let why = table.ended().await;
+        let events = table.events().await;
+        let (seconds, _) = after_the_shot(&events)[0];
+        let expected = if stops {
+            (EndReason::UserStopped, 1)
+        } else {
+            (EndReason::TimeLimit, 2)
+        };
+        assert_eq!((why, seconds), expected);
+        assert_eq!(table.thread().await, ["Sam: One two three"]);
+    }
+}
+
+/// RUN-04: what the user writes during the scene is saved at once, and whom they pick speaks next.
+#[tokio::test(start_paused = true)]
+async fn elm_07_run_04_the_user_is_heard_during_the_scene() {
+    let settings = Settings {
+        user_takes_part: true,
+        ..on(2)
+    };
+    let scripts = vec![vec![sam_fires_slowly()], vec![], vec![], vec![]];
+    let table = Table::running(settings, scripts).await;
+    pass(seconds(4)).await;
+    table.talk.say("Oh no!", None).await.unwrap();
+    table.talk.pick(agent(3)).await.unwrap();
+    table.ended().await;
+    let events = table.events().await;
+    let later = after_the_shot(&events);
+    let at: Vec<i64> = later.iter().map(|(seconds, _)| *seconds).collect();
+    assert_eq!(at[..3], [1, 1, 4]);
+    let thread = ["Sam: One two three", "User: Oh no!", "Mei: Mock reply 1"];
+    assert_eq!(table.thread().await, thread);
+}
+
+/// RUN-05: Pause during the shot lets the scene finish as well. Pressed during the scene, it counts at once,
+/// and after "Resume" the rest of the scene is still waited for.
+#[tokio::test(start_paused = true)]
+async fn elm_07_run_05_pause_before_and_during_the_scene() {
+    let paused = |events: &[Event]| {
+        let later = after_the_shot(events);
+        let pause = |(_, payload): &&(i64, &EventPayload)| {
+            matches!(payload, EventPayload::SessionPaused { .. })
+        };
+        later.iter().find(pause).map(|(seconds, _)| *seconds)
+    };
+    for (press, expected) in [(1, 4), (4, 1)] {
+        let scripts = vec![vec![sam_fires_slowly()], vec![], vec![], vec![]];
+        let table = Table::running(on(2), scripts).await;
+        pass(seconds(press)).await;
+        table.talk.pause().await.unwrap();
+        if press == 1 {
+            pass(seconds(20)).await;
+        }
+        assert_eq!(paused(&table.events().await), Some(expected));
+        table.talk.resume().await.unwrap();
+        table.ended().await;
+        let events = table.events().await;
+        let later = after_the_shot(&events);
+        let begins = |(_, payload): &&(i64, &EventPayload)| {
+            matches!(payload, EventPayload::TurnStarted { .. })
+        };
+        let next = later.iter().find(begins).unwrap().0;
+        // Long after the scene, nothing is waited for any more.
+        assert_eq!(next, if press == 1 { 18 } else { 4 });
     }
 }
