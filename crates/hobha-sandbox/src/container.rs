@@ -12,7 +12,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::archive::{pack, unpack};
-use crate::program::{End, Heard, ask, ask_to_the_end, start};
+use crate::program::{End, Heard, ask, ask_to_the_end, insist};
 use crate::{File, Files, Ran, Sandbox, State};
 
 /// The official image of Python, on Debian: `python:3.14-slim-trixie` of 2026-12-23. The long number stands for its
@@ -24,7 +24,7 @@ pub const COMMAND: Duration = Duration::from_secs(60);
 /// How long everything around it may take, each time.
 const STEP: Duration = Duration::from_secs(20);
 /// The container ends by itself after so many seconds, also if Hobha has crashed.
-const LIFE: &str = "150";
+const LIFE: Duration = Duration::from_secs(150);
 /// How long Docker may take to say whether it runs.
 const LOOK: Duration = Duration::from_secs(8);
 const DOWNLOAD: Duration = Duration::from_secs(30 * 60);
@@ -294,8 +294,10 @@ fn check(what: &str, end: Result<io::Result<End>, Elapsed>) -> Result<(), String
     }
 }
 
+/// Docker can refuse this, for example while it is still busy with the same container. So it is asked until it has done
+/// it. After its `LIFE` the container is gone anyway.
 fn delete(program: &str, name: &str) {
-    start(program, &["rm", "--force", name]);
+    insist(program, &["rm", "--force", name], LIFE);
 }
 
 impl Drop for Running {
@@ -336,7 +338,8 @@ fn lock_in(name: &str) -> Vec<String> {
     for proxy in &PROXIES {
         arguments.extend(["--env", proxy]);
     }
-    arguments.extend([IMAGE, "sleep", LIFE]);
+    let life = LIFE.as_secs().to_string();
+    arguments.extend([IMAGE, "sleep", &life]);
     arguments.into_iter().map(str::to_owned).collect()
 }
 

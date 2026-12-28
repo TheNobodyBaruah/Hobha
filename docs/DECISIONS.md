@@ -2,6 +2,15 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-28: A container that stayed (TOOL-06)
+
+- **Hobha asks again if Docker does not delete a container,** every second, for at most the 150 seconds after which the
+  container ends by itself. Before, it asked once and did not look at the answer.
+- **Why:** on GitHub's computers one container sometimes stayed, and three tests failed. Why Docker refused is not proven.
+  The last time, its start took about 8 seconds, so two deletes may have met. The answer is now in the output for
+  developers, so the next refusal says its reason.
+- **If Hobha closes meanwhile, nobody asks again.** Then the container ends by itself, as before.
+
 ## 2026-12-28: After-talks (M6.3)
 
 **What the agent knows (AFT-02, AFT-06, ELM-04)**

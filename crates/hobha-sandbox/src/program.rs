@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -149,24 +151,44 @@ fn folders_for(program: &str) -> Option<OsString> {
     env::join_paths(env::split_paths(&known).chain([own.to_owned()])).ok()
 }
 
-/// Starts a program that nobody waits for. It goes on when Hobha closes.
-pub fn start(program: &str, arguments: &[&str]) {
+/// How long to wait before a program that failed is started again.
+const AGAIN: Duration = Duration::from_secs(1);
+
+/// Starts a program that nobody waits for. If it fails, it is started again and again, but not after `at_most`. When
+/// Hobha closes, the one that runs at that moment goes on, and no other is started.
+pub fn insist(program: &str, arguments: &[&str], at_most: Duration) {
     let mut command = std::process::Command::new(program);
     command
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(NO_WINDOW);
     }
-    match command.spawn() {
-        // Someone has to ask how it ended, or Linux and macOS keep a trace of it as long as Hobha runs.
-        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(error) => eprintln!("{program} could not be started: {error}"),
-    }
+    let begun = Instant::now();
+    // The first one starts here and not in the thread, because Hobha may be closing.
+    let mut running = command.spawn();
+    let name = format!("{program} {}", arguments.join(" "));
+    thread::spawn(move || {
+        loop {
+            match running.and_then(|child| child.wait_with_output()) {
+                Ok(end) if end.status.success() => return,
+                Ok(end) => {
+                    let complaint = String::from_utf8_lossy(&end.stderr);
+                    eprintln!("\"{name}\" did not work: {}", complaint.trim());
+                }
+                Err(error) => eprintln!("\"{name}\" could not be started: {error}"),
+            }
+            if begun.elapsed() + AGAIN > at_most {
+                return;
+            }
+            thread::sleep(AGAIN);
+            running = command.spawn();
+        }
+    });
 }
 
 /// Otherwise Windows opens a black window for each start.
