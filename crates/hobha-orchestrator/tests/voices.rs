@@ -441,6 +441,9 @@ async fn voi_06_skip_shows_the_rest_at_once_and_it_counts_as_said() {
     pass(seconds(1)).await;
     assert_ne!(turn_of(&table).await, turn);
     table.talk.skip(turn).await.unwrap();
+    pass(seconds(1)).await;
+    let last = *table.heard.all().last().unwrap();
+    assert!(matches!(last, (_, Noise::Voice(1, 3))), "{last:?}");
     table.ended().await;
     assert_eq!(table.heard.voices(), [(0, 8), (1, 3)]);
     let riya = format!("{:?}", table.mocks[1].requests()[0]);
