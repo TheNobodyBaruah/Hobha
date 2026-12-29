@@ -34,7 +34,7 @@ long is ended.
 **The model**
 
 - **It runs in a process of its own,** like the search model. If it crashes, there is a message, and the next text starts it
-  anew. After two minutes without work it closes, and its memory is free again.
+  anew. After two minutes without work it closes, and its memory is free again, also if nobody waited for the last answer.
 - **It never reads more than 150 signs of sound at once,** because its memory grows with the longest piece and is not given
   back. A longer sentence is cut after `;` or `:`, else at a dash, a comma, or a space. Very short sentences are read
   together with the next one, because the model reads them badly alone.

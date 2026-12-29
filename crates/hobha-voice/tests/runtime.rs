@@ -3,15 +3,57 @@
 //! tests never use a real model.
 
 use std::path::PathBuf;
-use std::{env, fs};
+use std::time::Duration;
+use std::{env, fs, io, thread};
 
 use hobha_domain::Voice;
-use hobha_voice::{Kokoro, LocalVoices, SpeechSynth, VOICES, answer};
+use hobha_voice::{Kokoro, LocalVoices, Speech, SpeechSynth, VOICES, answer};
+
+/// In a folder with this name, there is a helper that says nothing.
+const PRETEND: &str = "pretend";
+
+fn pretend() {
+    let silence = r#"{"Ok":{"sound":0,"unspoken":[]}}"#;
+    println!("{silence}");
+    for _ in io::stdin().lines() {
+        thread::sleep(Duration::from_millis(300));
+        println!("{silence}");
+    }
+}
+
+/// The page can go away while a voice is calculated. The helper must not stay open for good after that.
+fn it_closes_when_nobody_needs_it() {
+    // Here, waiting takes no time. The clock jumps ahead when there is nothing else to do.
+    let mut tokio = tokio::runtime::Builder::new_current_thread();
+    let tokio = tokio.enable_all().start_paused(true).build().unwrap();
+    for is_given_up in [false, true] {
+        let voices = Kokoro::new(env::current_exe().unwrap(), PathBuf::new(), PRETEND.into());
+        tokio.block_on(async {
+            tokio::select! {
+                biased;
+                speech = voices.speak("Hello.", Voice::Heart) => assert_eq!(speech, Ok(Speech::default())),
+                () = tokio::task::yield_now(), if is_given_up => {}
+            }
+            // It stays open for whoever comes next. This waits until the first one is done.
+            assert!(voices.is_open().await);
+            tokio::time::sleep(Duration::from_secs(100)).await;
+            assert!(voices.is_open().await);
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            assert!(!voices.is_open().await, "given up: {is_given_up}");
+        });
+    }
+    println!("ok: voi_02 it closes when nobody needs it, also if somebody did not wait");
+}
 
 fn main() {
     let mut given = env::args_os().skip(1);
     if given.next().is_some_and(|first| first == VOICES) {
-        answer(given).unwrap();
+        let folders: Vec<PathBuf> = given.map(PathBuf::from).collect();
+        if folders[1].ends_with(PRETEND) {
+            pretend();
+        } else {
+            answer(folders.into_iter().map(Into::into)).unwrap();
+        }
         return;
     }
     let runtime = env::var_os("HOBHA_ONNXRUNTIME_DIR");
@@ -49,6 +91,8 @@ fn main() {
         fs::remove_dir_all(&home).unwrap();
         println!("ok: voi_02 ONNX Runtime starts, again and again");
     }
+
+    it_closes_when_nobody_needs_it();
 
     let missing = Kokoro::new("no-such-program".into(), PathBuf::new(), home);
     speak(&missing);

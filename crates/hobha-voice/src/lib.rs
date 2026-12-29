@@ -96,17 +96,22 @@ impl Kokoro {
         Kokoro { source, ..self }
     }
 
-    fn close_later(&self) {
-        let (open, asked) = (self.open.clone(), self.asked.clone());
-        let now = asked.load(Ordering::Relaxed);
-        tokio::spawn(async move {
-            sleep(IDLE).await;
-            let mut open = open.lock().await;
-            if asked.load(Ordering::Relaxed) == now {
-                *open = None;
-            }
-        });
+    /// Does its process run? This waits until it has finished what it does now.
+    pub async fn is_open(&self) -> bool {
+        self.open.lock().await.is_some()
     }
+}
+
+/// Closes the voices after a while, unless somebody asks them something meanwhile.
+fn close_later(open: Arc<Mutex<Option<Remote>>>, asked: Arc<AtomicU64>) {
+    let now = asked.load(Ordering::Relaxed);
+    tokio::spawn(async move {
+        sleep(IDLE).await;
+        let mut open = open.lock().await;
+        if asked.load(Ordering::Relaxed) == now {
+            *open = None;
+        }
+    });
 }
 
 #[async_trait]
@@ -114,6 +119,7 @@ impl SpeechSynth for Kokoro {
     async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem> {
         let mut open = self.open.clone().lock_owned().await;
         self.asked.fetch_add(1, Ordering::Relaxed);
+        let (again, asked) = (self.open.clone(), self.asked.clone());
         let folders = [&self.program, &self.runtime, &self.home].map(Clone::clone);
         let text = text.to_owned();
         // On a thread of its own, because it takes long and would hold up everything else here.
@@ -126,17 +132,16 @@ impl SpeechSynth for Kokoro {
             // It goes back only if this works, so that a broken one is started anew.
             let speech = remote.speak(&text, voice)?;
             *open = Some(remote);
+            // Here, and not where the answer is waited for: whoever asked may be gone by now.
+            close_later(again, asked);
             Ok(speech)
         });
-        let speech = work
-            .await
+        work.await
             .unwrap_or_else(|crash| Err(crash.to_string()))
             .map_err(|details: String| VoiceProblem {
                 message: "The voices could not be used.",
                 details,
-            })?;
-        self.close_later();
-        Ok(speech)
+            })
     }
 }
 

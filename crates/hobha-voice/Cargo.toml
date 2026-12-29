@@ -18,6 +18,9 @@ thiserror.workspace = true
 tokio.workspace = true
 unicode-normalization.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 # It starts itself as the process with the voices, so it needs a `main` of its own.
 [[test]]
 name = "runtime"

@@ -141,6 +141,12 @@ fn date(text: &str) -> Option<String> {
     is_date.then(|| format!("{name} {day}, {year}"))
 }
 
+/// No saint is called like that. So in "He lives on Main St. The shop is there", it was a street.
+const BEGIN_A_SENTENCE: [&str; 24] = [
+    "A", "An", "And", "As", "At", "But", "He", "I", "If", "In", "It", "My", "On", "Our", "She",
+    "So", "That", "The", "Then", "There", "They", "This", "We", "You",
+];
+
 /// "St. Louis" becomes "Saint Louis". Otherwise "St." is a street.
 fn saints(text: &str) -> String {
     let mut out = String::new();
@@ -151,6 +157,8 @@ fn saints(text: &str) -> String {
         rest = &found["St. ".len()..];
         if before.ends_with(char::is_alphanumeric) {
             out.push_str("St. "); // the end of another word
+        } else if BEGIN_A_SENTENCE.contains(&rest.split(' ').next().unwrap_or(rest)) {
+            out.push_str("Street. ");
         } else if rest.starts_with(char::is_uppercase) {
             out.push_str("Saint ");
         } else {
@@ -388,6 +396,7 @@ mod tests {
             read("St. Louis, Main St. is"),
             "Saint Louis, Main Street is"
         );
+        assert_eq!(read("on Main St. The shop"), "on Main Street. The shop");
         assert_eq!(read("I **love** it 😀 → really"), "I love it really");
         assert!(readable("Łódź 😀 → ½ ² × “a” — b…").unspoken.is_empty());
     }
