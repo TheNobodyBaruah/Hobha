@@ -2,6 +2,30 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: Phase 7 results, ten agents with voices
+
+The owner listened to a conversation of 10 agents and said that everything seemed fine. Claude had suggested to end it
+after 20 turns, so the owner probably did not meet the long silence below. Before that it was tried on the same Windows PC
+without a window: ten local voices, `qwen3.5:4b` without thinking, 22 turns in 7 minutes. The marks were written down first.
+
+| | Result | Mark |
+|---|---|---|
+| Order of the speakers, two whole rounds | right | everyone once in each round |
+| Silence between two speakers | 0.16 to 0.22 s in 20 of 21 changes | under 1 s in 9 of 10 |
+| **Longest silence** | **31 s, once** | **8 s, so this one was missed** |
+| Longest gap inside a speech | 0.12 s | 0.3 s |
+| Two voices at once, failed voices | none | none |
+| Memory of Hobha with its database and voices, without the window | at most 0.95 GB | 1.5 GB |
+| From Stop until the conversation had ended | 0.26 s, and no new sentence | 2 s |
+| Replies that were paid for in 22 turns | 22, and one summary | the same number |
+
+- **The long silence came from a summary.** Ollama reads only 4,096 tokens here, so the talk had to be summed up before turn
+  21 (20 s), and then the reply was written (11 s). A turn that needs a summary is not prepared (M7.3). A model that reads
+  more needs summaries much later. Whether and when to change this is the owner's decision.
+- **Not measured:** the sound itself after Stop, and the 3D room beside ten voices. The owner heard no problem, but
+  did not name these two.
+- **Not verified:** any of it on a Mac or a normal Linux computer, and Google's real voices.
+
 ## 2026-12-29: Cloud voices from Google Gemini (M7.4)
 
 **What the owner decided**
