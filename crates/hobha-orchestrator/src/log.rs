@@ -1,14 +1,14 @@
+use std::ops::Deref;
 use std::sync::Arc;
 
 use chrono::{DateTime, SubsecRound, Utc};
-use hobha_context::{Before, Story};
-use hobha_domain::{
-    AgentId, Event, EventPayload, GrantMode, Progress, Seq, Session, SessionId, Visibility,
-};
-use hobha_store::{AppSettings, EventStore, NewSession, Parent, StoreError};
-use hobha_tools::{GrantPolicy, Mode};
+use hobha_context::Before;
+use hobha_domain::{Event, EventPayload, Progress, Seq, Session, SessionId, Visibility};
+use hobha_store::{AppSettings, EventStore, Parent, StoreError};
+use hobha_tools::GrantPolicy;
 use tokio::sync::broadcast;
 
+use crate::known::{Known, permission, take_in_grant};
 use crate::{Clock, Live};
 
 /// One conversation's events, and the state they add up to. `record` is the only way to change it,
@@ -17,15 +17,16 @@ pub struct Log {
     store: Arc<dyn EventStore>,
     clock: Arc<dyn Clock>,
     live: broadcast::Sender<Live>,
-    /// With another model, if the user has chosen one in an after-talk (AFT-07).
-    pub setup: NewSession,
-    /// Only for an after-talk: the conversation it follows. Nothing is ever added to that (AFT-04).
-    pub before: Option<Before>,
-    pub events: Vec<Event>,
-    pub session: Session,
-    pub progress: Progress,
-    /// Who may use which tool now.
-    pub policy: GrantPolicy<AgentId>,
+    known: Known,
+}
+
+/// So everything that is known can be read directly from the log, but only `record` can change it.
+impl Deref for Log {
+    type Target = Known;
+
+    fn deref(&self) -> &Known {
+        &self.known
+    }
 }
 
 impl Log {
@@ -57,23 +58,15 @@ impl Log {
             store,
             clock,
             live,
-            setup,
-            before,
-            events,
-            session,
-            progress,
-            policy,
+            known: Known {
+                setup,
+                before,
+                events,
+                session,
+                progress,
+                policy,
+            },
         })
-    }
-
-    /// Everything that a prompt or a summary is made of.
-    pub fn story(&self) -> Story<'_> {
-        Story {
-            setup: &self.setup,
-            session: &self.session,
-            events: &self.events,
-            before: self.before.as_ref(),
-        }
     }
 
     pub async fn app_settings(&self) -> Result<AppSettings, StoreError> {
@@ -102,7 +95,8 @@ impl Log {
         }
         self.store.append(&events).await?;
         for event in events {
-            self.take_in(event.clone())?;
+            let taken = self.known.take_in(event.clone());
+            taken.map_err(StoreError::Refused)?;
             if event.payload.visibility() != Visibility::Internal {
                 self.send(Live::Event(event));
             }
@@ -121,15 +115,6 @@ impl Log {
         // It fails when nobody is watching, which is fine.
         let _ = self.live.send(live);
     }
-
-    fn take_in(&mut self, event: Event) -> Result<(), StoreError> {
-        self.session.apply(&event).map_err(StoreError::Refused)?;
-        self.progress.apply(&self.session, &event);
-        take_in_grant(&mut self.policy, &event.payload);
-        self.setup.take_in(&event.payload);
-        self.events.push(event);
-        Ok(())
-    }
 }
 
 /// The conversation before an after-talk, as its agent has it.
@@ -141,19 +126,4 @@ pub async fn read_before(store: &dyn EventStore, parent: Parent) -> Result<Befor
         events,
         agent: parent.agent,
     })
-}
-
-fn take_in_grant(policy: &mut GrantPolicy<AgentId>, payload: &EventPayload) {
-    if let EventPayload::GrantChanged { agent, tool, mode } = payload {
-        policy.set(*agent, tool, permission(*mode));
-    }
-}
-
-/// `hobha-tools` does not know Hobha's own types, so that other projects can use it.
-fn permission(mode: GrantMode) -> Mode {
-    match mode {
-        GrantMode::Allow => Mode::Allow,
-        GrantMode::Ask => Mode::Ask,
-        GrantMode::Deny => Mode::Deny,
-    }
 }

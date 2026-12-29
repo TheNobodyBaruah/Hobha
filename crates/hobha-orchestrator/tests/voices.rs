@@ -650,7 +650,7 @@ async fn run_09_the_cost_is_saved_before_the_voice_has_finished() {
     // PRD 5.1: closing during a speech loses the turn, and it is made again.
     table.talk.close().await;
     let events = table.events().await;
-    assert_eq!(costs(&events), 1);
+    assert_eq!(costs(&events), 2, "and one that was prepared (VOI-04)");
     assert!(has(&events, |payload| matches!(
         payload,
         EventPayload::TurnCancelled {

@@ -51,6 +51,8 @@ pub struct Heard {
     /// The sound device never says that a voice has begun.
     pub hangs: AtomicBool,
     waiting: Mutex<Vec<oneshot::Sender<()>>>,
+    /// When another conversation was first allowed to speak.
+    pub free_since: Mutex<Option<Instant>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,7 +120,10 @@ impl Sound for Heard {
         !self.taken.load(Ordering::Relaxed)
     }
 
-    fn has_spoken(&self, _: SessionId) {}
+    fn has_spoken(&self, _: SessionId) {
+        let mut free = self.free_since.lock().unwrap();
+        free.get_or_insert_with(Instant::now);
+    }
 
     fn silence(&self, id: SessionId) {
         self.add(Noise::Silence(id));

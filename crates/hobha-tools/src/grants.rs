@@ -55,7 +55,7 @@ pub enum Answer<Agent> {
 }
 
 /// Every grant there is. What is not in here is denied.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GrantPolicy<Agent> {
     modes: HashMap<Agent, HashMap<String, Mode>>,
 }

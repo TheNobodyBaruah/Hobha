@@ -18,6 +18,9 @@ use crate::{Chair, Sound, Voices};
 
 /// Opening a sound device takes less than a second. After this long, the sentence is only shown.
 const LONGEST_OPENING: Duration = Duration::from_secs(3);
+/// How long nobody speaks between two speakers (VOI-05). Each sentence has about 0.3 seconds of silence around it already,
+/// so together it is half a second.
+pub(crate) const BREATH: Duration = Duration::from_millis(200);
 /// There is one number for the loudness in each of these (VOI-03): 20 in a second.
 const EACH_LOUDNESS: usize = RATE / 20;
 /// This loud is 100.
@@ -35,6 +38,8 @@ pub(crate) enum Step {
     Begins(Sentence),
     /// Nobody is heard at this moment.
     Quiet,
+    /// The voices have nothing more to do for now, whoever is heard.
+    AllCalculated,
     /// The next sentence has no voice. Nobody is heard at this moment.
     Failed,
 }
@@ -49,6 +54,8 @@ pub(crate) struct Aloud {
     pub given: usize,
     /// Waits for being calculated.
     line: VecDeque<Piece>,
+    /// The first sentence, if it was calculated before this turn began (VOI-04).
+    pub first: Option<First>,
     work: Option<Work>,
     /// Calculated, and waits for its turn. Without a speech, it failed.
     ready: VecDeque<(String, Option<Speech>)>,
@@ -60,16 +67,41 @@ pub(crate) struct Aloud {
 
 struct Work {
     shown: String,
-    task: JoinHandle<Result<Speech, VoiceProblem>>,
+    sound: Calculation,
 }
 
-impl Drop for Work {
+/// A sentence whose sound was calculated before anybody knew whether it will be heard.
+pub(crate) struct First {
+    pub spoken: String,
+    pub sound: Calculation,
+}
+
+/// Works on its own, and ends when it is dropped.
+pub(crate) struct Calculation(JoinHandle<Result<Speech, VoiceProblem>>);
+
+impl Calculation {
+    pub fn begin(voices: Arc<dyn Voices>, spoken: String, voice: Voice) -> Calculation {
+        Calculation(tokio::spawn(async move {
+            match voices.speak(&spoken, voice).await {
+                // If its process has crashed, it is started anew only for the next text.
+                Err(_) => voices.speak(&spoken, voice).await,
+                speech => speech,
+            }
+        }))
+    }
+}
+
+impl Drop for Calculation {
     fn drop(&mut self) {
-        self.task.abort();
+        self.0.abort();
     }
 }
 
 enum Now {
+    /// Somebody else has just finished.
+    Breath {
+        until: Instant,
+    },
     Quiet,
     /// The speakers will say when it begins.
     Beginning {
@@ -85,6 +117,7 @@ enum Now {
 
 /// What came first.
 enum Came {
+    Rested,
     Begun { in_time: bool },
     Spoken,
     Calculated(Option<Speech>),
@@ -96,6 +129,7 @@ impl Aloud {
         sound: Arc<dyn Sound>,
         voice: Voice,
         chair: Chair,
+        not_before: Option<Instant>,
     ) -> Aloud {
         Aloud {
             voices,
@@ -105,9 +139,10 @@ impl Aloud {
             pieces: Pieces::default(),
             given: 0,
             line: VecDeque::new(),
+            first: None,
             work: None,
             ready: VecDeque::new(),
-            now: Now::Quiet,
+            now: not_before.map_or(Now::Quiet, |until| Now::Breath { until }),
             said: String::new(),
             began: None,
         }
@@ -158,10 +193,14 @@ impl Aloud {
 
     /// Is somebody heard now, or soon?
     pub fn has_more(&self) -> bool {
-        !matches!(self.now, Now::Quiet)
+        matches!(self.now, Now::Beginning { .. } | Now::Speaking { .. })
             || !self.ready.is_empty()
-            || self.work.is_some()
-            || !self.line.is_empty()
+            || !self.all_is_calculated()
+    }
+
+    /// Everything that it was given so far is sound already.
+    pub fn all_is_calculated(&self) -> bool {
+        self.work.is_none() && self.line.is_empty()
     }
 
     /// For how long it has been speaking.
@@ -204,11 +243,14 @@ impl Aloud {
             };
             match came {
                 Came::Calculated(speech) => {
-                    if let Some(mut work) = self.work.take() {
-                        self.ready
-                            .push_back((std::mem::take(&mut work.shown), speech));
+                    if let Some(work) = self.work.take() {
+                        self.ready.push_back((work.shown, speech));
+                    }
+                    if self.line.is_empty() {
+                        return Step::AllCalculated;
                     }
                 }
+                Came::Rested => self.now = Now::Quiet,
                 Came::Spoken => {
                     self.now = Now::Quiet;
                     return Step::Quiet;
@@ -248,15 +290,12 @@ impl Aloud {
                 self.ready.push_back((shown, Some(Speech::default())));
                 continue;
             }
-            let (voices, voice) = (self.voices.clone(), self.voice);
-            let task = tokio::spawn(async move {
-                match voices.speak(&spoken, voice).await {
-                    // If its process has crashed, it is started anew only for the next text.
-                    Err(_) => voices.speak(&spoken, voice).await,
-                    speech => speech,
-                }
-            });
-            self.work = Some(Work { shown, task });
+            let first = self.first.take().filter(|first| first.spoken == spoken);
+            let sound = match first {
+                Some(first) => first.sound,
+                None => Calculation::begin(self.voices.clone(), spoken, self.voice),
+            };
+            self.work = Some(Work { shown, sound });
         }
     }
 }
@@ -264,6 +303,10 @@ impl Aloud {
 async fn moment(now: &mut Now) -> Came {
     match now {
         Now::Quiet => pending().await,
+        Now::Breath { until } => {
+            sleep_until(*until).await;
+            Came::Rested
+        }
         Now::Beginning {
             begins,
             at_the_latest,
@@ -286,7 +329,7 @@ async fn calculated(work: &mut Option<Work>) -> Option<Speech> {
     let Some(work) = work else {
         return pending().await;
     };
-    match (&mut work.task).await {
+    match (&mut work.sound.0).await {
         Ok(Ok(speech)) => Some(speech),
         Ok(Err(problem)) => {
             eprintln!("A voice did not speak: {problem}");
