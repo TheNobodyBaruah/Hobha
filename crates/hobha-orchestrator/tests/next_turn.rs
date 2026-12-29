@@ -12,11 +12,11 @@ use hobha_context::Place;
 use hobha_domain::GrantMode::Allow;
 use hobha_domain::*;
 use hobha_llm::ProviderError;
-use hobha_orchestrator::{Conversation, Files, Live, Parts, create};
+use hobha_orchestrator::{Conversation, Files, LIVE_UPDATES, Live, Parts, create};
 use hobha_store::{Documents, NewDocument};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use serde_json::json;
-use tokio::sync::broadcast;
+use tokio::sync::broadcast::{self, error::TryRecvError};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -165,6 +165,40 @@ async fn voi_04_nothing_of_it_is_seen_or_heard_before_its_turn() {
     assert!(table.events().await.iter().any(|event| matches!(
         &event.payload,
         EventPayload::ThoughtRecorded { agent: who, .. } if *who == agent(1)
+    )));
+}
+
+/// A model can think in thousands of small steps. At the beginning of its turn all of them come at the same moment, and a
+/// page that gets too many misses the oldest ones.
+#[tokio::test(start_paused = true)]
+async fn thk_01_a_long_prepared_thought_does_not_flood_the_page() {
+    let thought = "Hm ".repeat(3 * LIVE_UPDATES);
+    let riya = MockReply {
+        thought: thought.clone(),
+        ..MockReply::says(&"tea ".repeat(2 * LIVE_UPDATES))
+    };
+    let settings = Settings {
+        muted: vec![agent(1)],
+        ..aloud(2)
+    };
+    let table = draft(settings, vec![vec![MockReply::says(LONG)], vec![riya]]).await;
+    table.talk.start().await.unwrap();
+    pass(seconds(5)).await;
+    let mut watcher = table.talk.watch();
+    table.ended().await;
+    let mut thoughts = String::new();
+    loop {
+        match watcher.try_recv() {
+            Ok(Live::Thought { text, .. }) => thoughts.push_str(&text),
+            Ok(_) => {}
+            Err(TryRecvError::Lagged(missed)) => panic!("{missed} updates were missed"),
+            Err(_) => break,
+        }
+    }
+    assert_eq!(thoughts, thought);
+    assert!(table.events().await.iter().any(|event| matches!(
+        &event.payload,
+        EventPayload::ThoughtRecorded { thought: Thought::Raw(saved), .. } if *saved == thought
     )));
 }
 
@@ -668,44 +702,49 @@ fn place(text: &str) -> Place {
     }
 }
 
+/// Sam and Riya with a file.
+async fn with_a_file(settings: Settings, shelf: Shelf) -> Table {
+    let store = Arc::new(MemoryStore::default());
+    let mut new = setup(1, 2, settings);
+    let file = Uuid::from_u128(88);
+    let document = NewDocument {
+        id: file,
+        title: "tea.pdf".into(),
+        source: "tea.pdf".into(),
+        sha256: String::new(),
+        text: String::new(),
+        pieces: Vec::new(),
+    };
+    store.add_document(&document).await.unwrap();
+    new.documents = vec![file];
+    create(&*store, &new).await.unwrap();
+    let script = || MockProvider::new(vec![MockReply::says(LONG); 2]).with_cost(7);
+    let mocks = vec![script(), script()];
+    let (clock, heard) = (Arc::new(TestClock::new()), Arc::new(Heard::default()));
+    let voices = Arc::new(PretendVoices::default());
+    let parts = Parts {
+        files: Arc::new(shelf),
+        sound: heard.clone(),
+        voices: voices.clone(),
+        ..Parts::new(store.clone(), clock.clone(), Arc::new(providers(&mocks)))
+    };
+    let talk = Conversation::open_on(broadcast::channel(LIVE_UPDATES).0, parts, new.id);
+    Table {
+        id: new.id,
+        store,
+        clock,
+        mocks,
+        talk: talk.await.unwrap(),
+        heard,
+        voices,
+    }
+}
+
 /// CTX-01, CTX-02: also with files, no reply is made twice. The search is part of what is prepared.
 #[tokio::test(start_paused = true)]
 async fn ctx_01_a_turn_with_files_is_prepared_as_well() {
     for whole in [true, false] {
-        let store = Arc::new(MemoryStore::default());
-        let mut new = setup(1, 2, aloud(4));
-        let file = Uuid::from_u128(88);
-        let document = NewDocument {
-            id: file,
-            title: "tea.pdf".into(),
-            source: "tea.pdf".into(),
-            sha256: String::new(),
-            text: String::new(),
-            pieces: Vec::new(),
-        };
-        store.add_document(&document).await.unwrap();
-        new.documents = vec![file];
-        create(&*store, &new).await.unwrap();
-        let script = || MockProvider::new(vec![MockReply::says(LONG); 2]).with_cost(7);
-        let mocks = vec![script(), script()];
-        let (clock, heard) = (Arc::new(TestClock::new()), Arc::new(Heard::default()));
-        let voices = Arc::new(PretendVoices::default());
-        let parts = Parts {
-            files: Arc::new(Shelf { whole }),
-            sound: heard.clone(),
-            voices: voices.clone(),
-            ..Parts::new(store.clone(), clock.clone(), Arc::new(providers(&mocks)))
-        };
-        let talk = Conversation::open_on(broadcast::channel(1000).0, parts, new.id);
-        let table = Table {
-            id: new.id,
-            store,
-            clock,
-            mocks,
-            talk: talk.await.unwrap(),
-            heard,
-            voices,
-        };
+        let table = with_a_file(aloud(4), Shelf { whole }).await;
         table.talk.start().await.unwrap();
         pass(seconds(5)).await;
         assert_eq!(asked(&table), [1, 1]);
@@ -713,4 +752,21 @@ async fn ctx_01_a_turn_with_files_is_prepared_as_well() {
         nothing_is_wasted(&table).await;
         assert_eq!(table.thread().await.len(), 4);
     }
+}
+
+/// The search for Riya goes on while the user presses Pause. After that, no model is asked any more.
+#[tokio::test(start_paused = true)]
+async fn run_05_a_pause_during_a_search_asks_nobody() {
+    let table = with_a_file(aloud(2), Shelf { whole: false }).await;
+    table.talk.start().await.unwrap();
+    // One second for the search of Sam, and half of the one for Riya.
+    pass(Duration::from_millis(1500)).await;
+    assert_eq!(asked(&table), [1, 0]);
+    table.talk.pause().await.unwrap();
+    pass(seconds(60)).await;
+    assert_eq!(table.status().await, SessionStatus::Paused);
+    assert_eq!(asked(&table), [1, 0]);
+    table.talk.resume().await.unwrap();
+    table.ended().await;
+    nothing_is_wasted(&table).await;
 }

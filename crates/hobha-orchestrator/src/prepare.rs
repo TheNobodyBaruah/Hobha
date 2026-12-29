@@ -108,8 +108,21 @@ impl Prepared {
             let mut spoken = pieces.into_iter().map(|piece| piece.spoken);
             self.begins_with = spoken.find(|spoken| !spoken.is_empty());
         }
-        self.came.extend(item);
+        if let Some(item) = item {
+            self.keep(item);
+        }
         News::More
+    }
+
+    /// A model writes in thousands of small steps. When the turn comes, all of them come at the same moment, and that would be
+    /// too many for the page. So words that follow each other are kept together.
+    fn keep(&mut self, item: TurnItem) {
+        match (self.came.last_mut(), item) {
+            (Some(TurnItem::Text(all)), TurnItem::Text(more))
+            | (Some(TurnItem::Thought(all)), TurnItem::Thought(more))
+            | (Some(TurnItem::Summary(all)), TurnItem::Summary(more)) => all.push_str(&more),
+            (_, item) => self.came.push(item),
+        }
     }
 
     /// Its turn has come. Everything it has given so far comes at once, and then the rest.
@@ -139,6 +152,9 @@ impl Actor {
         let Some(message) = message else {
             return; // the speaker uses a tool or fires after its words, so nobody knows what the next one will read
         };
+        if self.pause_after_turn {
+            return; // nobody knows how long it lasts, and what the user does meanwhile
+        }
         self.preparing = match self.look_ahead(Some(message)) {
             None => None,
             Some(Ahead::Learn(agent, work)) => Some(Preparing::Learning { agent, work }),

@@ -183,9 +183,7 @@ impl Actor {
         let left = left.map(|end| end.saturating_duration_since(Instant::now()));
         self.only_speaks = true;
         let mut is_done = true;
-        if !self.pause_after_turn {
-            self.go_on_preparing(message.as_ref());
-        }
+        self.go_on_preparing(message.as_ref());
         while is_done
             && let Some(aloud) = &mut reply.aloud
             && aloud.has_more()

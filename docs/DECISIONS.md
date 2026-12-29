@@ -35,6 +35,8 @@ Newest first. Each entry says what was decided and why.
   text at a time. After a change of the speed, this one sentence may still have the old one.
 - **Its cost is saved when it is used or thrown away,** and not before. Otherwise it could reach the limit for costs, and the
   conversation would end before the reply that was already paid for. After a crash that cost is not known.
+- **Words that come before the turn are kept together,** and not in the thousands of small steps in which a model writes them.
+  Otherwise the page would get all steps at the same moment, and miss some.
 - **Before its turn the model is asked only once.** Waiting and trying again (RUN-10) begin only with the turn.
 
 **Measured on the owner's Windows PC,** with the real voices and `qwen3.5:4b` without thinking, two or three agents, times from
@@ -48,8 +50,9 @@ the event stream. The mark, written down before, was less than 1 second if the r
 | Replies that were paid for in 6, 7 and 7 undisturbed turns | not measured | 6, 7 and 7 |
 
 - The sound itself has about 0.3 seconds of silence there, so what one hears is about half a second.
-- **In one of seven conversations there was one gap of 0.3 seconds inside the first speech.** The next model already wrote
-  then, and the voices are slower beside it (M7.0). It did not come again, also not at 1.5 times the speed.
+- **In one of seven conversations there was one gap of 0.3 seconds inside the first speech.** Probably because the
+  next model already wrote then, and the voices are slower beside it (M7.0), but that was not proven. It did not come again,
+  also not at 1.5 times the speed.
 
 ## 2026-12-29: Agents speak in conversations, part 1 (M7.3)
 
