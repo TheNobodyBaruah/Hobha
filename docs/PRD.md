@@ -798,7 +798,7 @@ pub trait FloorPolicy: Send {
 // hobha-voice
 #[async_trait::async_trait]
 pub trait SpeechSynth: Send + Sync {
-    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem>;
+    async fn speak(&self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, VoiceProblem>;
 }
 ```
 
@@ -829,7 +829,8 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/messages` | User message, optional `to` agent |
 | `POST /api/sessions/{id}/floor` | User picks the next speaker |
 | `POST/DELETE /api/sessions/{id}/shot` | The user fires at an agent · takes back a shot that still waits (ELM-14) |
-| `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part |
+| `POST /api/sessions/{id}/skip` | The rest of one turn is not spoken, and appears at once (VOI-06). The turn is named, so a late click does not skip the next one |
+| `PATCH /api/sessions/{id}/settings` | Time limit, thinking off for all, taking part, voices |
 | `PUT /api/sessions/{id}/grants` | Tool grants |
 | `POST /api/sessions/{id}/approvals/{call}` | Allow or refuse a tool call. `call` is the number of its event, which is unique only in its conversation |
 | `POST /api/documents?name=` · `GET/DELETE /api/documents/{id}` | Read a file, before a conversation exists · how far the search model is · forget it, unless a conversation uses it. `POST /api/sessions` then names the files it uses |
@@ -837,7 +838,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
 | `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
 | `GET/POST /api/voices` | The ten voices, and are they here? (VOI-02) · download them, after the user agreed |
-| `POST /api/voices/sample` | Say a fixed sentence with one voice. The words cannot be chosen |
+| `POST /api/voices/sample` | Say a fixed sentence with one voice. The words cannot be chosen. Not while a conversation speaks |
 | `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
