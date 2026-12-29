@@ -102,6 +102,8 @@ export interface Draft extends Limits {
   takesPart: boolean
   floor: FloorPolicy
   thinkingOffAll: boolean
+  /** Do the agents speak aloud (VOI-01)? */
+  voices: boolean
   /** Elimination (ELM-01, ELM-11). The numbers count only when it is on. `mine`: the user may fire (ELM-14). */
   shots: { on: boolean; mine: boolean; rounds: number | null; most: number | null }
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
@@ -122,6 +124,7 @@ export function newDraft(): Draft {
     takesPart: false,
     floor: template.floor,
     thinkingOffAll: false,
+    voices: false,
     shots: { on: false, mine: false, rounds: ROUNDS_WITHOUT_SHOTS, most: null },
     limit: 'none',
     minutes: 60,
@@ -288,6 +291,8 @@ export function toRequest(draft: Draft, now: Date, tools: ToolView[] = []): NewS
       user_takes_part: draft.takesPart,
       floor_policy: draft.floor,
       thinking_off_all: draft.thinkingOffAll,
+      voices: draft.voices,
+      muted: [],
       shots,
       ...limits,
     },

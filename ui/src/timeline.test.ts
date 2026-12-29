@@ -53,6 +53,20 @@ test('hist-06 an agent thinks first, and then its words come evenly', () => {
   expect(line.speeches.get(7)).toMatchObject({ begins: 41_000, ends: 42_000 })
 })
 
+test('hist-06 a turn that was spoken aloud takes as long as it took', () => {
+  const line = timeline(
+    events(
+      [0, 'SessionStarted'],
+      [0, 'TurnStarted', sam],
+      [30, 'MessageCommitted', { ...says(sam, 'Yes. Of course.'), spoken_ms: 28_000 }],
+      [30, 'TurnStarted', sam],
+      [35, 'MessageCommitted', { ...says(sam, 'Yes. Of course.'), spoken_ms: 28_000 }], // more than there was
+    ),
+  )
+  expect(line.speeches.get(2)).toMatchObject({ begins: 2000, ends: 30_000 })
+  expect(line.speeches.get(4)).toMatchObject({ begins: 30_000, ends: 35_000 })
+})
+
 test('hist-06 an agent begins to speak after its last tool', () => {
   const line = timeline(
     events(

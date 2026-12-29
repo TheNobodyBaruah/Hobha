@@ -627,6 +627,7 @@ async fn too_long() -> Table {
         text: format!("{text} {}", "word ".repeat(300)),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: Vec::new(),
     };

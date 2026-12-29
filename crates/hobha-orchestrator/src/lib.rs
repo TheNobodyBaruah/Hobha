@@ -5,12 +5,14 @@
 //! through a [`Conversation`].
 
 mod actor;
+mod aloud;
 mod attempts;
 mod calls;
 mod conversation;
 mod log;
 mod room;
 mod shots;
+mod speaking;
 mod turn;
 
 use chrono::{DateTime, Utc};
@@ -18,8 +20,9 @@ use hobha_domain::{AftertalkRefused, AgentId, ControlRefused, Event, Seq, SetupR
 use hobha_store::StoreError;
 
 pub use conversation::{
-    Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Parts, Providers, Sound, Tools,
-    WithoutSound, WithoutTools, checked, create, create_aftertalk, recover, recover_one,
+    Chair, Connect, Conversation, Files, LIVE_UPDATES, NoFiles, Parts, Providers, Sound, Tools,
+    Voices, WithoutSound, WithoutTools, WithoutVoices, checked, create, create_aftertalk, recover,
+    recover_one,
 };
 
 pub use log::read_before;
@@ -51,7 +54,19 @@ pub enum Live {
         turn: Seq,
         text: String,
     },
-    /// The same for the agent's thinking. Only for the user (THK-03).
+    /// The next words of a message that is spoken aloud. Their voice begins now (VOI-08).
+    Sentence {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+        /// From 0 to 100, 20 numbers for each second (VOI-03). Empty if nothing of it is spoken, such as code.
+        loudness: Vec<u8>,
+        /// Words that the voice cannot say (VOI-12).
+        unspoken: Vec<String>,
+    },
+    /// The voice does not work, so the rest of this turn is only written (VOI-07).
+    VoiceFailed { agent: AgentId, turn: Seq },
+    /// The same as `Text` for the agent's thinking. Only for the user (THK-03).
     Thought {
         agent: AgentId,
         turn: Seq,

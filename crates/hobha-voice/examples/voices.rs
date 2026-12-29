@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{env, fs, io};
 
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_voice::{RATE, SpeaksHere};
 
 const SAMPLE: &str = "I see it differently. A city without cars sounds peaceful, but who carries the heavy boxes? Give me one good example, and I will change my mind!";
@@ -44,7 +44,7 @@ fn main() -> io::Result<()> {
     let text = text.first().map_or(SAMPLE, String::as_str);
     for voice in Voice::ALL {
         let begun = Instant::now();
-        let speech = voices.speak(text, voice).unwrap();
+        let speech = voices.speak(text, voice, Speed::Usual).unwrap();
         let took = begun.elapsed().as_secs_f32();
         let lasts = speech.sound.len() as f32 / RATE as f32;
         println!(

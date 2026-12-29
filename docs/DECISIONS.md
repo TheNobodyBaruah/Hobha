@@ -2,6 +2,72 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: Agents speak in conversations, part 1 (M7.3)
+
+**What the owner decided**
+
+- **Agents never talk over each other and never cut each other off,** and there is no option for it. So the mode "Talk over
+  each other" (RUN-03, M9.1) is dropped. It was planned for Phase 9, and nothing of it was built. The database has an unused
+  column `overlap` and events have an unused field `replying_to`. Both stay, because saved conversations have them.
+  M9.1 would also have let agents with one key share its rate limit. That is still RUN-11, and needs a place in Phase 9.
+- **Every reply gets read to its end.** Only what the user does ends one early, and at once: Stop, a shot at the speaker, and
+  "Skip". The clock cuts off no voice: the 60 seconds of Q4 only limit a model that is still writing.
+- **A sentence that has begun is kept whole,** marked "cut off", because the user could already read it. Later ones are
+  dropped. This changes VOI-09, which kept only what was heard.
+- **If the connection to a model breaks after something was heard,** that stays, marked "cut off".
+- **If Hobha closes or crashes during a speech,** the conversation is paused and the turn is made again. This was the open
+  question of M7.0.
+- **"Skip"** shows the rest at once as text. It counts as said, so the others know it.
+- **A private talk stays text while a conversation speaks,** so nobody hears two at once.
+- **"Voices on" is off at first,** also in a private talk, and can be changed at any time, from the next turn on.
+- **An agent that is muted only writes.** "Mute" for everything keeps the pace, without sound.
+- **One speed for the whole app:** 0.8, 1, 1.2 or 1.5 times.
+- **Settings also gets the volume and "Mute",** and the ten voices are made equally loud.
+- **Two pull requests.** This one, which the owner listens to before merging. Then preparing the next turn (VOI-04), alone.
+
+**How a reply is spoken**
+
+- **It is cut into pieces while the model writes** (`hobha-voice`, `Pieces`). A sentence is complete only when the next word
+  has begun, because "Dr." could go on. Sentences under 40 characters wait for the next one, and one over 300 is cut. All
+  pieces together are exactly the reply, so nothing can be lost between the voice and the chat.
+- **The conversation keeps the time, and not the sound device.** The speakers say when a sentence begins. From then on its
+  length is known. If they say nothing for 3 seconds, that sentence is silenced and only shown. So no sound driver can stop
+  a conversation (VOI-07), and it keeps its pace without a device and with "Mute".
+- **Each sentence is calculated by a task of its own.** Every click of the user interrupts the waiting of a conversation,
+  and the work must not begin again then.
+- **A sentence that fails is tried once more,** because the first text after a crash of the voices always fails. If that fails
+  too, the rest of the turn is text, and the next turn tries again.
+- **Tools and shots of an agent wait for its words.** Whether they are allowed is looked at after the words, because the user
+  can forbid a tool meanwhile.
+- **`hobha-orchestrator` now needs `hobha-voice`,** for the pieces and the form of a spoken sentence. It does not know the
+  model of the voices: the server gives it something that can speak, and the tests give it pretended voices.
+- **Thoughts and costs are saved when the model has finished,** before its voice has. After a crash nobody would know them.
+- **Data that a service wants back** (THK-04) is saved only with a whole reply. A service refuses it with a part.
+- **`MessageCommitted` has a new field `spoken_ms`,** so that a replay shows a long speech as speaking, and not as
+  thinking. It is 0 in older conversations. No migration was needed.
+
+**Who is heard**
+
+- **One place for all conversations** says who may speak. A running conversation keeps it until it pauses or ends, and a
+  private talk only for one answer. Whoever does not get it writes that turn.
+- **A voice cannot be tried in Settings while a conversation speaks.** A sample that plays ends when an agent begins.
+
+- **The speed is saved with the choices for the whole app,** and the two switches with the settings of each conversation.
+  Both places can take new values, so the database needed no migration.
+
+**How loud**
+
+- **Each voice has one fixed number,** measured over six texts (35 to 55 seconds for each voice) as ITU BS.1770 says.
+  Before, Aoede was 6 dB louder than Michael. Between the texts one voice differs by 0.4 to 1.1 dB, and the speed makes no difference, so
+  one number is enough. All are at -22 LUFS now. It is never made for each sentence, because then a quiet one would be as
+  loud as the others.
+
+**The page**
+
+- **The mouth follows the loudness** in steps of 50 milliseconds. For words that are only written it pretends, as before.
+- **"Skip this speech" is always there** while voices are on, and grey when nobody speaks, so that nothing beside it moves.
+- **What the voice left out is shown below the message,** but not saved. After a restart of Hobha the note is gone.
+
 ## 2026-12-29: Local voices (M7.2)
 
 **What the owner decided:** the plan of this milestone, with one voice for each creature, and that agents begin to speak

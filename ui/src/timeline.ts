@@ -10,7 +10,8 @@ import { SCENE } from './stage/scene'
 const LONGEST_WAIT = 60_000
 /**
  * Saved is when a turn began and when its message was complete, but not when each word came. So a quarter
- * of a turn or more is shown as thinking, and then the words come evenly, at least this fast.
+ * of a turn or more is shown as thinking, and then the words come evenly, at least this fast. If it was spoken aloud,
+ * it is known how long that took.
  */
 const THINKING = 0.25
 const LETTERS_PER_MS = 0.04
@@ -57,8 +58,9 @@ export function timeline(events: Event[]): Timeline {
     if (event.kind === 'ToolCallFinished' && turn) turn.from = now
     if (event.kind !== 'MessageCommitted' || event.payload.author === 'user') continue
     if (turn?.agent !== event.payload.author.agent) continue
-    const { text } = event.payload
-    const speaking = Math.min((now - turn.from) * (1 - THINKING), text.length / LETTERS_PER_MS)
+    const { text, spoken_ms } = event.payload
+    const took = now - turn.from
+    const speaking = spoken_ms ? Math.min(took, spoken_ms) : Math.min(took * (1 - THINKING), text.length / LETTERS_PER_MS)
     speeches.set(turn.seq, { begins: now - speaking, ends: now, text })
     turn = null
   }

@@ -118,7 +118,13 @@ export function costSoFar(tokens: number, micros: number, unknown: string[], lim
   return (small ? 'less than $0.01' : `about ${amount}`) + end
 }
 
-export function settingChanged(setting: Setting): string {
+/** What was not read aloud, or nothing. The words themselves are in the text above. */
+export function aside({ unspoken, voiceFailed }: { unspoken: string[]; voiceFailed: boolean }): string {
+  const words = unspoken.length ? `The voice left out: ${unspoken.join(', ')}` : ''
+  return [voiceFailed ? 'The voice did not work here, so this is only text.' : '', words].filter(Boolean).join(' ')
+}
+
+export function settingChanged(setting: Setting, name: (agent: AgentId) => string): string {
   switch (setting.name) {
     case 'user_takes_part':
       return setting.value ? 'You are taking part now.' : 'You are only listening now.'
@@ -141,6 +147,10 @@ export function settingChanged(setting: Setting): string {
       return setting.value
         ? 'Thinking is now off for all agents, from their next turn on.'
         : 'Each agent now thinks as it was set up to, from its next turn on.'
+    case 'voices':
+      return setting.value ? 'Voices are now on, from the next turn on.' : 'Voices are now off, from the next turn on.'
+    case 'muted':
+      return `${name(setting.value.agent)} ${setting.value.muted ? 'now only writes.' : 'speaks aloud again.'}`
   }
 }
 

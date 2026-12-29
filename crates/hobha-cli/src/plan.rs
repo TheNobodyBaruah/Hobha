@@ -149,7 +149,10 @@ impl Plan {
                 },
                 waiting_counts: self.waiting_counts.unwrap_or(usual.waiting_counts),
                 thinking_off_all: self.thinking_off_all,
-                shots: usual.shots, // the app can turn it on
+                // The app can turn these on.
+                shots: usual.shots,
+                voices: usual.voices,
+                muted: usual.muted,
             },
             agents: agents.collect(),
             documents: Vec::new(),

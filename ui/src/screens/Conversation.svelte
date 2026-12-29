@@ -73,7 +73,7 @@
   <TopBar bind:this={bar} {talk} {choices} bind:changing bind:thoughts {onleave} onback={onback ?? reading?.onback} />
   {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
   {#if changing && canChange && talk.session}
-    <div class="over"><ChangePanel {api} {talk} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
+    <div class="over"><ChangePanel {api} {talk} {choices} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
   {/if}
   <div class="halves row" role="group" aria-label="What to show">
     <button aria-pressed={half === 'chat'} onclick={() => (half = 'chat')}>Chat</button>

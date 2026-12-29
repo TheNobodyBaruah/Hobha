@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{env, fs, io, thread};
 
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_voice::{Kokoro, LocalVoices, Speech, SpeechSynth, VOICES, answer};
 
 /// In a folder with this name, there is a helper that says nothing.
@@ -31,7 +31,7 @@ fn it_closes_when_nobody_needs_it() {
         tokio.block_on(async {
             tokio::select! {
                 biased;
-                speech = voices.speak("Hello.", Voice::Heart) => assert_eq!(speech, Ok(Speech::default())),
+                speech = voices.speak("Hello.", Voice::Heart, Speed::Usual) => assert_eq!(speech, Ok(Speech::default())),
                 () = tokio::task::yield_now(), if is_given_up => {}
             }
             // It stays open for whoever comes next. This waits until the first one is done.
@@ -63,7 +63,7 @@ fn main() {
     let _ = fs::remove_dir_all(&home);
     let tokio = tokio::runtime::Runtime::new().unwrap();
     let speak = |voices: &Kokoro| {
-        let answer = tokio.block_on(voices.speak("Hello.", Voice::Heart));
+        let answer = tokio.block_on(voices.speak("Hello.", Voice::Heart, Speed::Usual));
         answer.expect_err("there are no voices").details
     };
 

@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, Avatar, Event, EventPayload, Grants, Participant, ReplayError, Role, Seq, Session,
-    SessionId, SessionKind, SessionStatus, Settings, Thinking, Voice,
+    SessionId, SessionKind, SessionStatus, Settings, Speed, Thinking, Voice,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -155,6 +155,8 @@ pub struct AppSettings {
     pub muted: bool,
     /// Are the sounds of a shot heard (VOI-13)?
     pub sound_effects: bool,
+    /// One for all voices (VOI-06).
+    pub voice_speed: Speed,
 }
 
 /// Who searches the web for the agents. The key is not in here (SEC-01).
@@ -232,6 +234,7 @@ impl Default for AppSettings {
             volume: 80,
             muted: false,
             sound_effects: true,
+            voice_speed: Speed::default(),
         }
     }
 }

@@ -12,8 +12,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use hobha_context::Before;
 use hobha_domain::{
     AgentId, Author, Control, EndReason, EventPayload, FloorDecision, GrantMode, Outcome, Seat,
-    Seq, SessionKind, SessionStatus, Setting, SetupRefused, Source, TimeLimit, control,
-    enough_speakers, interruption, model_name, was_told_the_rest,
+    Seq, SessionKind, SessionStatus, Setting, SetupRefused, TimeLimit, control, enough_speakers,
+    interruption, model_name, was_told_the_rest,
 };
 use hobha_store::{NewAgent, StoreError};
 use tokio::sync::{mpsc, oneshot};
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::log::Log;
 use crate::room::Room;
 use crate::shots::Shot;
-use crate::{Connect, Live, Parts, Providers, Refused, Sound};
+use crate::{Connect, Live, Parts, Providers, Refused, Sound, Voices};
 
 /// RUN-08: when agents are told to wrap up.
 const WARNING: TimeDelta = TimeDelta::seconds(60);
@@ -68,6 +68,10 @@ pub enum Request {
         reason: String,
     },
     TakeBackShot,
+    /// VOI-06.
+    Skip {
+        turn: Seq,
+    },
     /// AFT-07.
     ChangeModel {
         provider: Uuid,
@@ -82,7 +86,12 @@ pub enum Request {
 pub struct Actor {
     pub(crate) log: Log,
     connect: Arc<dyn Connect>,
-    sound: Arc<dyn Sound>,
+    pub(crate) sound: Arc<dyn Sound>,
+    pub(crate) voices: Arc<dyn Voices>,
+    /// Is the turn that goes on now spoken aloud? The user can change it at any moment (VOI-06).
+    pub(crate) speaks: bool,
+    /// The model has finished, and its words are still being spoken. No clock cuts that off (Q4).
+    pub(crate) only_speaks: bool,
     /// How to reach every agent's model. Filled at each start and resume.
     pub(crate) providers: Providers,
     /// The same with a model that the user has just chosen, until its event is saved (AFT-07).
@@ -141,6 +150,9 @@ impl Actor {
             log,
             connect: parts.connect,
             sound: parts.sound,
+            voices: parts.voices,
+            speaks: false,
+            only_speaks: false,
             providers: Providers::new(),
             new_providers: None,
             takeovers: 0,
@@ -160,6 +172,7 @@ impl Actor {
         let result = self.work().await;
         // However it stopped, and before anything else is saved.
         self.sound.silence(self.log.session.id);
+        self.sound.has_spoken(self.log.session.id);
         let result = match result {
             Err(Halt::NobodyLeft) => self.leave().await,
             Err(Halt::Store(error)) => Err(error),
@@ -193,6 +206,7 @@ impl Actor {
                     self.log.record(EventPayload::SessionEnded {}).await?;
                 }
                 SessionStatus::Draft | SessionStatus::Paused => {
+                    self.sound.has_spoken(self.log.session.id);
                     if !self.look_at_the_time().await? {
                         self.wait().await?;
                     }
@@ -314,6 +328,10 @@ impl Actor {
             Request::Fire { target, reason } => self.take_aim(target, &reason),
             Request::TakeBackShot => {
                 self.users_shot = None;
+                Ok(())
+            }
+            Request::Skip { turn } => {
+                self.skip(turn);
                 Ok(())
             }
             Request::ChangeModel { provider, model } => {
@@ -499,7 +517,15 @@ impl Actor {
         if let Some(agent) = to {
             self.check_can_speak(agent)?;
         }
-        let message = message(Author::User, text, to, false, Vec::new());
+        let message = EventPayload::MessageCommitted {
+            author: Author::User,
+            text,
+            to,
+            replying_to: None,
+            cut_off: false,
+            spoken_ms: 0,
+            sources: Vec::new(),
+        };
         if self.is_aftertalk() && self.log.session.status != SessionStatus::Running {
             let goes_on = match self.log.session.status {
                 SessionStatus::Draft => EventPayload::SessionStarted {},
@@ -568,19 +594,31 @@ impl Actor {
                     return Err(Refused::LimitReached);
                 }
             }
+            Setting::Muted { agent, .. } if self.setup_of(agent).is_none() => {
+                return Err(Refused::UnknownAgent);
+            }
             Setting::TimeLimit(None)
             | Setting::TurnLimit(None)
             | Setting::CostLimitMicros(None)
             | Setting::LastSpeakerSeconds(_)
             | Setting::FloorPolicy(_)
             | Setting::WaitingCounts(_)
-            | Setting::ThinkingOffAll(_) => {}
+            | Setting::ThinkingOffAll(_)
+            | Setting::Voices(_)
+            | Setting::Muted { .. } => {}
         }
         self.log
             .record(EventPayload::SettingChanged(setting))
             .await?;
         if matches!(setting, Setting::TimeLimit(_)) {
             self.announced_end = None;
+        }
+        // Whoever is muted while speaking is silent at once.
+        if let Setting::Muted { agent, muted: true } = setting
+            && let Some((speaker, turn)) = self.log.progress.open_turn
+            && speaker == agent
+        {
+            self.skip(turn);
         }
         Ok(())
     }
@@ -620,8 +658,11 @@ impl Actor {
     }
 
     pub(crate) async fn end(&mut self, reason: EndReason) -> Result<(), StoreError> {
-        // Not after saving, because that can take a moment (VOI-10).
-        self.sound.silence(self.log.session.id);
+        // Not after saving, because that can take a moment (VOI-10). But the time does not silence the last speaker (Q4).
+        let somebody_speaks = self.log.progress.open_turn.is_some();
+        if !(reason == EndReason::TimeLimit && somebody_speaks) {
+            self.sound.silence(self.log.session.id);
+        }
         let mut events = vec![EventPayload::SessionEnding { reason }];
         // Nobody is left to finish speaking. While it was `ending` it would count as running, and
         // another conversation may be running now (HIST-05).
@@ -720,23 +761,6 @@ impl Actor {
     pub(crate) fn setup_of(&self, agent: AgentId) -> Option<&NewAgent> {
         let mut agents = self.log.setup.agents.iter();
         agents.find(|other| other.id == agent)
-    }
-}
-
-pub(crate) fn message(
-    author: Author,
-    text: String,
-    to: Option<AgentId>,
-    cut_off: bool,
-    sources: Vec<Source>,
-) -> EventPayload {
-    EventPayload::MessageCommitted {
-        author,
-        text,
-        to,
-        replying_to: None,
-        cut_off,
-        sources,
     }
 }
 

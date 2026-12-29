@@ -40,7 +40,7 @@ use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
     AftertalkRequest, AftertalkView, AppChoices, FoundMessage, Knows, LibraryEntry, LibraryPage,
     NewSessionRequest, PickRequest, PrivateTalkView, PromptPreview, SayRequest, SessionView,
-    ShotRequest, Update,
+    ShotRequest, SkipRequest, Update,
 };
 use crate::{http_tools, mcp};
 
@@ -104,6 +104,7 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/sessions/{id}/messages", post(say))
         .route("/api/sessions/{id}/floor", post(pick))
         .route("/api/sessions/{id}/shot", post(fire).delete(take_back_shot))
+        .route("/api/sessions/{id}/skip", post(skip))
         .route("/api/sessions/{id}/settings", patch(change))
         .route("/api/sessions/{id}/grants", put(grant))
         .route("/api/sessions/{id}/approvals/{call}", post(approve))
@@ -132,6 +133,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         volume: settings.volume,
         muted: settings.muted,
         sound_effects: settings.sound_effects,
+        voice_speed: settings.voice_speed,
     }))
 }
 
@@ -144,10 +146,12 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     };
     // Before anything that can fail: whoever presses "Mute" must not hear anything more.
     rooms.speakers.set(loudness);
+    rooms.voices.set(choices.voice_speed);
     let mut settings = rooms.store.app_settings().await?;
     settings.volume = loudness.volume;
     settings.muted = loudness.muted;
     settings.sound_effects = loudness.effects;
+    settings.voice_speed = choices.voice_speed;
     let name = choices.user_name.as_deref().map(one_line);
     settings.user_name = name.filter(|name| !name.is_empty());
     settings.confirm_stop = choices.confirm_stop;
@@ -439,6 +443,12 @@ async fn fire(State(rooms): App, Id(id): Id, Body(shot): Body<ShotRequest>) -> D
 /// Without a shot that waits, this is not an error.
 async fn take_back_shot(State(rooms): App, Id(id): Id) -> Done {
     rooms.talk(id).await?.take_back_shot().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// VOI-06. If that turn is over already, this is not an error.
+async fn skip(State(rooms): App, Id(id): Id, Body(skipped): Body<SkipRequest>) -> Done {
+    rooms.talk(id).await?.skip(skipped.turn).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

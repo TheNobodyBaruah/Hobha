@@ -41,6 +41,17 @@ export function moodAt(agent: { id: string; state: AgentState }, turn: Speaking 
   return moodOf(agent, turn?.agent === agent.id ? turn : spoken)
 }
 
+/** A sentence that is heard now (VOI-03). */
+export interface Voice {
+  /** From 0 to 100, 20 numbers for each second. */
+  loudness: number[]
+  /** When it began, as `performance.now()` counts. */
+  since: number
+}
+
+/** How loud it is at this moment, and 0 before and after it. */
+export const loudAt = ({ loudness, since }: Voice, now: number): number => loudness[Math.floor((now - since) / 50)] ?? 0
+
 /** One moment on the stage. */
 export interface Moment {
   /** In seconds. */
@@ -48,6 +59,8 @@ export interface Moment {
   mood: Mood
   /** Words are arriving right now. */
   talking: boolean
+  /** How loud its voice is, from 0 to 100. Without a voice, the mouth only pretends. */
+  loud?: number
   /** `false` when the conversation stands still, or if the user wants less movement (UI-07). */
   moves: boolean
   /** `false` when the conversation stands still, so that nobody stops in the middle of a blink. */
@@ -107,7 +120,7 @@ export function pose({ mood, time, moves, empty }: Moment): Pose {
 }
 
 /** The table "Faces by state" of PRD section 7.8. `late` lets everyone blink at another time. */
-export function face({ mood, time, talking, blinks }: Moment, late: number): { eyes: Eyes; mouth: Mouth } {
+export function face({ mood, time, talking, loud, blinks }: Moment, late: number): { eyes: Eyes; mouth: Mouth } {
   const shut = blinks && (time + late * 1.7) % 4.3 < 0.14
   const open = (eyes: Eyes): Eyes => (shut ? 'closed' : eyes)
   switch (mood) {
@@ -117,7 +130,7 @@ export function face({ mood, time, talking, blinks }: Moment, late: number): { e
     case 'thinking':
       return { eyes: open((time + late) % 5 < 3 ? 'up' : 'squint'), mouth: 'small' }
     case 'speaking':
-      return { eyes: open('confident'), mouth: talking ? spoken(time) : 'closed' }
+      return { eyes: open('confident'), mouth: loud !== undefined ? heard(loud) : talking ? spoken(time) : 'closed' }
     case 'tool':
       return { eyes: open('focused'), mouth: 'closed' }
     case 'firing':
@@ -131,7 +144,10 @@ export function face({ mood, time, talking, blinks }: Moment, late: number): { e
   }
 }
 
-/** Until there are voices (VOI-03), the mouth goes through its shapes about seven times a second. */
+/** The mouth follows the voice (VOI-03). */
+const heard = (loud: number): Mouth => (loud < 12 ? 'closed' : loud < 45 ? 'half' : 'open')
+
+/** For words that are only written, the mouth goes through its shapes about seven times a second. */
 function spoken(time: number): Mouth {
   const shapes: Mouth[] = ['half', 'open', 'half', 'closed', 'open', 'closed', 'half', 'open', 'closed']
   return shapes[Math.floor(time * 7) % shapes.length]!

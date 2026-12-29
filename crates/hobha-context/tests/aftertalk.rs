@@ -380,6 +380,7 @@ fn aft_02_a_search_in_the_files_does_not_know_more_than_the_agent() {
         text: "Late, see [1].".into(),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: vec![source],
     });

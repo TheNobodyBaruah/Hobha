@@ -8,7 +8,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::*;
-use hobha_domain::Voice;
+use hobha_domain::{EventPayload, Speed, Voice};
+use hobha_media::side_of;
 use hobha_server::*;
 use hobha_testkit::{MemoryStore, PretendVoices};
 use reqwest::{Method, StatusCode};
@@ -191,4 +192,101 @@ async fn voi_01_an_agent_has_the_voice_that_was_chosen_or_the_one_of_its_creatur
         let mut voices = list.as_array().unwrap().iter().map(|agent| &agent["voice"]);
         assert!(voices.any(|voice| *voice == chosen));
     }
+}
+
+/// A whole conversation with voices, from the switch to the speakers.
+#[tokio::test]
+async fn voi_05_voi_08_agents_speak_in_a_conversation() {
+    let (api, pretend, speakers) = start(PretendVoices::here()).await;
+    let mut choices: Value = api.get("/api/settings").await.json().await.unwrap();
+    choices["voice_speed"] = json!("1.5");
+    let saved = api.request(Method::PUT, "/api/settings").json(&choices);
+    assert_eq!(saved.send().await.unwrap().status(), StatusCode::NO_CONTENT);
+
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["settings"]["voices"] = json!(true);
+    new["settings"]["turn_limit"] = json!(2);
+    let session = api.create(new).await;
+    assert!(session.settings.voices);
+    let mut stream = api.watch(session.id, 0).await;
+    // Too late, or for a turn that never was: nothing happens.
+    api.done(&path(session.id, "/skip"), json!({ "turn": 99 }))
+        .await;
+    api.done(&path(session.id, "/start"), json!(null)).await;
+
+    let mut sentences = Vec::new();
+    let mut messages = 0;
+    while let Some(update) = stream.next().await {
+        match update {
+            Update::Sentence {
+                agent,
+                text,
+                loudness,
+                unspoken,
+                ..
+            } => {
+                assert!(loudness.iter().all(|one| *one > 0) && !loudness.is_empty());
+                assert!(unspoken.is_empty());
+                sentences.push((agent, text));
+            }
+            Update::Text { .. } => panic!("it was spoken"),
+            Update::Event { event } => {
+                messages += usize::from(matches!(
+                    event.payload,
+                    EventPayload::MessageCommitted { .. }
+                ));
+            }
+            _ => {}
+        }
+    }
+    let [sam, riya] = [0, 1].map(|seat| session.agents[seat].id);
+    assert_eq!(sentences, [(sam, "Tea".into()), (riya, "Tea".into())]);
+    assert_eq!(messages, 2);
+    assert_eq!(*pretend.speed.lock().unwrap(), Speed::Fastest);
+    let voices = [0, 1].map(|seat| session.agents[seat].voice);
+    let said: Vec<Voice> = pretend
+        .said
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(voice, _)| *voice)
+        .collect();
+    assert_eq!(said, voices);
+    // Each from their own side.
+    let told = speakers.told();
+    let sides = told.iter().filter_map(|told| match told {
+        Told::Say(spoken) => Some(spoken.from),
+        _ => None,
+    });
+    let sides: Vec<_> = sides.collect();
+    assert_eq!(sides, [side_of(0, 2), side_of(1, 2)]);
+    assert_eq!(told.last(), Some(&Told::Silence(session.id)));
+}
+
+/// Two voices are never heard at once.
+#[tokio::test]
+async fn voi_01_no_sample_is_played_while_a_conversation_speaks() {
+    let (api, _, speakers) = start(PretendVoices::here()).await;
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["settings"]["voices"] = json!(true);
+    new["settings"]["floor_policy"] = json!("user_picks");
+    let session = api.create(new).await;
+    api.done(&path(session.id, "/start"), json!(null)).await;
+    let first = json!({ "agent": session.agents[0].id });
+    api.done(&path(session.id, "/floor"), first).await;
+    let speaks = async {
+        while !speakers
+            .told()
+            .iter()
+            .any(|told| matches!(told, Told::Say(_)))
+        {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), speaks).await.unwrap();
+    let refused = api.post(SAMPLE, json!({ "voice": "kokoro/am_puck" })).await;
+    let refused = problem(refused, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::SomebodySpeaks);
+    api.done(&path(session.id, "/stop"), json!(null)).await;
+    api.done(SAMPLE, json!({ "voice": "kokoro/am_puck" })).await;
 }

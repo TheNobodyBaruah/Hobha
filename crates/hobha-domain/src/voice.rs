@@ -44,6 +44,35 @@ impl Voice {
     ];
 }
 
+/// How fast all voices speak (VOI-06).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum Speed {
+    #[serde(rename = "0.8")]
+    Slower,
+    #[default]
+    #[serde(rename = "1")]
+    Usual,
+    #[serde(rename = "1.2")]
+    Faster,
+    #[serde(rename = "1.5")]
+    Fastest,
+}
+
+impl Speed {
+    pub const ALL: [Speed; 4] = [Speed::Slower, Speed::Usual, Speed::Faster, Speed::Fastest];
+
+    /// How many times as fast as usual.
+    #[must_use]
+    pub fn times(self) -> f32 {
+        match self {
+            Speed::Slower => 0.8,
+            Speed::Usual => 1.0,
+            Speed::Faster => 1.2,
+            Speed::Fastest => 1.5,
+        }
+    }
+}
+
 impl Avatar {
     /// The voice of an agent whose voice the user did not choose. New conversations take the creatures in their order,
     /// so the first ones have the voices that differ most.
@@ -76,6 +105,15 @@ mod tests {
         let voices: HashSet<Voice> = Avatar::ALL.map(Avatar::usual_voice).into();
         assert_eq!(voices, HashSet::from(Voice::ALL));
         assert_eq!(voices.len(), 10);
+    }
+
+    #[test]
+    fn voi_06_the_saved_speed_says_how_fast_it_is() {
+        for speed in Speed::ALL {
+            let name = serde_json::to_string(&speed).unwrap();
+            assert_eq!(name, format!("\"{}\"", speed.times()));
+        }
+        assert_eq!(Speed::default().times(), 1.0);
     }
 
     /// These names are in the database, so they never change.

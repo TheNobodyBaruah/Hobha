@@ -67,7 +67,7 @@ let asked: { what: string; body: any; headers: Record<string, string> }[]
 
 const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
-  thinking_off_all: false, shots: { enabled: false, user_may_fire: false, rounds_without_shots: 2, max_shots: null },
+  thinking_off_all: false, voices: false, muted: [], shots: { enabled: false, user_may_fire: false, rounds_without_shots: 2, max_shots: null },
 }
 const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {} })
 const session = (more = {}) => ({
@@ -110,7 +110,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, volume: 80, muted: false, sound_effects: true, ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
 
 beforeEach(() => {
@@ -473,7 +473,7 @@ test('voi-02 the voices are downloaded in Settings, only when the user asks', as
   press('Download the voices (98 MB)')
   await see('The voices are on this computer.')
   expect(shown()).not.toContain('Is this computer online?')
-  expect(shown()).toContain('Agents do not speak in conversations yet.')
+  expect(shown()).toContain('turn them on for each conversation.')
 })
 
 test('voi-01 an agent has the voice of its creature until the user chooses another one', async () => {
@@ -877,7 +877,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   await see('Tea?')
   press('3D')
   await vi.waitFor(() => expect(room.played).toHaveLength(1))
-  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, scene: null, runs: true })
+  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, voice: null, scene: null, runs: true })
   expect(document.querySelector('.bubble')).toBeNull()
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
@@ -885,7 +885,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
   await vi.waitFor(() =>
-    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, scene: null, runs: true }),
+    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, voice: null, scene: null, runs: true }),
   )
   expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
   now({ status: 'paused', clock_runs: false, last_seq: 3 })
@@ -2563,7 +2563,7 @@ test('aft-06 if that fails, the button is there again', async () => {
 
 test('aft-05 its tools can be turned on before the first message, and there are no limits', async () => {
   await withRiya()
-  press('Model, thinking and tools…')
+  press('Model, voice and tools…')
   await see('Off, from the next answer on')
   await see('Deny” counts at once')
   for (const name of ['Who speaks next', 'Only listen', 'How long', 'Until I press Stop']) expect(shown(), name).not.toContain(name)
@@ -2631,7 +2631,7 @@ test('aft-07 another model is chosen in a private talk, and the chat says so', a
   answers['GET /api/providers'] = () => [nvidia, mine]
   const { send, now } = await withRiya()
   expect(shown()).not.toContain('Choose another model')
-  press('Model, thinking and tools…')
+  press('Model, voice and tools…')
   await see('My computer')
   const name = () => document.querySelector<HTMLInputElement>('form input[spellcheck=false]')!
   expect(name().value).toBe('m')
@@ -2799,7 +2799,7 @@ test('aft-07 a model that was chosen during an answer is shown, and can be taken
   send(event(3, 'TurnStarted', { agent: 'b1', tools: [] }))
   await see('Riya is thinking…')
   const choose = async (provider: string, model: string) => {
-    press('Model, thinking and tools…')
+    press('Model, voice and tools…')
     await see('My computer')
     setModel(provider, model)
     press('Save changes')
@@ -2809,7 +2809,7 @@ test('aft-07 a model that was chosen during an answer is shown, and can be taken
   await see('From the next answer on: other/model')
   // A choice that fails leaves the one before.
   answers['PUT /api/sessions/s2/model'] = () => refuse('no_provider', 'Riya has no key.')
-  press('Model, thinking and tools…')
+  press('Model, voice and tools…')
   await see('My computer')
   expect(document.querySelector<HTMLInputElement>('form input[spellcheck=false]')!.value).toBe('other/model')
   setModel('NVIDIA', 'third')
@@ -2865,4 +2865,103 @@ test('voi-06 voi-13 ui-07 volume, mute and the sound effects', async () => {
   await see('Hobha could not save it')
   expect(saves().at(-1)).toEqual(chosen({ volume: 45, muted: true, sound_effects: false }))
   expect(effects.checked).toBe(false) // the app has heard it, although it could not save it
+})
+
+const sentence = (turn: number, text: string, more = {}) =>
+  ({ type: 'sentence', agent: 'a1', turn, text, loudness: [5, 30, 80], unspoken: [], ...more })
+const box = (label: string) => {
+  const labels = [...document.querySelectorAll('label')]
+  return labels.find((one) => one.textContent!.trim().startsWith(label))!.querySelector('input')!
+}
+const button = (name: string) => [...document.querySelectorAll('button')].find((one) => one.textContent!.trim() === name)
+
+test('voi-08 voi-06 a sentence appears with its voice, and the rest can be skipped', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  const { send } = talking(session({ settings: { ...settings, voices: true } }))
+  await see('Tea?')
+  expect(button('Skip this speech')!.disabled).toBe(true)
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  await see('Sam is thinking…')
+  expect(button('Skip this speech')!.disabled, 'nothing is heard yet').toBe(true)
+  send(sentence(2, 'Tea is नमस्ते. ', { unspoken: ['नमस्ते'] }))
+  await see('The voice left out: नमस्ते')
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ speaker: 'a1', voice: { loudness: [5, 30, 80] } }))
+  send(sentence(99, 'From a turn that is over.'))
+  press('Skip this speech')
+  await vi.waitFor(() => expect(sent('POST /api/sessions/s1/skip')).toEqual([{ turn: 2 }]))
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'And cheap.' })
+  await see('Tea is नमस्ते. And cheap.')
+  expect(button('Skip this speech')!.disabled).toBe(true)
+  expect(room.played.at(-1)).toMatchObject({ voice: null })
+  send(said(3, agent('a1'), 'Tea is नमस्ते. And cheap.', { spoken_ms: 900 }))
+  await vi.waitFor(() => expect(shown()).not.toContain('Sam is speaking'))
+  expect(shown()).toContain('The voice left out: नमस्ते')
+  expect(shown()).not.toContain('From a turn that is over.')
+})
+
+test('voi-07 the chat says when a voice did not work', async () => {
+  const { send } = talking(session({ settings: { ...settings, voices: true } }))
+  await see('Tea?')
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send({ type: 'voice_failed', agent: 'a1', turn: 2 })
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea.' })
+  await see('The voice did not work here, so this is only text.')
+  send(said(3, agent('a1'), 'Tea.'))
+  send(event(4, 'TurnStarted', { agent: 'a2', tools: [] }))
+  await see('Riya is thinking…')
+  expect(shown().split('The voice did not work here').length).toBe(2)
+})
+
+test('voi-01 voi-06 voices, single agents and the speed can be changed while it runs', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false })
+  const { send } = talking(session({ settings: { ...settings, muted: ['a2'] } }))
+  await see('Tea?')
+  expect(button('Skip this speech')).toBeUndefined()
+  press('Change…')
+  await see('Agents speak aloud, from the next turn on')
+  expect(shown()).not.toContain('Speed of all voices')
+  box('Agents speak aloud').click()
+  await see('The voices are not on this computer yet.')
+  expect([box('Sam').checked, box('Riya').checked]).toEqual([true, false])
+  box('Sam').click()
+  box('Riya').click()
+  const speed = [...document.querySelectorAll('select')].find((one) => one.value === '1')!
+  expect([...speed.options].map((one) => one.value)).toEqual(['0.8', '1', '1.2', '1.5'])
+  speed.value = '1.5'
+  speed.dispatchEvent(new Event('change', { bubbles: true }))
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ voice_speed: '1.5' })]))
+  press('Save changes')
+  await vi.waitFor(() => expect(sent('PATCH /api/sessions/s1/settings')).toEqual([
+    { name: 'voices', value: true },
+    { name: 'muted', value: { agent: 'a1', muted: true } },
+    { name: 'muted', value: { agent: 'a2', muted: false } },
+  ]))
+  send(event(2, 'SettingChanged', { name: 'voices', value: true }))
+  send(event(3, 'SettingChanged', { name: 'muted', value: { agent: 'a1', muted: true } }))
+  await see('Voices are now on')
+  await see('Sam now only writes.')
+})
+
+test('voi-01 voices are chosen for a new conversation, and it says where to get them', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false })
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  await fillIn()
+  expect(box('Agents speak aloud').checked, 'off at first').toBe(false)
+  box('Agents speak aloud').click()
+  await see('so the agents will only write. Download them in Settings.')
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
+  expect(sent('POST /api/sessions')[0].settings).toMatchObject({ voices: true, muted: [] })
+})
+
+test('voi-01 a private talk has its own switch, and its volume', async () => {
+  const { now } = await withRiya()
+  expect(document.querySelector('[aria-label="Volume"]')).not.toBeNull()
+  now({ status: 'draft' })
+  press('Model, voice and tools…')
+  await see('Riya speaks aloud, from the next turn on')
+  box('Riya speaks aloud').click()
+  await see('answers here are only written')
+  press('Save changes')
+  await vi.waitFor(() => expect(sent('PATCH /api/sessions/s2/settings')).toEqual([{ name: 'voices', value: true }]))
 })

@@ -6,12 +6,13 @@ use chrono::{DateTime, Utc};
 use hobha_context::{Place, reading_limit};
 use hobha_domain::{
     AgentId, Author, Control, Event, GrantMode, Grants, Role, Seq, SessionId, SessionKind,
-    SessionStatus, Setting, Settings, SetupRefused, TimeLimit, UNFINISHED, check_agent_name,
+    SessionStatus, Setting, Settings, SetupRefused, TimeLimit, UNFINISHED, Voice, check_agent_name,
     check_setup, interruption, model_name, one_line,
 };
 use hobha_llm::ChatProvider;
 use hobha_store::{EventStore, NewAgent, NewSession, Parent, StoreError};
 use hobha_tools::{About, Toolbox};
+use hobha_voice::{Speech, VoiceProblem};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -89,9 +90,28 @@ impl Tools for WithoutTools {
     }
 }
 
-/// What can be heard of a conversation (VOI-13). Nothing here waits, and nothing here can fail, because no
+/// Where an agent sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chair {
+    pub session: SessionId,
+    /// The first one is 0. Everybody keeps their chair, also those who are out.
+    pub number: usize,
+    /// How many chairs there are.
+    pub of: usize,
+}
+
+/// What can be heard of a conversation (VOI-05, VOI-13). Nothing here waits, and nothing here can fail, because no
 /// conversation may depend on a sound device (VOI-07).
 pub trait Sound: Send + Sync {
+    /// Somebody says this, with [`hobha_voice::RATE`] numbers for each second. The answer comes when it begins.
+    fn say(&self, chair: Chair, sound: Vec<f32>) -> oneshot::Receiver<()>;
+
+    /// Only one conversation speaks at a time (VOI-01). This one may from now on, unless another one does.
+    fn may_speak(&self, id: SessionId) -> bool;
+
+    /// Another conversation may speak now.
+    fn has_spoken(&self, id: SessionId);
+
     /// The scene of a shot begins now (ELM-07).
     fn shot(&self, setup: &NewSession, shooter: Author, target: AgentId);
 
@@ -103,9 +123,42 @@ pub trait Sound: Send + Sync {
 pub struct WithoutSound;
 
 impl Sound for WithoutSound {
+    fn say(&self, _: Chair, _: Vec<f32>) -> oneshot::Receiver<()> {
+        oneshot::channel().1 // without anybody at the other end, nobody waits for an answer
+    }
+
+    fn may_speak(&self, _: SessionId) -> bool {
+        false
+    }
+
+    fn has_spoken(&self, _: SessionId) {}
+
     fn shot(&self, _: &NewSession, _: Author, _: AgentId) {}
 
     fn silence(&self, _: SessionId) {}
+}
+
+/// Turns words into sound (VOI-02).
+#[async_trait]
+pub trait Voices: Send + Sync {
+    /// Without them, everything is only written.
+    fn are_here(&self) -> bool;
+
+    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem>;
+}
+
+/// For conversations that are only written.
+pub struct WithoutVoices;
+
+#[async_trait]
+impl Voices for WithoutVoices {
+    fn are_here(&self) -> bool {
+        false
+    }
+
+    async fn speak(&self, _: &str, _: Voice) -> Result<Speech, VoiceProblem> {
+        Ok(Speech::default())
+    }
 }
 
 /// Everything that a conversation works with. All conversations share the same parts.
@@ -117,10 +170,11 @@ pub struct Parts {
     pub files: Arc<dyn Files>,
     pub tools: Arc<dyn Tools>,
     pub sound: Arc<dyn Sound>,
+    pub voices: Arc<dyn Voices>,
 }
 
 impl Parts {
-    /// Without files, tools and sound.
+    /// Without files, tools, sound and voices.
     pub fn new(
         store: Arc<dyn EventStore>,
         clock: Arc<dyn Clock>,
@@ -133,6 +187,7 @@ impl Parts {
             files: Arc::new(NoFiles),
             tools: Arc::new(WithoutTools),
             sound: Arc::new(WithoutSound),
+            voices: Arc::new(WithoutVoices),
         }
     }
 }
@@ -393,6 +448,12 @@ impl Conversation {
     /// If there is no shot that waits, nothing changes.
     pub async fn take_back_shot(&self) -> Result<(), Refused> {
         self.ask(Request::TakeBackShot).await
+    }
+
+    /// The rest of this turn is not spoken any more, and appears at once (VOI-06). If the turn is over already, nothing
+    /// changes.
+    pub async fn skip(&self, turn: Seq) -> Result<(), Refused> {
+        self.ask(Request::Skip { turn }).await
     }
 
     pub async fn change(&self, setting: Setting) -> Result<(), Refused> {

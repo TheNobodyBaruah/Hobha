@@ -31,6 +31,7 @@ async fn over(api: &Api, store: &MemoryStore) -> SessionView {
             text: "Poor Tom.".into(),
             to: None,
             replying_to: None,
+            spoken_ms: 0,
             cut_off: false,
             sources: Vec::new(),
         },

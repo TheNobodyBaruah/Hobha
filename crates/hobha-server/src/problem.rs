@@ -88,6 +88,8 @@ pub enum Reason {
     VoiceFailed,
     /// Nothing can be heard, because the user chose that.
     Muted,
+    /// A conversation speaks, and two voices are never heard at once.
+    SomebodySpeaks,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.

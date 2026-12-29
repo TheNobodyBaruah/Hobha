@@ -3,6 +3,7 @@ import type { ModelChoice } from "./ModelChoice";
 import type { Movement } from "./Movement";
 import type { Quality } from "./Quality";
 import type { RoomTheme } from "./RoomTheme";
+import type { Speed } from "./Speed";
 import type { StageLook } from "./StageLook";
 
 /**
@@ -28,4 +29,8 @@ volume: number, muted: boolean,
 /**
  * Are the sounds of a shot heard (VOI-13)?
  */
-sound_effects: boolean, };
+sound_effects: boolean, 
+/**
+ * One for all voices (VOI-06).
+ */
+voice_speed: Speed, };

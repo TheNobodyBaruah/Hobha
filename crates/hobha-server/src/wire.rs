@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, GrantMode, Grants, Progress, Role, Seq,
-    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking, Voice,
+    Session, SessionId, SessionKind, SessionStatus, Settings, Speed, Thinking, Voice,
 };
 use hobha_store::{
     HttpSettings, ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme,
@@ -260,6 +260,14 @@ pub struct ShotRequest {
     pub reason: String,
 }
 
+/// The rest of this turn is not spoken, and appears at once (VOI-06).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SkipRequest {
+    /// Named, because a click can come too late, and the next turn must not be skipped.
+    pub turn: Seq,
+}
+
 /// With which agent of the conversation (AFT-01).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -454,6 +462,8 @@ pub struct AppChoices {
     pub muted: bool,
     /// Are the sounds of a shot heard (VOI-13)?
     pub sound_effects: bool,
+    /// One for all voices (VOI-06).
+    pub voice_speed: Speed,
 }
 
 /// A conversation as it is now. Its messages come from the event stream.
@@ -627,7 +637,19 @@ pub enum Update {
         turn: Seq,
         text: String,
     },
-    /// The same for the agent's thinking. Never shown as something it said (THK-03).
+    /// The next words of a message that is spoken aloud. Their voice begins now (VOI-08).
+    Sentence {
+        agent: AgentId,
+        turn: Seq,
+        text: String,
+        /// From 0 to 100, 20 numbers for each second. Empty if nothing of it is spoken, such as code.
+        loudness: Vec<u8>,
+        /// Words that the voice cannot say (VOI-12).
+        unspoken: Vec<String>,
+    },
+    /// The voice does not work, so the rest of this turn is only written (VOI-07).
+    VoiceFailed { agent: AgentId, turn: Seq },
+    /// The next words of the agent's thinking. Never shown as something it said (THK-03).
     Thought {
         agent: AgentId,
         turn: Seq,

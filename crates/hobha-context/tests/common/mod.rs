@@ -103,6 +103,7 @@ impl Table {
             text: text.into(),
             to,
             replying_to: None,
+            spoken_ms: 0,
             cut_off: false,
             sources: Vec::new(),
         });

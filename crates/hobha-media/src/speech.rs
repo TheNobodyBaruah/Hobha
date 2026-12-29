@@ -2,6 +2,7 @@
 
 use std::f32::consts::PI;
 
+use crate::effects::{Side, ears};
 use crate::mixer::{Frame, RATE};
 
 /// How many moments of a voice make one second.
@@ -10,6 +11,19 @@ pub const VOICE_RATE: usize = RATE / 2;
 /// How many neighbours on each side decide what lies between two moments. With only one on each side, an "s" would get
 /// a second, false tone above it.
 const NEIGHBOURS: usize = 16;
+
+/// As loud from this side as [`in_the_middle`] (VOI-05).
+#[must_use]
+pub fn from_side(sound: &[f32], side: Side) -> Vec<Frame> {
+    // In the middle, each ear gets only a part of 1. There a voice is not made softer.
+    let [middle, _] = ears(Side(0.0));
+    let [left, right] = ears(side).map(|part| part / middle);
+    let mut frames = in_the_middle(sound);
+    for frame in &mut frames {
+        *frame = [frame[0] * left, frame[1] * right];
+    }
+    frames
+}
 
 /// The same sound for both ears.
 #[must_use]
@@ -58,6 +72,22 @@ mod tests {
             b += left * turn.sin();
         }
         2.0 * a.hypot(b) / inner.len() as f32
+    }
+
+    #[test]
+    fn voi_05_a_voice_comes_a_little_from_its_side() {
+        let power = |side: f32| {
+            let frames = from_side(&[0.5; 1000], Side(side));
+            let [left, right] = frames[1000];
+            (left, right, left * left + right * right)
+        };
+        let (left, right, all) = power(-0.8);
+        assert!(left > right * 1.5, "{left} {right}");
+        assert!(right > 0.1, "never in one ear only");
+        let (left, right, middle) = power(0.0);
+        assert!((left - 0.5).abs() < 0.001 && (right - 0.5).abs() < 0.001);
+        assert!((all - middle).abs() < 0.001);
+        assert!(power(0.8).1 > power(0.8).0 * 1.5);
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub struct Rooms {
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
     pub speakers: Arc<dyn Speakers>,
+    /// The same for all conversations, because only one of them speaks at a time.
+    pub heard: Arc<Heard>,
     pub voices: Arc<Voices>,
     /// Held while the settings, a provider or a key change, because that takes several steps.
     pub changing: tokio::sync::Mutex<()>,
@@ -88,6 +90,7 @@ impl Rooms {
             added,
             commands,
             web: options.web,
+            heard: Arc::new(Heard::new(options.speakers.clone())),
             speakers: options.speakers,
             voices: Arc::new(Voices::new(options.voices)),
             library,
@@ -127,7 +130,8 @@ impl Rooms {
                 connect: self.connect.clone(),
                 files: self.library.clone(),
                 tools: self.tools.clone(),
-                sound: Arc::new(Heard(self.speakers.clone())),
+                sound: self.heard.clone(),
+                voices: self.voices.clone(),
             },
             id,
         );

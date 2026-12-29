@@ -55,8 +55,8 @@ pub use wire::{
     McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest,
     NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SampleRequest,
     SandboxState, SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest,
-    SearchView, SessionView, ShotRequest, ThinkingSupport, ThinkingView, ToolSource, ToolView,
-    Update, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
+    SearchView, SessionView, ShotRequest, SkipRequest, ThinkingSupport, ThinkingView, ToolSource,
+    ToolView, Update, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;
@@ -127,6 +127,7 @@ impl Server {
         rooms.added.refresh().await?;
         let settings = rooms.store.app_settings().await?;
         rooms.speakers.set(sound::chosen(&settings));
+        rooms.voices.set(settings.voice_speed);
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
         // So that the first look at the grid does not have to wait for it.

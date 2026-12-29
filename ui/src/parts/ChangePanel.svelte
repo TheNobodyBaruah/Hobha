@@ -1,27 +1,32 @@
 <!-- What can be changed while a conversation runs or is paused (CONV-05, RUN-02, RUN-07, RUN-09, AFT-07). -->
 <script lang="ts">
   import type { Api } from '../api'
+  import type { Choices } from '../choices.svelte'
   import { toForm, toLimits } from '../draft'
+  import type { AgentId } from '../generated/AgentId'
   import type { AgentView } from '../generated/AgentView'
   import type { ProviderView } from '../generated/ProviderView'
   import type { Setting } from '../generated/Setting'
   import type { Settings } from '../generated/Settings'
   import type { ThinkingView } from '../generated/ThinkingView'
   import type { ToolView } from '../generated/ToolView'
+  import type { VoicesView } from '../generated/VoicesView'
   import type { Talk } from '../talk.svelte'
   import { thinkingNote } from '../thinking'
   import { withoutTools, type Grants } from '../tools'
   import { clock } from '../words'
   import LimitFields from './LimitFields.svelte'
   import ToolGrid from './ToolGrid.svelte'
+  import VoiceSpeed from './VoiceSpeed.svelte'
 
   interface Props {
     api: Api
     talk: Talk
+    choices: Choices
     settings: Settings
     onclose: () => void
   }
-  let { api, talk, settings, onclose }: Props = $props()
+  let { api, talk, choices, settings, onclose }: Props = $props()
 
   // The form starts with what is true now. Later changes must not overwrite what the user fills in.
   // svelte-ignore state_referenced_locally
@@ -31,6 +36,13 @@
   let takesPart = $state(before.user_takes_part)
   let floor = $state(before.floor_policy)
   let thinkingOff = $state(before.thinking_off_all)
+  let voicesOn = $state(before.voices)
+  // svelte-ignore state_referenced_locally
+  /** Those who speak aloud, when the voices are on (VOI-06). */
+  let aloud = $state<AgentId[]>((talk.session?.agents ?? []).map(({ id }) => id).filter((id) => !before.muted.includes(id)))
+  let voices = $state<VoicesView | null>(null)
+  // svelte-ignore state_referenced_locally
+  void api.voices().then((now) => (voices = now), () => {})
   let wrong = $state('')
   let busy = $state(false)
   // svelte-ignore state_referenced_locally
@@ -131,6 +143,11 @@
     if (floor !== before.floor_policy) changes.push({ name: 'floor_policy', value: floor })
     if (takesPart !== before.user_takes_part) changes.push({ name: 'user_takes_part', value: takesPart })
     if (thinkingOff !== before.thinking_off_all) changes.push({ name: 'thinking_off_all', value: thinkingOff })
+    if (voicesOn !== before.voices) changes.push({ name: 'voices', value: voicesOn })
+    for (const { id: agent } of talk.partner ? [] : (talk.session?.agents ?? [])) {
+      const muted = !aloud.includes(agent)
+      if (muted !== before.muted.includes(agent)) changes.push({ name: 'muted', value: { agent, muted } })
+    }
     busy = true
     const work = [saveGrants, saveModel, ...changes.map((change) => () => talk.change(change))]
     for (const change of work) {
@@ -180,6 +197,24 @@
       <label><input type="checkbox" bind:checked={thinkingOff} /> {talk.partner ? 'Off, from the next answer on' : 'Off for all agents, from their next turn on'}</label>
       {#each notes as { id, name, note } (id)}<p class="soft">{name}: {note}</p>{/each}
     </fieldset>
+    <fieldset>
+      <legend>Voices</legend>
+      <label>
+        <input type="checkbox" bind:checked={voicesOn} />
+        {talk.partner ? `${talk.partner.name} speaks aloud` : 'Agents speak aloud'}, from the next turn on
+      </label>
+      {#if voicesOn && voices && !voices.are_here}
+        <p class="note" role="status">The voices are not on this computer yet. Download them in Settings.</p>
+      {/if}
+      {#if voicesOn && talk.partner}
+        <p class="soft">While a conversation speaks aloud, answers here are only written.</p>
+      {:else if voicesOn}
+        {#each talk.session?.agents ?? [] as { id, name } (id)}
+          <label class="one"><input type="checkbox" bind:group={aloud} value={id} /> {name}</label>
+        {/each}
+      {/if}
+      {#if voicesOn}<VoiceSpeed {choices} />{/if}
+    </fieldset>
   </div>
   {#if !talk.partner}<LimitFields bind:limits hint={soFar} />{/if}
   {#if tools.length > 0}
@@ -210,6 +245,10 @@
     max-height: 70vh;
     overflow: auto;
     box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 30%);
+  }
+
+  .one {
+    margin-left: 1.5rem;
   }
 
   fieldset {

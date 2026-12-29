@@ -9,7 +9,7 @@ use std::{env, process};
 use hobha_domain::*;
 use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_llm::ChatProvider;
-use hobha_media::{Loudness, Scene, Silent, Speakers};
+use hobha_media::{Loudness, Scene, Silent, Speakers, Spoken};
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_sandbox::Container;
 use hobha_server::*;
@@ -171,6 +171,7 @@ pub struct PretendSpeakers(pub Mutex<Vec<Told>>);
 pub enum Told {
     Play(Scene),
     Try(Vec<f32>),
+    Say(Spoken),
     Silence(SessionId),
     Set(Loudness),
 }
@@ -189,6 +190,11 @@ impl Speakers for PretendSpeakers {
 
     fn try_voice(&self, sound: Vec<f32>) {
         self.0.lock().unwrap().push(Told::Try(sound));
+    }
+
+    fn say(&self, spoken: Spoken, begins: Box<dyn FnOnce() + Send>) {
+        self.0.lock().unwrap().push(Told::Say(spoken));
+        begins();
     }
 
     fn silence(&self, session: SessionId) {

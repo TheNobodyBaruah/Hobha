@@ -12,7 +12,7 @@ use hobha_domain::SessionId;
 
 use crate::device::UsualDevice;
 use crate::mixer::{Mixer, Of};
-use crate::{Loudness, Scene, Speakers, effects, speech};
+use crate::{Loudness, Scene, Side, Speakers, Spoken, effects, speech};
 
 /// How often the thread looks at the device while it is open.
 const LOOK: Duration = Duration::from_millis(100);
@@ -37,8 +37,13 @@ pub(crate) trait Opened: Send {
 enum Order {
     /// Calculate this scene, and see to it that it is heard.
     Play { ticket: u64, scene: Scene },
-    /// Begin with this voice as soon as it can be heard.
-    Say { ticket: u64, sound: Vec<f32> },
+    /// Begin with this voice as soon as it can be heard, and then tell whoever waits for it.
+    Say {
+        ticket: u64,
+        sound: Vec<f32>,
+        from: Side,
+        begins: Box<dyn FnOnce() + Send>,
+    },
     /// Something has changed in the mixer.
     Look,
 }
@@ -99,11 +104,33 @@ impl Speakers for Player {
         mixer.silence(|of| of == Of::Sample);
         let ticket = mixer.announce(Of::Sample, Instant::now());
         drop(mixer);
-        self.order(Order::Say { ticket, sound });
+        self.order(Order::Say {
+            ticket,
+            sound,
+            from: Side(0.0),
+            begins: Box::new(|| {}),
+        });
+    }
+
+    fn say(&self, spoken: Spoken, begins: Box<dyn FnOnce() + Send>) {
+        let of = Of::Speech(spoken.session);
+        let ticket = {
+            let mut mixer = lock(&self.mixer);
+            // Two voices are never heard at once.
+            mixer.silence(|other| other == Of::Sample);
+            mixer.announce(of, Instant::now())
+        };
+        self.order(Order::Say {
+            ticket,
+            sound: spoken.sound,
+            from: spoken.from,
+            begins,
+        });
     }
 
     fn silence(&self, session: SessionId) {
-        lock(&self.mixer).silence(|of| of == Of::Scene(session));
+        let own = [Of::Scene(session), Of::Speech(session)];
+        lock(&self.mixer).silence(|of| own.contains(&of));
     }
 
     fn set(&self, loudness: Loudness) {
@@ -153,13 +180,20 @@ impl Thread {
                     let frames = effects::scene(scene.shooter, scene.from, scene.to);
                     lock(&self.mixer).deliver(ticket, frames);
                 }
-                Ok(Order::Say { ticket, sound }) => {
-                    let frames = speech::in_the_middle(&sound);
+                Ok(Order::Say {
+                    ticket,
+                    sound,
+                    from,
+                    begins,
+                }) => {
+                    let frames = speech::from_side(&sound, from);
                     // First the device, because opening it takes a moment. The voice must not begin before it.
                     if self.device.is_none() && lock(&self.mixer).can_be_heard() {
                         self.open(Instant::now());
                     }
-                    lock(&self.mixer).begin(ticket, frames, Instant::now());
+                    if lock(&self.mixer).begin(ticket, frames, Instant::now()) {
+                        begins();
+                    }
                 }
                 Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -224,7 +258,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{RATE, Shooter, Side};
+    use crate::{RATE, Shooter};
 
     /// A device without sound. It can be missing, and it can be lost.
     #[derive(Clone, Default)]
@@ -411,6 +445,88 @@ mod tests {
             ..loudness
         });
         wait_for("mute counts for it too", || heard(&player) == 0.0);
+    }
+
+    fn says(player: &Player, session: SessionId, level: f32) -> Receiver<()> {
+        let (tell, told) = channel();
+        let spoken = Spoken {
+            session,
+            from: Side(0.0),
+            sound: vec![level; crate::VOICE_RATE * 20],
+        };
+        let begins = move || {
+            let _ = tell.send(());
+        };
+        player.say(spoken, Box::new(begins));
+        told
+    }
+
+    const LONG: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn voi_08_a_speech_says_when_it_begins_and_effects_do_not_matter() {
+        let device = Pretend::default();
+        device.is_slow.store(true, Ordering::SeqCst);
+        let player = Player::on(Box::new(device.clone()));
+        let session = new_session();
+        let began = says(&player, session, 0.5);
+        assert!(began.try_recv().is_err(), "the device is not open yet");
+        began.recv_timeout(LONG).unwrap();
+        assert!(device.is_open.load(Ordering::SeqCst));
+        assert!(heard(&player) > 0.4);
+        player.set(Loudness {
+            volume: 100,
+            muted: false,
+            effects: false,
+        });
+        assert!(heard(&player) > 0.4);
+        player.silence(new_session());
+        assert!(heard(&player) > 0.4);
+        player.silence(session);
+        assert_eq!(heard(&player), 0.0);
+    }
+
+    /// Whoever waits for it is told so, because the end of the wait is dropped.
+    #[test]
+    fn voi_10_a_speech_that_was_silenced_never_begins() {
+        let device = Pretend::default();
+        device.is_slow.store(true, Ordering::SeqCst);
+        let player = Player::on(Box::new(device));
+        let session = new_session();
+        let began = says(&player, session, 0.5);
+        player.silence(session);
+        assert_eq!(
+            began.recv_timeout(LONG),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(heard(&player), 0.0);
+    }
+
+    /// The conversation keeps its pace, and can be heard again at any moment (VOI-06).
+    #[test]
+    fn voi_07_without_sound_a_speech_begins_as_well() {
+        let device = Pretend::default();
+        device.missing.store(true, Ordering::SeqCst);
+        let player = Player::on(Box::new(device.clone()));
+        says(&player, new_session(), 0.5)
+            .recv_timeout(LONG)
+            .unwrap();
+        let muted = Loudness {
+            volume: 100,
+            muted: true,
+            effects: true,
+        };
+        player.set(muted);
+        says(&player, new_session(), 0.5)
+            .recv_timeout(LONG)
+            .unwrap();
+        assert_eq!(device.opened.load(Ordering::SeqCst), 0);
+        device.missing.store(false, Ordering::SeqCst);
+        player.set(Loudness {
+            muted: false,
+            ..muted
+        });
+        wait_for("it is heard again", || heard(&player) > 0.4);
     }
 
     #[test]

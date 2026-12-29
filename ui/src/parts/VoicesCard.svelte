@@ -48,7 +48,7 @@
   <h2>Voices</h2>
   <p class="soft">
     Ten English voices for your agents. They speak on this computer, also without internet, and nothing that they say is
-    sent anywhere. You choose and hear them where you set up an agent. Agents do not speak in conversations yet.
+    sent anywhere. You choose and hear them where you set up an agent, and turn them on for each conversation.
   </p>
   {#if now?.so_far != null}
     <label class="field">

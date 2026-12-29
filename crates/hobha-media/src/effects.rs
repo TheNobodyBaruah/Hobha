@@ -46,6 +46,14 @@ pub fn user_side() -> Side {
     Side(-1.0)
 }
 
+/// How much of a sound from this side goes to the left and to the right ear. Both together are equally loud, wherever it
+/// comes from.
+#[must_use]
+pub fn ears(side: Side) -> [f32; 2] {
+    let angle = (side.0.clamp(-1.0, 1.0) * WIDTH + 1.0) * FRAC_PI_4;
+    [angle.cos(), angle.sin()]
+}
+
 /// Everything that is heard in the scene of one shot.
 #[must_use]
 pub fn scene(shooter: Shooter, from: Side, to: Side) -> Vec<Frame> {
@@ -419,10 +427,9 @@ impl Track {
             let edge = (time.min(lasts - time) / EDGE).clamp(0.0, 1.0);
             let one = sound(time) * edge * level;
             let side = way[0].0 + (way[1].0 - way[0].0) * time / lasts;
-            // Both sides together are equally loud, wherever it comes from.
-            let angle = (side.clamp(-1.0, 1.0) * WIDTH + 1.0) * FRAC_PI_4;
-            frame[0] += one * angle.cos();
-            frame[1] += one * angle.sin();
+            let [left, right] = ears(Side(side));
+            frame[0] += one * left;
+            frame[1] += one * right;
         }
     }
 

@@ -48,9 +48,7 @@
       </button>
     {/if}
   </div>
-  <p class="soft">
-    {voices.are_here ? '' : 'To hear it, download the voices in Settings.'} Agents do not speak in conversations yet.
-  </p>
+  {#if !voices.are_here}<p class="soft">To hear it, download the voices in Settings.</p>{/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </div>
 
