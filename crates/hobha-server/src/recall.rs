@@ -287,6 +287,7 @@ mod tests {
             author,
             to: None,
             replying_to: None,
+            spoken_ms: 0,
             text: text.into(),
             cut_off: false,
             sources: Vec::new(),

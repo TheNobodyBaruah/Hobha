@@ -16,6 +16,7 @@ hobha-domain.workspace = true
 hobha-llm.workspace = true
 hobha-store.workspace = true
 hobha-tools.workspace = true
+hobha-voice.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

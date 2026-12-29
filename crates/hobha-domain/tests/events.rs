@@ -87,6 +87,7 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 text: "Hello".into(),
                 to: None,
                 replying_to: Some(Seq(4)),
+                spoken_ms: 1500,
                 cut_off: true,
                 sources: vec![Source {
                     number: 3,
@@ -96,7 +97,7 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
             },
             json!({ "kind": "MessageCommitted", "payload": {
                 "author": { "agent": id }, "text": "Hello", "to": null, "replying_to": 4,
-                "cut_off": true, "sources": [{ "number": 3, "name": "tea.pdf", "page": 2 }] } }),
+                "cut_off": true, "spoken_ms": 1500, "sources": [{ "number": 3, "name": "tea.pdf", "page": 2 }] } }),
             Public,
         ),
         (
@@ -105,12 +106,13 @@ fn stored() -> Vec<(EventPayload, Value, Visibility)> {
                 text: "Hello".into(),
                 to: Some(a),
                 replying_to: None,
+                spoken_ms: 0,
                 cut_off: false,
                 sources: Vec::new(),
             },
             json!({ "kind": "MessageCommitted", "payload": {
                 "author": "user", "text": "Hello", "to": id, "replying_to": null,
-                "cut_off": false, "sources": [] } }),
+                "cut_off": false, "spoken_ms": 0, "sources": [] } }),
             Public,
         ),
         (
@@ -347,6 +349,7 @@ fn prd_5_3_the_event_names_its_agent() {
         text: "Hello".into(),
         to: Some(agent(1)),
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: Vec::new(),
     };
@@ -360,7 +363,7 @@ fn hist_01_events_from_before_m1_4_can_still_be_read() {
     for old in [
         json!({ "kind": "SessionPaused", "payload": { "interrupted": true } }),
         json!({ "kind": "TurnCancelled", "payload": { "agent": id, "turn": 5 } }),
-        // Before M5.2, messages had no sources.
+        // Before M5.2, messages had no sources, and before M7.3 no voice.
         json!({ "kind": "MessageCommitted", "payload": {
             "author": "user", "text": "Hello", "to": null, "replying_to": null, "cut_off": false } }),
     ] {
@@ -396,6 +399,17 @@ fn run_07_settings_are_stored_by_name() {
         (
             Setting::ThinkingOffAll(true),
             json!({ "name": "thinking_off_all", "value": true }),
+        ),
+        (
+            Setting::Voices(true),
+            json!({ "name": "voices", "value": true }),
+        ),
+        (
+            Setting::Muted {
+                agent: agent(1),
+                muted: true,
+            },
+            json!({ "name": "muted", "value": { "agent": agent(1), "muted": true } }),
         ),
         (
             Setting::UserTakesPart(true),

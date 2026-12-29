@@ -1,8 +1,7 @@
 //! One turn of an agent. Its model is asked, may use tools and is then asked again, until it has answered.
 
-use std::time::Duration;
-
 use futures::StreamExt;
+use futures::stream::BoxStream;
 use hobha_context::{Files, Offer, Place, build_prompt, may_ask, named_sources};
 use hobha_domain::{
     AgentId, Author, CancelReason, EndReason, EventPayload, Seq, SessionStatus, Source, Thinking,
@@ -14,7 +13,8 @@ use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::Live;
-use crate::actor::{Actor, Halt, Next, message};
+use crate::actor::{Actor, Halt, Next};
+use crate::aloud::{Aloud, Step};
 use crate::attempts::{TurnItem, attempts};
 use crate::shots::Shot;
 
@@ -58,6 +58,17 @@ pub(crate) struct Reply {
     /// Nothing is done about the `calls`, for this reason.
     pub too_late: Option<&'static str>,
     usage: Vec<Usage>,
+    /// Speaks the text. `None` if it is only written.
+    pub aloud: Option<Aloud>,
+    /// This much of the text stays, whatever happens to the model, because some of it was heard.
+    pub stays: usize,
+    pub spoken_ms: u32,
+}
+
+/// What comes next while a model writes and its voice speaks.
+enum Came {
+    Item(Option<TurnItem>),
+    Voice(Step),
 }
 
 pub(crate) enum ReplyEnd {
@@ -109,8 +120,10 @@ impl Actor {
             without_results: false,
         };
         self.grace_ends = None;
+        self.speaks = self.will_speak(agent);
         let (reply, end) = loop {
             let (mut reply, end) = self.ask_model(&turn).await?;
+            let end = self.say_the_rest(&turn, &mut reply, end).await?;
             match end {
                 ReplyEnd::UsesTools => {
                     if let Some(end) = self.use_tools(&mut turn, &mut reply).await? {
@@ -155,6 +168,9 @@ impl Actor {
             self.log.record(payload).await?;
         }
         self.meet_the_new_model().await?;
+        if self.is_aftertalk() {
+            self.sound.has_spoken(self.log.session.id);
+        }
         Ok(())
     }
 
@@ -180,16 +196,15 @@ impl Actor {
             Next::Command(None) => return Err(Halt::NobodyLeft),
             Next::Command(Some(command)) => {
                 self.handle(command, true).await?;
-                if self.stop_now || self.speaker_is_hit() {
+                if self.user_cuts_off() {
                     return Ok(Waited::CutOff);
                 }
             }
             Next::GraceIsOver => return Ok(Waited::CutOff),
             Next::Done(done) => return Ok(Waited::Done(done)),
             Next::LookAtTheTime => {
-                if self.look_at_the_time().await? {
-                    let seconds = self.log.progress.settings.last_speaker_seconds;
-                    self.grace_ends = Some(Instant::now() + Duration::from_secs(seconds.into()));
+                if self.look_at_the_time().await? && !self.only_speaks {
+                    self.grace_ends = Some(Instant::now() + self.last_speaker_time());
                 }
             }
         }
@@ -204,12 +219,21 @@ impl Actor {
         let mut items = attempts(self.providers[&turn.agent].clone(), request);
         let mut reply = Reply {
             given,
+            aloud: self.aloud(turn.agent),
             ..Reply::default()
         };
         let end = loop {
-            let item = match self.wait_in_turn(items.next()).await? {
-                Waited::Done(item) => item,
-                Waited::GoOn => continue,
+            let next = next_of(&mut items, &mut reply.aloud);
+            let item = match self.wait_in_turn(next).await? {
+                Waited::Done(Came::Item(item)) => item,
+                Waited::Done(Came::Voice(step)) => {
+                    self.step(turn, &mut reply, step);
+                    continue;
+                }
+                Waited::GoOn => {
+                    self.heed_the_user(turn, &mut reply);
+                    continue;
+                }
                 Waited::CutOff => break ReplyEnd::CutOff,
             };
             match item {
@@ -233,6 +257,10 @@ impl Actor {
                 Some(TurnItem::Failed(why)) => break ReplyEnd::Failed(why),
                 Some(TurnItem::TooLong(why)) => break ReplyEnd::TooLong(why),
                 Some(TurnItem::NoTools(why)) => break ReplyEnd::NoTools(why),
+                // What was heard cannot be said once more in other words.
+                Some(TurnItem::Retrying { why, .. }) if reply.was_heard() => {
+                    break ReplyEnd::Failed(why);
+                }
                 Some(item) => self.hear(turn, &mut reply, item),
                 None => break ReplyEnd::Failed("the model gave no answer".into()),
             }
@@ -247,7 +275,12 @@ impl Actor {
         match item {
             TurnItem::Text(text) => {
                 reply.text.push_str(&text);
-                self.log.send(Live::Text { agent, turn, text });
+                match &mut reply.aloud {
+                    None => self.log.send(Live::Text { agent, turn, text }),
+                    // Later words may come after a shot, and then nobody hears them (ELM-05).
+                    Some(aloud) if reply.before_calls.is_empty() => aloud.add(&text),
+                    Some(_) => {}
+                }
             }
             TurnItem::Thought(text) | TurnItem::Summary(text) => {
                 reply.thought.push_str(&text);
@@ -268,6 +301,7 @@ impl Actor {
                 reply.data = None;
                 reply.calls.clear();
                 reply.before_calls.clear();
+                reply.aloud = self.aloud(agent);
                 self.log.send(Live::Retrying {
                     agent,
                     turn,
@@ -328,11 +362,11 @@ impl Actor {
                 if nothing_said {
                     cancelled(CancelReason::Fired)
                 } else {
-                    message(Author::Agent(agent), reply.text, None, false, sources)
+                    said(agent, reply, false, sources)
                 }
             }
             ReplyEnd::CutOff | ReplyEnd::UsesTools | ReplyEnd::Finished(_) => {
-                message(Author::Agent(agent), reply.text, None, cut_off, sources)
+                said(agent, reply, cut_off, sources)
             }
         });
         events.extend(shot);
@@ -438,6 +472,36 @@ impl Actor {
             Thinking::Medium => hobha_llm::Thinking::Medium,
             Thinking::High => hobha_llm::Thinking::High,
         }
+    }
+}
+
+impl Reply {
+    fn was_heard(&self) -> bool {
+        self.stays > 0 || self.aloud.as_ref().is_some_and(Aloud::has_begun)
+    }
+}
+
+/// It may be dropped at any moment and asked again.
+async fn next_of(items: &mut BoxStream<'static, TurnItem>, aloud: &mut Option<Aloud>) -> Came {
+    let Some(aloud) = aloud else {
+        return Came::Item(items.next().await);
+    };
+    tokio::select! {
+        biased;
+        step = aloud.next() => Came::Voice(step),
+        item = items.next() => Came::Item(item),
+    }
+}
+
+fn said(agent: AgentId, reply: Reply, cut_off: bool, sources: Vec<Source>) -> EventPayload {
+    EventPayload::MessageCommitted {
+        author: Author::Agent(agent),
+        text: reply.text,
+        to: None,
+        replying_to: None,
+        cut_off,
+        spoken_ms: reply.spoken_ms,
+        sources,
     }
 }
 

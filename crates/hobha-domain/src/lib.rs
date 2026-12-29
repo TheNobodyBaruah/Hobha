@@ -34,4 +34,4 @@ pub use status::{
     Control, ControlRefused, Outcome, SessionKind, SessionStatus, UNFINISHED, after_restart,
     control,
 };
-pub use voice::Voice;
+pub use voice::{Speed, Voice};

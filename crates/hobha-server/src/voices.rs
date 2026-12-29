@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use hobha_domain::{Avatar, Voice};
-use hobha_voice::{LocalVoices, VoiceProblem};
+use hobha_domain::{Avatar, Speed, Voice};
+use hobha_voice::{LocalVoices, Speech, VoiceProblem};
 use tokio::sync::watch;
 
 use crate::api::{App, Body, Done};
@@ -25,6 +25,8 @@ const _: () = assert!(hobha_voice::RATE == hobha_media::VOICE_RATE);
 pub struct Voices {
     local: Arc<dyn LocalVoices>,
     status: Mutex<Status>,
+    /// What the user chose. It counts from the next sentence on.
+    speed: Mutex<Speed>,
     /// How many samples were asked for. Only the last one is heard.
     asked: AtomicU64,
     /// One at a time. Whoever waits here for longer than the next one, is not calculated at all.
@@ -43,9 +45,14 @@ impl Voices {
         Voices {
             local,
             status: Mutex::default(),
+            speed: Mutex::default(),
             asked: AtomicU64::default(),
             speaking: tokio::sync::Mutex::default(),
         }
+    }
+
+    pub fn set(&self, speed: Speed) {
+        *self.speed.lock().unwrap() = speed;
     }
 
     async fn download(self: Arc<Self>, closing: watch::Receiver<bool>) {
@@ -60,6 +67,19 @@ impl Voices {
         if let Some(problem) = &status.problem {
             eprintln!("The voices were not downloaded: {problem}");
         }
+    }
+}
+
+/// For the conversations.
+#[async_trait::async_trait]
+impl hobha_orchestrator::Voices for Voices {
+    fn are_here(&self) -> bool {
+        self.local.are_here()
+    }
+
+    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem> {
+        let speed = *self.speed.lock().unwrap();
+        self.local.speak(text, voice, speed).await
     }
 }
 
@@ -122,20 +142,26 @@ pub async fn try_voice(State(rooms): App, Body(request): Body<SampleRequest>) ->
     if settings.muted || settings.volume == 0 {
         return Err(Problem::new(
             Reason::Muted,
-            "The sound of Hobha is off, so you would hear nothing. Volume and “Mute” are at the top of a \
-             conversation while it runs.",
+            "The sound of Hobha is off, so you would hear nothing. Volume and “Mute” are in Settings.",
+        ));
+    }
+    if rooms.heard.somebody_speaks() {
+        return Err(Problem::new(
+            Reason::SomebodySpeaks,
+            "An agent is speaking in a conversation. Pause it first, and then try the voice.",
         ));
     }
     let number = voices.asked.fetch_add(1, Ordering::Relaxed) + 1;
     let is_last = || voices.asked.load(Ordering::Relaxed) == number;
     let _others_wait = voices.speaking.lock().await;
     if is_last() {
-        let speech = voices.local.speak(SAMPLE, request.voice).await;
+        let speech = hobha_orchestrator::Voices::speak(&**voices, SAMPLE, request.voice).await;
         let speech = speech.map_err(|problem| {
             eprintln!("A voice did not speak: {problem}");
             Problem::new(Reason::VoiceFailed, problem.message)
         })?;
-        if is_last() {
+        // Somebody may have begun while it was calculated.
+        if is_last() && !rooms.heard.somebody_speaks() {
             rooms.speakers.try_voice(speech.sound);
         }
     }

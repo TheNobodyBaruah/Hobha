@@ -75,6 +75,7 @@ pub fn message(author: Author, text: &str) -> EventPayload {
         text: text.into(),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: Vec::new(),
     }

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_voice::{LocalVoices, Speech, SpeechSynth, VoiceProblem};
 use tokio::time::sleep;
 
@@ -14,6 +14,8 @@ pub struct PretendVoices {
     pub are_broken: AtomicBool,
     /// Who said what, in this order.
     pub said: Mutex<Vec<(Voice, String)>>,
+    /// How fast the last one was.
+    pub speed: Mutex<Speed>,
 }
 
 impl PretendVoices {
@@ -45,8 +47,9 @@ impl PretendVoices {
 
 #[async_trait]
 impl SpeechSynth for PretendVoices {
-    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem> {
+    async fn speak(&self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, VoiceProblem> {
         self.said.lock().unwrap().push((voice, text.to_owned()));
+        *self.speed.lock().unwrap() = speed;
         sleep(Duration::from_millis(100)).await;
         self.check()?;
         Ok(Speech {

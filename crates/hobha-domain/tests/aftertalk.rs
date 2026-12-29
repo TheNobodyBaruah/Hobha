@@ -94,6 +94,7 @@ fn aft_05_in_an_aftertalk_the_user_speaks_first() {
         text: "So?".into(),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: Vec::new(),
     })
@@ -115,10 +116,15 @@ fn aft_05_an_aftertalk_has_no_limits() {
         Setting::FloorPolicy(FloorPolicy::UserPicks),
         Setting::LastSpeakerSeconds(9),
         Setting::WaitingCounts(true),
+        Setting::Muted {
+            agent: agent(1),
+            muted: true,
+        },
     ] {
         assert!(!refused.fits_an_aftertalk(), "{refused:?}");
     }
     assert!(Setting::ThinkingOffAll(true).fits_an_aftertalk());
+    assert!(Setting::Voices(true).fits_an_aftertalk());
 }
 
 /// AFT-07. In a conversation every agent keeps the model that it was set up with (AGT-04).

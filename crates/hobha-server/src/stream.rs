@@ -90,6 +90,22 @@ impl Follower {
             Live::Text { agent, turn, text } if is_open(turn) => {
                 self.ready.push_back(Update::Text { agent, turn, text });
             }
+            Live::Sentence {
+                agent,
+                turn,
+                text,
+                loudness,
+                unspoken,
+            } if is_open(turn) => self.ready.push_back(Update::Sentence {
+                agent,
+                turn,
+                text,
+                loudness,
+                unspoken,
+            }),
+            Live::VoiceFailed { agent, turn } if is_open(turn) => {
+                self.ready.push_back(Update::VoiceFailed { agent, turn });
+            }
             Live::Thought { agent, turn, text } if is_open(turn) => {
                 self.ready.push_back(Update::Thought { agent, turn, text });
             }
@@ -106,7 +122,11 @@ impl Follower {
                 rate_limit,
                 why,
             }),
-            Live::Text { .. } | Live::Thought { .. } | Live::Retrying { .. } => {}
+            Live::Text { .. }
+            | Live::Sentence { .. }
+            | Live::VoiceFailed { .. }
+            | Live::Thought { .. }
+            | Live::Retrying { .. } => {}
             // It is repeated, so an old one can be left out.
             Live::WaitingForUser => {
                 if self.live.is_empty() {

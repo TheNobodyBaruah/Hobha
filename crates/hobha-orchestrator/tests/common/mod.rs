@@ -2,6 +2,7 @@
 //! whenever everybody is waiting, so an hour passes at once and every run is the same.
 #![allow(dead_code)] // each test file uses only some of them
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,13 +10,14 @@ use async_trait::async_trait;
 use hobha_domain::*;
 use hobha_llm::{ProviderError, ToolCall};
 use hobha_orchestrator::{
-    Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, create,
+    Chair, Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, Voices, create,
 };
 use hobha_store::{EventStore, NewAgent, NewSession, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError, Toolbox};
+use hobha_voice::{Speech, VoiceProblem};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -37,15 +39,25 @@ pub struct Table {
     pub mocks: Vec<MockProvider>,
     pub talk: Conversation,
     pub heard: Arc<Heard>,
+    pub voices: Arc<PretendVoices>,
 }
 
 /// What would be heard, instead of a sound device.
 #[derive(Default)]
-pub struct Heard(Mutex<Vec<(Instant, Noise)>>);
+pub struct Heard {
+    noises: Mutex<Vec<(Instant, Noise)>>,
+    /// Another conversation speaks, so this one may not.
+    pub taken: AtomicBool,
+    /// The sound device never says that a voice has begun.
+    pub hangs: AtomicBool,
+    waiting: Mutex<Vec<oneshot::Sender<()>>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Noise {
     Shot(Author, AgentId),
+    /// The agent in this seat speaks for so many seconds.
+    Voice(usize, u64),
     /// Everything of this conversation is silent.
     Silence(SessionId),
 }
@@ -53,13 +65,35 @@ pub enum Noise {
 impl Heard {
     /// With the whole seconds since the first one.
     pub fn all(&self) -> Vec<(u64, Noise)> {
-        let heard = self.0.lock().unwrap();
+        let heard = self.noises.lock().unwrap();
         let since = |at: Instant| (at - heard[0].0).as_secs();
         heard.iter().map(|(at, one)| (since(*at), *one)).collect()
     }
 
     fn add(&self, one: Noise) {
-        self.0.lock().unwrap().push((Instant::now(), one));
+        self.noises.lock().unwrap().push((Instant::now(), one));
+    }
+
+    /// Which seat spoke, and for how long. Nobody may begin while somebody still speaks (RUN-03).
+    pub fn voices(&self) -> Vec<(usize, u64)> {
+        let mut busy_until = None;
+        let mut voices = Vec::new();
+        for (at, noise) in &*self.noises.lock().unwrap() {
+            match noise {
+                Noise::Voice(seat, lasts) => {
+                    let talks_over = busy_until.is_some_and(|until| *at < until);
+                    assert!(!talks_over, "two voices at once: {voices:?}, {noise:?}");
+                    busy_until = Some(*at + seconds(*lasts));
+                    voices.push((*seat, *lasts));
+                }
+                Noise::Silence(_) => busy_until = None,
+                Noise::Shot(..) => {
+                    let still_speaks = busy_until.is_some_and(|until| *at < until);
+                    assert!(!still_speaks, "a shot while somebody speaks");
+                }
+            }
+        }
+        voices
     }
 }
 
@@ -68,8 +102,61 @@ impl Sound for Heard {
         self.add(Noise::Shot(shooter, target));
     }
 
+    fn say(&self, chair: Chair, sound: Vec<f32>) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        let lasts = sound.len() / hobha_voice::RATE;
+        self.add(Noise::Voice(chair.number, lasts as u64));
+        if self.hangs.load(Ordering::Relaxed) {
+            self.waiting.lock().unwrap().push(tell);
+        } else {
+            tell.send(()).unwrap();
+        }
+        told
+    }
+
+    fn may_speak(&self, _: SessionId) -> bool {
+        !self.taken.load(Ordering::Relaxed)
+    }
+
+    fn has_spoken(&self, _: SessionId) {}
+
     fn silence(&self, id: SessionId) {
         self.add(Noise::Silence(id));
+    }
+}
+
+/// Each word takes a second to say, and nothing else takes any time.
+#[derive(Default)]
+pub struct PretendVoices {
+    pub missing: AtomicBool,
+    pub broken: AtomicBool,
+    /// How long it takes until a text has become sound.
+    pub takes: Mutex<Duration>,
+    pub said: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Voices for PretendVoices {
+    fn are_here(&self) -> bool {
+        !self.missing.load(Ordering::Relaxed)
+    }
+
+    async fn speak(&self, text: &str, _: Voice) -> Result<Speech, VoiceProblem> {
+        self.said.lock().unwrap().push(text.into());
+        let takes = *self.takes.lock().unwrap();
+        sleep(takes).await;
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(VoiceProblem {
+                message: "It is broken.",
+                details: "a test wanted it".into(),
+            });
+        }
+        let words = text.split_whitespace();
+        let (unspoken, spoken): (Vec<&str>, Vec<&str>) = words.partition(|word| !word.is_ascii());
+        Ok(Speech {
+            sound: vec![0.1; spoken.len() * hobha_voice::RATE],
+            unspoken: unspoken.into_iter().map(String::from).collect(),
+        })
     }
 }
 
@@ -266,11 +353,13 @@ impl Table {
         create(&*store, &new).await.unwrap();
         let clock = Arc::new(TestClock::new());
         let heard = Arc::new(Heard::default());
+        let voices = Arc::new(PretendVoices::default());
         let talk = Conversation::open_on(
             broadcast::channel(LIVE_UPDATES).0,
             Parts {
                 tools: Arc::new(Pretend(tools)),
                 sound: heard.clone(),
+                voices: voices.clone(),
                 ..Parts::new(store.clone(), clock.clone(), Arc::new(providers(&mocks)))
             },
             new.id,
@@ -283,6 +372,7 @@ impl Table {
             mocks,
             talk,
             heard,
+            voices,
         }
     }
 

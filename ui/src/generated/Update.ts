@@ -6,7 +6,15 @@ import type { Seq } from "./Seq";
 /**
  * One message of the event stream.
  */
-export type Update = { "type": "event", event: Event, } | { "type": "text", agent: AgentId, turn: Seq, text: string, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, 
+export type Update = { "type": "event", event: Event, } | { "type": "text", agent: AgentId, turn: Seq, text: string, } | { "type": "sentence", agent: AgentId, turn: Seq, text: string, 
+/**
+ * From 0 to 100, 20 numbers for each second. Empty if nothing of it is spoken, such as code.
+ */
+loudness: Array<number>, 
+/**
+ * Words that the voice cannot say (VOI-12).
+ */
+unspoken: Array<string>, } | { "type": "voice_failed", agent: AgentId, turn: Seq, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, 
 /**
  * It only waits for its provider's rate limit, so nothing is wrong (RUN-11).
  */

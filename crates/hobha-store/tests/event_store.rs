@@ -327,6 +327,8 @@ async fn agt_04_a_setup_comes_back_exactly_as_saved(store: Store) {
                 rounds_without_shots: 5,
                 max_shots: time_limit.map(|_| 3),
             },
+            voices: true,
+            muted: vec![AgentId(uuid::Uuid::from_u128(7))],
         };
         store.create(&new).await.unwrap();
         // A later change is an event. The setup keeps what the conversation began with.
@@ -382,8 +384,8 @@ fn stg_07_stg_08_stg_10_ui_07_older_settings_get_the_usual_stage() {
 fn voi_06_voi_13_older_settings_get_sound() {
     let old: AppSettings = serde_json::from_value(serde_json::json!({ "muted": false })).unwrap();
     assert_eq!(
-        (old.volume, old.muted, old.sound_effects),
-        (80, false, true)
+        (old.volume, old.muted, old.sound_effects, old.voice_speed),
+        (80, false, true, Speed::Usual)
     );
 }
 
@@ -407,6 +409,7 @@ async fn the_users_choices_are_kept(store: Store) {
             volume: 35,
             muted: true,
             sound_effects: false,
+            voice_speed: Speed::Fastest,
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);

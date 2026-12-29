@@ -264,21 +264,39 @@ fn without_brackets(text: &str) -> String {
 pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
-    for (place, sign) in text.char_indices() {
-        let end = place + sign.len_utf8();
-        let is_end = match sign {
-            '\n' => true,
-            _ if !sign.is_whitespace() || place == start => false,
-            _ => ends_a_sentence(&text[start..place], &text[end..]),
-        };
-        if is_end {
-            found.push(&text[start..end]);
-            start = end;
-        }
+    for end in sentence_ends(text).into_iter().chain([text.len()]) {
+        found.push(&text[start..end]);
+        start = end;
     }
-    found.push(&text[start..]);
     found.retain(|sentence| !sentence.trim().is_empty());
     found
+}
+
+/// Where the next sentence begins, each time. The end of the text is not one of these places, because nobody knows
+/// yet what comes after it.
+pub(crate) fn sentence_ends(text: &str) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut start = 0;
+    let mut signs = text.char_indices().peekable();
+    while let Some((place, sign)) = signs.next() {
+        if !sign.is_whitespace() {
+            continue;
+        }
+        // All spaces and new lines between two sentences belong to the first one.
+        let mut is_new_line = sign == '\n';
+        while let Some((_, next)) = signs.next_if(|(_, next)| next.is_whitespace()) {
+            is_new_line |= next == '\n';
+        }
+        let Some((next, _)) = signs.peek() else {
+            break;
+        };
+        let before = &text[start..place];
+        if !before.trim().is_empty() && (is_new_line || ends_a_sentence(before, &text[*next..])) {
+            ends.push(*next);
+            start = *next;
+        }
+    }
+    ends
 }
 
 const SHORT_WORDS: [&str; 13] = [

@@ -41,9 +41,13 @@ text: string,
  */
 to: AgentId | null, 
 /**
- * The last event the speaker had read, when agents talk over each other (RUN-03).
+ * Always empty. It was meant for agents that talk over each other, which they never do (RUN-03).
  */
 replying_to: Seq | null, cut_off: boolean, 
+/**
+ * For how many milliseconds it was spoken aloud, for a replay (HIST-06). 0 if it was only written.
+ */
+spoken_ms: number, 
 /**
  * The places in files that the text names. Empty in conversations from before M5.2.
  */

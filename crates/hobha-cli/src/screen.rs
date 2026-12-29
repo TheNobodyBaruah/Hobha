@@ -60,7 +60,10 @@ impl Screen {
                     .to_owned()
             }
             Live::WritingSummary => "[A model sums up the older part...]".to_owned(),
-            Live::Text { .. } | Live::Thought { .. } => return None,
+            Live::Text { .. }
+            | Live::Sentence { .. }
+            | Live::VoiceFailed { .. }
+            | Live::Thought { .. } => return None,
         };
         Some(plain(&line))
     }
@@ -259,6 +262,7 @@ mod tests {
             text: "Tea\u{1b}[2J\u{1b}]0;x\u{7}\u{9b}31m\rCoffee\r\nनमस्ते 🍵\tyes".into(),
             to: None,
             replying_to: None,
+            spoken_ms: 0,
             cut_off: false,
             sources: Vec::new(),
         });

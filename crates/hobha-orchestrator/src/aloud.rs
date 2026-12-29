@@ -1,0 +1,309 @@
+//! What an agent says aloud in one reply (PRD section 7.11).
+//!
+//! It only keeps the time: which sentence is heard now, and which one comes next. The sound is calculated by a task of
+//! its own, so that no click of the user begins that work again.
+
+use std::collections::VecDeque;
+use std::future::pending;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hobha_domain::Voice;
+use hobha_voice::{Piece, Pieces, RATE, Speech, VoiceProblem};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until, timeout_at};
+
+use crate::{Chair, Sound, Voices};
+
+/// Opening a sound device takes less than a second. After this long, the sentence is only shown.
+const LONGEST_OPENING: Duration = Duration::from_secs(3);
+/// There is one number for the loudness in each of these (VOI-03): 20 in a second.
+const EACH_LOUDNESS: usize = RATE / 20;
+/// This loud is 100.
+const LOUD: f32 = 0.2;
+
+/// A sentence that appears now, because its voice begins.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Sentence {
+    pub text: String,
+    pub loudness: Vec<u8>,
+    pub unspoken: Vec<String>,
+}
+
+pub(crate) enum Step {
+    Begins(Sentence),
+    /// Nobody is heard at this moment.
+    Quiet,
+    /// The next sentence has no voice. Nobody is heard at this moment.
+    Failed,
+}
+
+pub(crate) struct Aloud {
+    voices: Arc<dyn Voices>,
+    sound: Arc<dyn Sound>,
+    voice: Voice,
+    chair: Chair,
+    pieces: Pieces,
+    /// How much of the reply it was given.
+    pub given: usize,
+    /// Waits for being calculated.
+    line: VecDeque<Piece>,
+    work: Option<Work>,
+    /// Calculated, and waits for its turn. Without a speech, it failed.
+    ready: VecDeque<(String, Option<Speech>)>,
+    now: Now,
+    /// Everything that has begun. It is always the beginning of the reply.
+    pub said: String,
+    began: Option<Instant>,
+}
+
+struct Work {
+    shown: String,
+    task: JoinHandle<Result<Speech, VoiceProblem>>,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+enum Now {
+    Quiet,
+    /// The speakers will say when it begins.
+    Beginning {
+        sentence: Sentence,
+        lasts: Duration,
+        begins: oneshot::Receiver<()>,
+        at_the_latest: Instant,
+    },
+    Speaking {
+        until: Instant,
+    },
+}
+
+/// What came first.
+enum Came {
+    Begun { in_time: bool },
+    Spoken,
+    Calculated(Option<Speech>),
+}
+
+impl Aloud {
+    pub fn new(
+        voices: Arc<dyn Voices>,
+        sound: Arc<dyn Sound>,
+        voice: Voice,
+        chair: Chair,
+    ) -> Aloud {
+        Aloud {
+            voices,
+            sound,
+            voice,
+            chair,
+            pieces: Pieces::default(),
+            given: 0,
+            line: VecDeque::new(),
+            work: None,
+            ready: VecDeque::new(),
+            now: Now::Quiet,
+            said: String::new(),
+            began: None,
+        }
+    }
+
+    /// The next words of the reply.
+    pub fn add(&mut self, words: &str) {
+        self.given += words.len();
+        self.line.extend(self.pieces.add(words));
+    }
+
+    /// The reply is complete.
+    pub fn finish(&mut self) {
+        self.line.extend(self.pieces.finish());
+    }
+
+    /// Nothing begins any more, but the sentence that is heard now may finish.
+    pub fn say_no_more(&mut self) {
+        self.pieces = Pieces::default();
+        self.line.clear();
+        self.work = None;
+        self.ready.clear();
+    }
+
+    /// Silent at once (VOI-10).
+    pub fn silence(&mut self) {
+        self.sound.silence(self.chair.session);
+        self.say_no_more();
+        self.now = Now::Quiet;
+    }
+
+    /// Has the user heard or read anything of it?
+    pub fn has_begun(&self) -> bool {
+        self.begun() > 0
+    }
+
+    /// How much of the reply has begun, or is about to begin and cannot be taken back.
+    pub fn begun(&self) -> usize {
+        let beginning = match &self.now {
+            Now::Beginning { sentence, .. } => sentence.text.as_str(),
+            _ => "",
+        };
+        if self.said.trim().is_empty() && beginning.trim().is_empty() {
+            return 0;
+        }
+        self.said.len() + beginning.len()
+    }
+
+    /// Is somebody heard now, or soon?
+    pub fn has_more(&self) -> bool {
+        !matches!(self.now, Now::Quiet)
+            || !self.ready.is_empty()
+            || self.work.is_some()
+            || !self.line.is_empty()
+    }
+
+    /// For how long it has been speaking.
+    pub fn spoken_ms(&self) -> u32 {
+        let lasted = self.began.map_or(Duration::ZERO, |began| began.elapsed());
+        u32::try_from(lasted.as_millis()).unwrap_or(u32::MAX)
+    }
+
+    /// Waits for what comes next. It may be dropped at any moment and asked again, and nothing gets lost. Without
+    /// anything to say it waits forever.
+    pub async fn next(&mut self) -> Step {
+        loop {
+            self.go_on_calculating();
+            if matches!(self.now, Now::Quiet)
+                && let Some((text, speech)) = self.ready.pop_front()
+            {
+                let Some(speech) = speech else {
+                    return Step::Failed;
+                };
+                let sentence = Sentence {
+                    text,
+                    loudness: loudness(&speech.sound),
+                    unspoken: speech.unspoken,
+                };
+                if speech.sound.is_empty() {
+                    return self.begin(sentence); // code, for example. It is only shown.
+                }
+                self.now = Now::Beginning {
+                    sentence,
+                    lasts: Duration::from_secs_f64(speech.sound.len() as f64 / RATE as f64),
+                    begins: self.sound.say(self.chair, speech.sound),
+                    at_the_latest: Instant::now() + LONGEST_OPENING,
+                };
+            }
+            // Nothing is changed before one of them has come. So dropping this loses nothing.
+            let came = tokio::select! {
+                biased;
+                came = moment(&mut self.now) => came,
+                speech = calculated(&mut self.work) => Came::Calculated(speech),
+            };
+            match came {
+                Came::Calculated(speech) => {
+                    if let Some(mut work) = self.work.take() {
+                        self.ready
+                            .push_back((std::mem::take(&mut work.shown), speech));
+                    }
+                }
+                Came::Spoken => {
+                    self.now = Now::Quiet;
+                    return Step::Quiet;
+                }
+                Came::Begun { in_time } => {
+                    if !in_time {
+                        // It must not begin later, when somebody else may be speaking.
+                        self.sound.silence(self.chair.session);
+                    }
+                    let now = std::mem::replace(&mut self.now, Now::Quiet);
+                    if let Now::Beginning {
+                        sentence, lasts, ..
+                    } = now
+                    {
+                        self.now = Now::Speaking {
+                            until: Instant::now() + lasts,
+                        };
+                        return self.begin(sentence);
+                    }
+                }
+            }
+        }
+    }
+
+    fn begin(&mut self, sentence: Sentence) -> Step {
+        self.began.get_or_insert_with(Instant::now);
+        self.said.push_str(&sentence.text);
+        Step::Begins(sentence)
+    }
+
+    /// One text at a time, because the voices do not work on more, and in the right order.
+    fn go_on_calculating(&mut self) {
+        while self.work.is_none()
+            && let Some(Piece { shown, spoken }) = self.line.pop_front()
+        {
+            if spoken.is_empty() {
+                self.ready.push_back((shown, Some(Speech::default())));
+                continue;
+            }
+            let (voices, voice) = (self.voices.clone(), self.voice);
+            let task = tokio::spawn(async move {
+                match voices.speak(&spoken, voice).await {
+                    // If its process has crashed, it is started anew only for the next text.
+                    Err(_) => voices.speak(&spoken, voice).await,
+                    speech => speech,
+                }
+            });
+            self.work = Some(Work { shown, task });
+        }
+    }
+}
+
+async fn moment(now: &mut Now) -> Came {
+    match now {
+        Now::Quiet => pending().await,
+        Now::Beginning {
+            begins,
+            at_the_latest,
+            ..
+        } => {
+            // Without anybody who could tell it, it goes on as well.
+            let begun = timeout_at(*at_the_latest, begins).await;
+            Came::Begun {
+                in_time: begun.is_ok(),
+            }
+        }
+        Now::Speaking { until } => {
+            sleep_until(*until).await;
+            Came::Spoken
+        }
+    }
+}
+
+async fn calculated(work: &mut Option<Work>) -> Option<Speech> {
+    let Some(work) = work else {
+        return pending().await;
+    };
+    match (&mut work.task).await {
+        Ok(Ok(speech)) => Some(speech),
+        Ok(Err(problem)) => {
+            eprintln!("A voice did not speak: {problem}");
+            None
+        }
+        Err(crash) => {
+            eprintln!("A voice did not speak: {crash}");
+            None
+        }
+    }
+}
+
+fn loudness(sound: &[f32]) -> Vec<u8> {
+    let level = |part: &[f32]| {
+        let power: f32 = part.iter().map(|one| one * one).sum();
+        let average = (power / part.len() as f32).sqrt();
+        (average / LOUD * 100.0).min(100.0) as u8
+    };
+    sound.chunks(EACH_LOUDNESS).map(level).collect()
+}

@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_onnx::{Helper, say};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,7 @@ const EACH_SIGN: Duration = Duration::from_millis(250);
 struct Question {
     text: String,
     voice: Voice,
+    speed: Speed,
 }
 
 /// After it come as many numbers of four bytes as `sound` says. The first answer comes without a question, when the
@@ -47,12 +48,18 @@ impl Remote {
         Ok(remote)
     }
 
-    pub(crate) fn speak(&mut self, text: &str, voice: Voice) -> Result<Speech, String> {
+    pub(crate) fn speak(
+        &mut self,
+        text: &str,
+        voice: Voice,
+        speed: Speed,
+    ) -> Result<Speech, String> {
         let signs = u32::try_from(text.len()).unwrap_or(u32::MAX);
         let limit = SPEAKING.saturating_add(EACH_SIGN.saturating_mul(signs));
         let question = Question {
             text: text.to_owned(),
             voice,
+            speed,
         };
         self.0.within(limit, |helper| {
             helper.ask(&question).map_err(broken)?;
@@ -94,8 +101,8 @@ pub fn answer(given: impl Iterator<Item = OsString>) -> io::Result<()> {
     };
     say(&mut answers, &Answer::Ok(Told::default()))?;
     for line in io::stdin().lock().lines() {
-        let Question { text, voice } = serde_json::from_str(&line?)?;
-        match engine.speak(&text, voice) {
+        let Question { text, voice, speed } = serde_json::from_str(&line?)?;
+        match engine.speak(&text, voice, speed) {
             Err(why) => say(&mut answers, &Answer::Err(why))?,
             Ok(speech) => {
                 let told = Told {

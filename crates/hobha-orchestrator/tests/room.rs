@@ -132,6 +132,7 @@ async fn long(
             mocks,
             talk: talk.await.unwrap(),
             heard: Arc::default(),
+            voices: Arc::default(),
         },
         writer: writer.unwrap_or_default(),
         shelf,

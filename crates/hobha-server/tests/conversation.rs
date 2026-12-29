@@ -232,6 +232,7 @@ async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
             "room": room, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
+            "voice_speed": "1.2",
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
         let answer = request.send().await.unwrap();
@@ -327,6 +328,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     let mut all = json!({
         "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
         "room": "simple", "volume": 80, "muted": false, "sound_effects": true,
+            "voice_speed": "1.2",
     });
     let save = |choices: &Value| {
         let request = api.request(Method::PUT, "/api/settings");
@@ -358,6 +360,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
         "volume",
         "muted",
         "sound_effects",
+        "voice_speed",
     ] {
         let mut half = all.clone();
         half.as_object_mut().unwrap().remove(name);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_onnx::{load, usual_threads};
 use loqui_g2p::{Dialect, G2p, OovFallback};
 use ort::session::Session;
@@ -22,6 +22,9 @@ const LEAST: usize = 40;
 const LONG: usize = 1000;
 /// How many numbers describe a voice for one length of a text.
 const STYLE: usize = 256;
+
+/// How loud every voice is in the end, in LUFS. Louder, the highest peaks would be cut.
+const LOUDNESS: f32 = -22.0;
 
 /// The silence that stays around a piece, in seconds. The model makes up to half a second.
 const BEFORE: f32 = 0.05;
@@ -147,7 +150,12 @@ impl Engine {
         })
     }
 
-    pub(crate) fn speak(&mut self, text: &str, voice: Voice) -> Result<Speech, String> {
+    pub(crate) fn speak(
+        &mut self,
+        text: &str,
+        voice: Voice,
+        speed: Speed,
+    ) -> Result<Speech, String> {
         let readable = readable(text);
         let mut sound = Vec::new();
         for piece in self.reader.pieces(&readable.text, voice)? {
@@ -161,7 +169,11 @@ impl Engine {
                 .trim_end()
                 .ends_with(['.', '!', '?', '…', '"', '”']);
             let after = if ends { AFTER_A_SENTENCE } else { AFTER_A_PART };
-            sound.extend_from_slice(trimmed(&self.say(&numbers, voice)?, after));
+            sound.extend_from_slice(trimmed(&self.say(&numbers, voice, speed)?, after));
+        }
+        let gain = gain(voice);
+        for one in &mut sound {
+            *one *= gain;
         }
         Ok(Speech {
             sound,
@@ -170,7 +182,12 @@ impl Engine {
     }
 
     /// What the model makes of one piece, as it is.
-    pub(crate) fn say(&mut self, numbers: &[i64], voice: Voice) -> Result<Vec<f32>, String> {
+    pub(crate) fn say(
+        &mut self,
+        numbers: &[i64],
+        voice: Voice,
+        speed: Speed,
+    ) -> Result<Vec<f32>, String> {
         let style = match self.voices.get(&voice) {
             Some(open) => open,
             None => {
@@ -188,7 +205,7 @@ impl Engine {
         let given = ort::inputs![
             "input_ids" => Tensor::from_array(([1, numbers.len()], numbers)).map_err(broken)?,
             "style" => Tensor::from_array(([1, STYLE], style.to_vec())).map_err(broken)?,
-            "speed" => Tensor::from_array(([1], vec![1.0_f32])).map_err(broken)?,
+            "speed" => Tensor::from_array(([1], vec![speed.times()])).map_err(broken)?,
         ];
         let made = self.model.run(given).map_err(broken)?;
         let (_, sound) = made[0].try_extract_tensor::<f32>().map_err(broken)?;
@@ -197,6 +214,25 @@ impl Engine {
         }
         Ok(sound.to_vec())
     }
+}
+
+/// Makes all voices equally loud (VOI-06). It is the same for every sentence, so a quiet sentence stays quiet.
+fn gain(voice: Voice) -> f32 {
+    // Measured over six texts of 35 to 55 seconds together, as ITU BS.1770 says (LUFS). Between the texts, a voice
+    // differs by about 1, and the speed makes no difference.
+    let measured: f32 = match voice {
+        Voice::Heart => -22.8,
+        Voice::Bella => -21.8,
+        Voice::Nicole => -22.0,
+        Voice::Aoede => -18.1,
+        Voice::Kore => -18.6,
+        Voice::Sarah => -21.1,
+        Voice::Emma => -20.4,
+        Voice::Fenrir => -19.4,
+        Voice::Michael => -24.2,
+        Voice::Puck => -18.8,
+    };
+    10_f32.powf((LOUDNESS - measured) / 20.0)
 }
 
 fn read_voice(file: &Path) -> Result<Vec<f32>, String> {

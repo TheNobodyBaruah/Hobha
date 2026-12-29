@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Event, EventPayload, Role, ShotRules};
+use crate::{AgentId, Event, EventPayload, Role, ShotRules};
 
 /// CONV-04.
 pub const MAX_AGENTS: usize = 10;
@@ -26,6 +26,10 @@ pub struct Settings {
     pub waiting_counts: bool,
     /// No agent thinks, or only as little as its model can. Each keeps its own setting for later (THK-05).
     pub thinking_off_all: bool,
+    /// Do the agents speak aloud (VOI-01)? A change counts from the next turn on.
+    pub voices: bool,
+    /// Agents that only write (VOI-06).
+    pub muted: Vec<AgentId>,
     /// May agents remove each other? It is chosen before the start and stays (ELM-01).
     pub shots: ShotRules,
 }
@@ -66,6 +70,8 @@ impl Default for Settings {
             floor_policy: FloorPolicy::RoundRobin,
             waiting_counts: true,
             thinking_off_all: false,
+            voices: false,
+            muted: Vec::new(),
             shots: ShotRules::default(),
         }
     }
@@ -93,14 +99,20 @@ pub enum Setting {
     FloorPolicy(FloorPolicy),
     WaitingCounts(bool),
     ThinkingOffAll(bool),
+    Voices(bool),
+    /// This agent only writes, or speaks again (VOI-06).
+    Muted {
+        agent: AgentId,
+        muted: bool,
+    },
 }
 
 impl Setting {
-    /// An after-talk never ends (AFT-05), and only the user and one agent are there. So only the thinking can be
-    /// changed.
+    /// An after-talk never ends (AFT-05), and only the user and one agent are there. So only the thinking and the voice
+    /// can be changed.
     #[must_use]
     pub fn fits_an_aftertalk(&self) -> bool {
-        matches!(self, Setting::ThinkingOffAll(_))
+        matches!(self, Setting::ThinkingOffAll(_) | Setting::Voices(_))
     }
 }
 
@@ -126,6 +138,13 @@ impl Settings {
             Setting::FloorPolicy(policy) => self.floor_policy = policy,
             Setting::WaitingCounts(counts) => self.waiting_counts = counts,
             Setting::ThinkingOffAll(off) => self.thinking_off_all = off,
+            Setting::Voices(on) => self.voices = on,
+            Setting::Muted { agent, muted } => {
+                self.muted.retain(|other| *other != agent);
+                if muted {
+                    self.muted.push(agent);
+                }
+            }
         }
     }
 }

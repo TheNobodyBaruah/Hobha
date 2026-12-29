@@ -165,6 +165,9 @@ pub enum EventPayload {
         /// Always empty. It was meant for agents that talk over each other, which they never do (RUN-03).
         replying_to: Option<Seq>,
         cut_off: bool,
+        /// For how many milliseconds it was spoken aloud, for a replay (HIST-06). 0 if it was only written.
+        #[serde(default)]
+        spoken_ms: u32,
         /// The places in files that the text names. Empty in conversations from before M5.2.
         #[serde(default)]
         sources: Vec<Source>,

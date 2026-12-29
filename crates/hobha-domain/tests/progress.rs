@@ -72,6 +72,7 @@ impl Run {
             text: "Why?".into(),
             to: to.map(agent),
             replying_to: None,
+            spoken_ms: 0,
             cut_off: false,
             sources: Vec::new(),
         });
@@ -198,6 +199,7 @@ fn message_from_user() -> EventPayload {
         text: "Why?".into(),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: Vec::new(),
     }

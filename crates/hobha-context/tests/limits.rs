@@ -487,6 +487,7 @@ fn ctx_05_only_places_that_were_given_count_as_sources() {
         text: "See [1].".into(),
         to: None,
         replying_to: None,
+        spoken_ms: 0,
         cut_off: false,
         sources: vec![given[0].clone()],
     });

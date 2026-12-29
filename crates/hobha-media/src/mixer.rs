@@ -21,6 +21,8 @@ const SOFT_FROM: f32 = 0.8;
 pub enum Of {
     /// The scene of a shot in this conversation.
     Scene(SessionId),
+    /// What an agent says in this conversation.
+    Speech(SessionId),
     /// A voice that the user tries out.
     Sample,
 }
@@ -96,11 +98,14 @@ impl Mixer {
     }
 
     /// The same for a sound that has not begun yet, and begins now. Nothing of a voice may be missing at its beginning.
-    pub fn begin(&mut self, ticket: u64, frames: Vec<Frame>, now: Instant) {
-        if let Some(clip) = self.clips.iter_mut().find(|clip| clip.ticket == ticket) {
-            clip.began = now;
-            clip.frames = Some(frames);
-        }
+    /// Says whether it begins, or was silenced meanwhile.
+    pub fn begin(&mut self, ticket: u64, frames: Vec<Frame>, now: Instant) -> bool {
+        let Some(clip) = self.clips.iter_mut().find(|clip| clip.ticket == ticket) else {
+            return false;
+        };
+        clip.began = now;
+        clip.frames = Some(frames);
+        true
     }
 
     /// Everything that `which` says yes to ends now, with a very short fade.

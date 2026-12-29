@@ -4,6 +4,7 @@
 
 mod engine;
 mod files;
+mod pieces;
 mod process;
 mod text;
 
@@ -13,13 +14,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use hobha_domain::Voice;
+use hobha_domain::{Speed, Voice};
 use hobha_onnx::DownloadError;
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 pub use hobha_onnx::{ModelFile, Source};
+pub use pieces::{Piece, Pieces};
 pub use process::{VOICES, answer};
 
 use process::Remote;
@@ -50,7 +52,7 @@ pub struct VoiceProblem {
 /// Something that can read a text aloud, on this computer or elsewhere (VOI-02).
 #[async_trait]
 pub trait SpeechSynth: Send + Sync {
-    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem>;
+    async fn speak(&self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, VoiceProblem>;
 }
 
 /// Voices whose files are on this computer. The user is asked before they are downloaded.
@@ -116,7 +118,7 @@ fn close_later(open: Arc<Mutex<Option<Remote>>>, asked: Arc<AtomicU64>) {
 
 #[async_trait]
 impl SpeechSynth for Kokoro {
-    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem> {
+    async fn speak(&self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, VoiceProblem> {
         let mut open = self.open.clone().lock_owned().await;
         self.asked.fetch_add(1, Ordering::Relaxed);
         let (again, asked) = (self.open.clone(), self.asked.clone());
@@ -130,7 +132,7 @@ impl SpeechSynth for Kokoro {
                 None => Remote::start(&program, &runtime, &home)?,
             };
             // It goes back only if this works, so that a broken one is started anew.
-            let speech = remote.speak(&text, voice)?;
+            let speech = remote.speak(&text, voice, speed)?;
             *open = Some(remote);
             // Here, and not where the answer is waited for: whoever asked may be gone by now.
             close_later(again, asked);
@@ -186,12 +188,12 @@ impl SpeaksHere {
         Ok(SpeaksHere(engine::Engine::open(runtime, home)?))
     }
 
-    pub fn speak(&mut self, text: &str, voice: Voice) -> Result<Speech, String> {
-        self.0.speak(text, voice)
+    pub fn speak(&mut self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, String> {
+        self.0.speak(text, voice, speed)
     }
 
     /// Exactly these numbers, to compare the model with the example of its makers.
     pub fn say(&mut self, numbers: &[i64], voice: Voice) -> Result<Vec<f32>, String> {
-        self.0.say(numbers, voice)
+        self.0.say(numbers, voice, Speed::Usual)
     }
 }

@@ -36,6 +36,16 @@ pub struct Scene {
     pub to: Side,
 }
 
+/// A part of what somebody says in a conversation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spoken {
+    pub session: SessionId,
+    /// Where the speaker sits (VOI-05).
+    pub from: Side,
+    /// With [`VOICE_RATE`] moments in a second.
+    pub sound: Vec<f32>,
+}
+
 /// What the user chose (VOI-06, VOI-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loudness {
@@ -54,6 +64,10 @@ pub trait Speakers: Send + Sync {
     /// [`VOICE_RATE`] moments in a second.
     fn try_voice(&self, sound: Vec<f32>);
 
+    /// Somebody at the table says something. `begins` is called when that is heard, or would be heard if there were a
+    /// sound device or no "Mute". It is not called if the speech was silenced before.
+    fn say(&self, spoken: Spoken, begins: Box<dyn FnOnce() + Send>);
+
     /// Nothing more of this conversation is heard.
     fn silence(&self, session: SessionId);
 
@@ -68,6 +82,10 @@ impl Speakers for Silent {
     fn play(&self, _: Scene) {}
 
     fn try_voice(&self, _: Vec<f32>) {}
+
+    fn say(&self, _: Spoken, begins: Box<dyn FnOnce() + Send>) {
+        begins();
+    }
 
     fn silence(&self, _: SessionId) {}
 
