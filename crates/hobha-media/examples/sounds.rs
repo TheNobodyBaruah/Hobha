@@ -11,7 +11,7 @@ use std::{env, fs, io, thread};
 
 use hobha_domain::{Avatar, SessionId};
 use hobha_media::{
-    Frame, Loudness, Mixer, Player, RATE, Scene, Shooter, Speakers, scene, side_of, user_side,
+    Frame, Loudness, Mixer, Of, Player, RATE, Scene, Shooter, Speakers, scene, side_of, user_side,
 };
 use uuid::Uuid;
 
@@ -55,7 +55,7 @@ fn main() -> io::Result<()> {
 fn through_the_mixer(frames: Vec<Frame>) -> Vec<Frame> {
     let (mut mixer, now) = (Mixer::default(), Instant::now());
     let mut heard = vec![[0.0; 2]; frames.len()];
-    let ticket = mixer.announce(SessionId(Uuid::nil()), now);
+    let ticket = mixer.announce(Of::Scene(SessionId(Uuid::nil())), now);
     mixer.deliver(ticket, frames);
     mixer.fill(&mut heard, now);
     heard

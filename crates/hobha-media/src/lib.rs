@@ -1,19 +1,21 @@
 //! Audio mixing, window capture, ffmpeg and YouTube.
 //!
-//! So far only the sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds,
-//! and [`Player`] plays them on this computer. Recording (Phase 8) will take the sound from the same mixer.
+//! So far only the sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds of a shot,
+//! `speech` fits voices to the mixer, and [`Player`] plays them on this computer. Recording (Phase 8) will take the sound from the same mixer.
 
 mod device;
 mod effects;
 mod feed;
 mod mixer;
 mod player;
+mod speech;
 
 use hobha_domain::{Avatar, SessionId};
 
 pub use effects::{Side, scene, side_of, user_side};
-pub use mixer::{Frame, Mixer, RATE};
+pub use mixer::{Frame, Mixer, Of, RATE};
 pub use player::Player;
+pub use speech::VOICE_RATE;
 
 /// Who fires in the scene of a shot (ELM-07, ELM-14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,10 @@ pub trait Speakers: Send + Sync {
     /// Plays the scene of a shot that begins now.
     fn play(&self, scene: Scene);
 
+    /// Plays a voice that the user tries out, once, instead of the last one that is still heard. `sound` has
+    /// [`VOICE_RATE`] moments in a second.
+    fn try_voice(&self, sound: Vec<f32>);
+
     /// Nothing more of this conversation is heard.
     fn silence(&self, session: SessionId);
 
@@ -60,6 +66,8 @@ pub struct Silent;
 
 impl Speakers for Silent {
     fn play(&self, _: Scene) {}
+
+    fn try_voice(&self, _: Vec<f32>) {}
 
     fn silence(&self, _: SessionId) {}
 

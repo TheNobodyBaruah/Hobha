@@ -16,11 +16,19 @@ const FADE_STEP: f32 = 1.0 / (FADE * RATE as f32);
 /// From here on the limit begins to work.
 const SOFT_FROM: f32 = 0.8;
 
+/// What a sound belongs to. Whoever silences something says which sounds they mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+    /// The scene of a shot in this conversation.
+    Scene(SessionId),
+    /// A voice that the user tries out.
+    Sample,
+}
+
 /// A sound that was announced, and its frames as soon as they are calculated.
 struct Clip {
     ticket: u64,
-    /// The conversation that it belongs to.
-    session: SessionId,
+    of: Of,
     began: Instant,
     frames: Option<Vec<Frame>>,
     /// The frame that comes next. `None` until it is heard on the device that is open now.
@@ -66,11 +74,11 @@ impl Default for Mixer {
 impl Mixer {
     /// A sound that begins now. Its frames may come later, with [`Mixer::deliver`]. So it can be silenced
     /// while it is still being calculated.
-    pub fn announce(&mut self, session: SessionId, began: Instant) -> u64 {
+    pub fn announce(&mut self, of: Of, began: Instant) -> u64 {
         self.tickets += 1;
         self.clips.push(Clip {
             ticket: self.tickets,
-            session,
+            of,
             began,
             frames: None,
             next: None,
@@ -87,10 +95,18 @@ impl Mixer {
         }
     }
 
+    /// The same for a sound that has not begun yet, and begins now. Nothing of a voice may be missing at its beginning.
+    pub fn begin(&mut self, ticket: u64, frames: Vec<Frame>, now: Instant) {
+        if let Some(clip) = self.clips.iter_mut().find(|clip| clip.ticket == ticket) {
+            clip.began = now;
+            clip.frames = Some(frames);
+        }
+    }
+
     /// Everything that `which` says yes to ends now, with a very short fade.
-    pub fn silence(&mut self, which: impl Fn(SessionId) -> bool) {
+    pub fn silence(&mut self, which: impl Fn(Of) -> bool) {
         for clip in &mut self.clips {
-            clip.stops |= which(clip.session);
+            clip.stops |= which(clip.of);
         }
         // What nobody has heard yet needs no fade.
         self.clips.retain(|clip| !clip.stops || clip.next.is_some());
@@ -103,10 +119,16 @@ impl Mixer {
         self.wanted = part * part;
     }
 
+    /// Or did the user choose to hear nothing?
+    #[must_use]
+    pub fn can_be_heard(&self) -> bool {
+        self.wanted > 0.0
+    }
+
     /// Is something heard now, or soon?
     #[must_use]
     pub fn is_busy(&self, now: Instant) -> bool {
-        self.wanted > 0.0 && self.clips.iter().any(|clip| clip.has_more(now))
+        self.can_be_heard() && self.clips.iter().any(|clip| clip.has_more(now))
     }
 
     /// Forgets what is over. `fill` does not do it, because giving memory back can take too long there.
@@ -173,8 +195,8 @@ mod tests {
     /// As long as the fade, and a little more.
     const FADED: usize = (FADE * RATE as f32) as usize + 2;
 
-    fn session() -> SessionId {
-        SessionId(Uuid::new_v4())
+    fn session() -> Of {
+        Of::Scene(SessionId(Uuid::new_v4()))
     }
 
     fn after(began: Instant, frames: usize) -> Instant {
@@ -182,7 +204,7 @@ mod tests {
     }
 
     /// Plays one sound that is always the same.
-    fn plays(mixer: &mut Mixer, of: SessionId, level: f32, now: Instant) {
+    fn plays(mixer: &mut Mixer, of: Of, level: f32, now: Instant) {
         let ticket = mixer.announce(of, now);
         mixer.deliver(ticket, vec![[level, -level]; RATE]);
     }
@@ -238,7 +260,7 @@ mod tests {
         plays(&mut mixer, one, 0.5, now);
         plays(&mut mixer, other, 0.25, now);
         let mut heard = next(&mut mixer, 1000, now);
-        mixer.silence(|session| session == one);
+        mixer.silence(|of| of == one);
         heard.extend(next(&mut mixer, FADED, now));
         assert_eq!(heard.last(), Some(&[0.25, -0.25]));
         assert!(largest_step(&heard) < 0.002);
@@ -255,10 +277,25 @@ mod tests {
         let (mut mixer, one) = (Mixer::default(), session());
         let ticket = mixer.announce(one, now);
         assert!(mixer.is_busy(now));
-        mixer.silence(|session| session == one);
+        mixer.silence(|of| of == one);
         mixer.deliver(ticket, vec![[0.5; 2]; RATE]);
         assert!(!mixer.is_busy(now));
         assert_eq!(next(&mut mixer, 100, now), [[0.0; 2]; 100]);
+    }
+
+    /// Opening the device or calculating the voice took a second. The first word is heard all the same.
+    #[test]
+    fn voi_02_a_voice_begins_with_its_first_word() {
+        let (early, now) = (Instant::now(), after(Instant::now(), RATE));
+        let mut mixer = Mixer::default();
+        let ticket = mixer.announce(Of::Sample, early);
+        assert!(mixer.is_busy(now)); // it waits for its frames
+        let falling = (0..RATE).map(|i| [0.5 - i as f32 / RATE as f32 * 0.5; 2]);
+        mixer.begin(ticket, falling.collect(), now);
+        let heard = next(&mut mixer, FADED, now);
+        assert!((heard.last().unwrap()[0] - 0.49).abs() < 0.01);
+        assert!(mixer.is_busy(after(now, RATE / 2)));
+        assert!(!mixer.is_busy(after(now, RATE)));
     }
 
     #[test]

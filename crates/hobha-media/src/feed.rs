@@ -73,15 +73,13 @@ impl Feed {
 
 #[cfg(test)]
 mod tests {
-    use hobha_domain::SessionId;
-    use uuid::Uuid;
-
     use super::*;
+    use crate::mixer::Of;
 
     /// A tone of 480 swings in a second, left only.
     fn tone(rate: u32, channels: usize) -> Vec<f32> {
-        let (mut mixer, session) = (Mixer::default(), SessionId(Uuid::new_v4()));
-        let ticket = mixer.announce(session, Instant::now());
+        let mut mixer = Mixer::default();
+        let ticket = mixer.announce(Of::Sample, Instant::now());
         let swing = |i: usize| (i as f32 * 480.0 / RATE as f32 * std::f32::consts::TAU).sin() * 0.5;
         mixer.deliver(ticket, (0..RATE).map(|i| [swing(i), 0.0]).collect());
         let mut out = vec![0.0; rate as usize / 2 * channels];
