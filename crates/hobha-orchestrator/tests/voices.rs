@@ -228,6 +228,28 @@ async fn elm_14_a_shot_at_the_speaker_silences_the_voice() {
     table.heard.voices();
 }
 
+/// The model still writes while its first sentence is heard. What it wrote after that was neither heard nor seen.
+#[tokio::test(start_paused = true)]
+async fn voi_10_the_user_silences_a_speaker_whose_model_still_writes() {
+    for fires in [true, false] {
+        let reply = slowly(&all_three());
+        let table = Table::running(with_shots(1), scripts(reply, 3)).await;
+        pass(seconds(12)).await;
+        if fires {
+            table.talk.fire(agent(0), "Enough.").await.unwrap();
+        } else {
+            table.talk.stop().await.unwrap();
+        }
+        pass(seconds(1)).await;
+        // The first sentence began after nine seconds, and this counts from there.
+        assert!(table.heard.all().contains(&(3, Noise::Silence(table.id))));
+        table.ended().await;
+        assert_eq!(table.thread().await, [format!("Sam: {ONE}--")]);
+        assert_eq!(table.heard.voices(), [(0, 8)]);
+        assert_eq!(has(&table.events().await, is_shot), fires);
+    }
+}
+
 /// It waits for the end of the whole speech, and not only for the end of the writing.
 #[tokio::test(start_paused = true)]
 async fn elm_14_a_shot_at_somebody_else_waits_until_the_speaker_has_finished() {
@@ -415,7 +437,9 @@ async fn voi_06_skip_shows_the_rest_at_once_and_it_counts_as_said() {
     });
     assert_eq!(seen[0], (0, format!("text: {TWO}{THREE}")));
     assert_eq!(seen[1], (0, format!("Sam: {}", all_three())));
-    // It comes too late for its own turn, and must not skip the next one.
+    // It comes too late for its own turn, and must not skip the next one, which has begun.
+    pass(seconds(1)).await;
+    assert_ne!(turn_of(&table).await, turn);
     table.talk.skip(turn).await.unwrap();
     table.ended().await;
     assert_eq!(table.heard.voices(), [(0, 8), (1, 3)]);
