@@ -269,30 +269,31 @@ test('elm-14 the laser goes from both eyes to the target, and touches nobody els
   for (let count = 2; count <= 10; count++) {
     const places = seats(count)
     // Every kind once in every seat, because some are wider than others.
-    for (const first of AVATARS.keys()) {
-      const others = places.map((place, i) => make(AVATARS[(first + i) % AVATARS.length]!, place))
-      for (const one of others) one.group.updateMatrixWorld(true)
-      for (const [i, target] of places.entries()) {
-        const { user, what } = laser(target, BEATS.hits)
-        what.group.updateMatrixWorld(true)
-        const beams = what.group.children.slice(0, 4)
-        const eyes = user.eyes()
-        for (const [b, beam] of beams.entries()) {
-          const [begins, ends] = [new Vector3(0, 0, 0), new Vector3(0, 1, 0)].map((one) => beam.localToWorld(one)) as [Vector3, Vector3]
-          expect(begins.distanceTo(eyes[b >> 1]!)).toBeLessThan(0.01)
-          expect(ends.distanceTo(new Vector3(target.x, 0.95, target.z))).toBeLessThan(0.01)
-          if (b % 2) continue // the same way, only thicker
-          const way = ends.clone().sub(begins)
-          const ray = new Raycaster(begins, way.clone().normalize(), 0, way.length())
+    const tables = [...AVATARS.keys()].map((first) => places.map((place, i) => make(AVATARS[(first + i) % AVATARS.length]!, place)))
+    for (const one of tables.flat()) one.group.updateMatrixWorld(true)
+    for (const [i, target] of places.entries()) {
+      // It is the same whoever sits there, and to build it takes long. So all tables share it.
+      const { user, what } = laser(target, BEATS.hits)
+      what.group.updateMatrixWorld(true)
+      const beams = what.group.children.slice(0, 4)
+      const eyes = user.eyes()
+      for (const [b, beam] of beams.entries()) {
+        const [begins, ends] = [new Vector3(0, 0, 0), new Vector3(0, 1, 0)].map((one) => beam.localToWorld(one)) as [Vector3, Vector3]
+        expect(begins.distanceTo(eyes[b >> 1]!)).toBeLessThan(0.01)
+        expect(ends.distanceTo(new Vector3(target.x, 0.95, target.z))).toBeLessThan(0.01)
+        if (b % 2) continue // the same way, only thicker
+        const way = ends.clone().sub(begins)
+        const ray = new Raycaster(begins, way.clone().normalize(), 0, way.length())
+        for (const others of tables) {
           for (const [n, other] of others.entries()) {
             if (n === i) continue
             if (ray.ray.distanceToPoint(new Vector3(places[n]!.x, 1.3, places[n]!.z)) < 0.8) near++
             expect(ray.intersectObject(other.group), `${count} seats, at ${i}, through ${n}`).toHaveLength(0)
           }
         }
-        what.dispose()
-        user.dispose()
       }
+      what.dispose()
+      user.dispose()
     }
   }
   expect(near).toBeGreaterThan(0)
