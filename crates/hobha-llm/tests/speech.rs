@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -151,8 +151,10 @@ async fn voi_07_google_may_not_take_forever() {
     let address = format!("http://{}", listener.local_addr().unwrap());
     let limit = Duration::from_millis(100);
     let voice = GeminiSpeech::at(&address, ApiKey::new(KEY), limit).unwrap();
+    let began = Instant::now();
     let silent = voice.record("Hello.", "Kore", None).await;
     assert_eq!(silent, Err(ProviderError::Silent(limit)));
+    assert!(began.elapsed() < 10 * limit, "{:?}", began.elapsed());
 }
 
 /// 1 dollar for a million tokens of text, and 12 for sound. An unknown cost would stop a conversation with a limit.

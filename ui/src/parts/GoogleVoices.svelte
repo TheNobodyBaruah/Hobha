@@ -24,6 +24,7 @@
     </p>
     <p>
       Each sentence counts towards the limits of your key and towards the cost limit here, also if you do not hear it.
+      Hobha counts the paid price, also if your key is a free one.
       “Mute” only makes Hobha silent. To send nothing, turn the voices off. If Google refuses, the rest is only written.
     </p>
   </div>

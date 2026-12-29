@@ -176,3 +176,19 @@ fn usage(used: &Value, text: &str, moments: usize) -> Usage {
     usage.cost_micros = prices::cost(Service::Gemini, SPEECH_MODEL, &usage);
     usage
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// All other tests have an address of their own, so only this one looks at the real one. It sends nothing.
+    #[test]
+    fn voi_02_the_real_address_is_the_one_on_googles_page() {
+        let real = GeminiSpeech::new(ApiKey::new("test-key")).unwrap();
+        assert_eq!(
+            real.provider.url(&["interactions"]).as_str(),
+            "https://generativelanguage.googleapis.com/v1beta/interactions"
+        );
+        assert_eq!(real.limit, Duration::from_secs(20));
+    }
+}

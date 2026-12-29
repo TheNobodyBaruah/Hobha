@@ -24,7 +24,8 @@ Newest first. Each entry says what was decided and why.
   2026-12-29. The key is only in a header. Each request says `store: false`, because otherwise Google keeps the text.
 - **`Voice` has 40 names now,** and `Voice::LOCAL` the ten that run here. Only those are ever the usual voice of a creature. A
   saved voice is only text in the database, so no migration was needed.
-- **No text of an agent can give Google an order.** Google does `<laugh>` instead of reading it. So every angle bracket is taken
+- **No text of an agent can give Google an order.** Google reads the text word for word, says its page, except for words in
+  angle brackets: it does `<laugh>` instead of reading it. So every angle bracket is taken
   out as the last step, also those that only become one on the way, such as `＜`. The words for the speed are Hobha's own.
 - **Each sentence is measured and made as loud as the local voices** (`loudness.rs`), as ITU BS.1770 describes it. The local
   voices need one number each, but nobody could measure Google's beforehand. Silence at both ends is cut as for the others.
@@ -48,6 +49,7 @@ once. How long the real one needs is not known.
 **Known limits**
 
 - A request that is cancelled halfway, such as with Stop, may cost something at Google that Hobha never hears of.
+- An answer without usable sound may have cost something, too. Hobha does not count it.
 - "Listen" also costs, and belongs to no conversation, so no total shows it.
 - Google's limits for this model are only visible in the owner's account. A free key may reach them within one conversation,
   because every sentence is a request.
