@@ -8,13 +8,13 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use hobha_context::has_room;
-use hobha_domain::{AgentId, EventPayload, Voice};
+use hobha_domain::{AgentId, EventPayload};
 use hobha_llm::{ChatRequest, Usage};
 use hobha_store::StoreError;
 use hobha_voice::Pieces;
 
 use crate::actor::Actor;
-use crate::aloud::{Calculation, First};
+use crate::aloud::{Bill, Calculation, First};
 use crate::attempts::{TurnItem, attempts};
 use crate::known::{Comes, Known};
 use crate::room::Learned;
@@ -42,6 +42,8 @@ pub(crate) struct Prepared {
     /// What is read aloud of the first sentence, once it is complete.
     begins_with: Option<String>,
     sound: Option<Calculation>,
+    /// What its voice has cost. It counts only when the reply is used or thrown away, like the cost of the reply.
+    bill: Bill,
 }
 
 /// What has come of preparing.
@@ -83,6 +85,7 @@ impl Prepared {
             pieces: Pieces::default(),
             begins_with: None,
             sound: None,
+            bill: Bill::default(),
         }
     }
 
@@ -126,11 +129,11 @@ impl Prepared {
     }
 
     /// Its turn has come. Everything it has given so far comes at once, and then the rest.
-    pub fn now(self) -> (BoxStream<'static, TurnItem>, Option<First>) {
+    pub fn now(self) -> (BoxStream<'static, TurnItem>, Option<First>, Bill) {
         let first = self.begins_with.zip(self.sound);
         let first = first.map(|(spoken, sound)| First { spoken, sound });
         let items = stream::iter(self.came).chain(self.items).boxed();
-        (items, first)
+        (items, first, self.bill)
     }
 
     /// Cancels the request, if it is still open, and says what it has cost, as far as the service has told.
@@ -193,17 +196,13 @@ impl Actor {
         if is_sound || !self.has_a_voice(agent) {
             return;
         }
-        let Some(voice) = self.voice_of(agent) else {
+        let Some(speaker) = self.speaker(agent, &prepared.bill) else {
             return;
         };
-        let sound = Calculation::begin(self.voices.clone(), spoken, voice);
+        let sound = Calculation::begin(speaker, spoken);
         if let Some(Preparing::Asking(prepared)) = &mut self.preparing {
             prepared.sound = Some(sound);
         }
-    }
-
-    fn voice_of(&self, agent: AgentId) -> Option<Voice> {
-        self.log.setup_of(agent).map(|agent| agent.voice)
     }
 
     /// Throws away what was prepared if something has changed. It would be noticed when the turn comes, too, but until then
@@ -244,7 +243,9 @@ impl Actor {
     pub(crate) async fn throw_away(&mut self) -> Result<(), StoreError> {
         if let Some(Preparing::Asking(prepared)) = self.preparing.take() {
             let agent = prepared.agent;
-            let costs = self.usage(agent, prepared.thrown_away());
+            self.adopted.push(prepared.bill.clone());
+            let mut costs = self.usage(agent, prepared.thrown_away());
+            costs.extend(self.voice_costs());
             if !costs.is_empty() {
                 self.log.record_together(costs).await?;
             }

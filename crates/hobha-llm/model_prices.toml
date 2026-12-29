@@ -200,6 +200,11 @@ names = ["gemini-3.1-pro-preview"]
 price = { input = 2.00, cached = 0.20, output = 12.00 }
 long = { above = 200_000, price = { input = 4.00, cached = 0.40, output = 18.00 } }
 
+# The voices. The price from 2027-01-01 on, until then it is half of this. Reading costs the same each time.
+[[gemini]]
+names = ["gemini-3.8-flash-lite-tts"]
+price = { input = 1.00, output = 12.00 }
+
 # https://api-docs.deepseek.com/quick_start/pricing (the price at busy hours, twice the usual one)
 
 [[deepseek]]

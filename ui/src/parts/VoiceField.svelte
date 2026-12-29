@@ -15,7 +15,10 @@
   let problem = $state('')
 
   const usual = $derived(voices.voices.find((one) => one.usual_for === agent.avatar))
+  const local = $derived(voices.voices.filter((one) => one.is_local))
+  const google = $derived(voices.voices.filter((one) => !one.is_local))
   const chosen = $derived(voices.voices.find((one) => one.voice === agent.voice) ?? usual)
+  const canSpeak = $derived(chosen?.is_local ? voices.are_here : voices.has_google_key)
 
   async function listen() {
     if (!chosen) return
@@ -37,18 +40,29 @@
       Voice
       <select bind:value={agent.voice} onchange={() => (problem = '')}>
         <option value={null}>The one of its creature: {usual?.name}, {usual?.about}</option>
-        {#each voices.voices as { voice, name, about } (voice)}
-          <option value={voice}>{name}, {about}</option>
-        {/each}
+        <optgroup label="On this computer">
+          {#each local as { voice, name, about } (voice)}<option value={voice}>{name}, {about}</option>{/each}
+        </optgroup>
+        <optgroup label="Google Gemini">
+          {#each google as { voice, name, about } (voice)}<option value={voice}>{name}, {about}</option>{/each}
+        </optgroup>
       </select>
     </label>
-    {#if voices.are_here}
+    {#if canSpeak}
       <button type="button" disabled={waiting} onclick={listen} aria-label="Listen to {chosen?.name}">
         {waiting ? 'One moment…' : 'Listen'}
       </button>
     {/if}
   </div>
-  {#if !voices.are_here}<p class="soft">To hear it, download the voices in Settings.</p>{/if}
+  {#if chosen && !chosen.is_local}
+    <p class="soft">
+      What this agent says aloud is sent to Google, also if its model runs on this computer. With a free key, Google may
+      use it, and people there may read it. “Listen” sends one short sentence, which counts towards the limits of your key.
+    </p>
+    {#if !canSpeak}<p class="soft">To hear it, add Google Gemini with your key in Settings.</p>{/if}
+  {:else if !canSpeak}
+    <p class="soft">To hear it, download the voices in Settings.</p>
+  {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </div>
 

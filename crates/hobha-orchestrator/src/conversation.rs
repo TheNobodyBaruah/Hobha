@@ -141,8 +141,9 @@ impl Sound for WithoutSound {
 /// Turns words into sound (VOI-02).
 #[async_trait]
 pub trait Voices: Send + Sync {
-    /// Without them, everything is only written.
-    fn are_here(&self) -> bool;
+    /// Is this one there? If not, its agent only writes. A cloud voice always is: if it cannot speak, the user is told why
+    /// (VOI-07).
+    fn can_speak(&self, voice: Voice) -> bool;
 
     async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem>;
 }
@@ -152,7 +153,7 @@ pub struct WithoutVoices;
 
 #[async_trait]
 impl Voices for WithoutVoices {
-    fn are_here(&self) -> bool {
+    fn can_speak(&self, _: Voice) -> bool {
         false
     }
 

@@ -50,6 +50,11 @@
     Ten English voices for your agents. They speak on this computer, also without internet, and nothing that they say is
     sent anywhere. You choose and hear them where you set up an agent, and turn them on for each conversation.
   </p>
+  <p class="soft">
+    An agent can also have one of 30 voices from Google. They need no download, but the key of Google Gemini from above,
+    and what such an agent says is sent to Google.
+    {#if now}{now.has_google_key ? 'You have saved a key for them.' : 'There is no key for them yet.'}{/if}
+  </p>
   {#if now?.so_far != null}
     <label class="field">
       Downloading the voices: {megabytes(now.so_far)} of {megabytes(now.size)} MB

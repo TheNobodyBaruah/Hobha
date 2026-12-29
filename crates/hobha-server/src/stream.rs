@@ -103,8 +103,9 @@ impl Follower {
                 loudness,
                 unspoken,
             }),
-            Live::VoiceFailed { agent, turn } if is_open(turn) => {
-                self.ready.push_back(Update::VoiceFailed { agent, turn });
+            Live::VoiceFailed { agent, turn, why } if is_open(turn) => {
+                self.ready
+                    .push_back(Update::VoiceFailed { agent, turn, why });
             }
             Live::Thought { agent, turn, text } if is_open(turn) => {
                 self.ready.push_back(Update::Thought { agent, turn, text });

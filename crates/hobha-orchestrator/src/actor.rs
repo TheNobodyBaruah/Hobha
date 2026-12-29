@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until};
 use uuid::Uuid;
 
+use crate::aloud::Bill;
 use crate::known::Comes;
 use crate::log::Log;
 use crate::prepare::Preparing;
@@ -92,6 +93,10 @@ pub struct Actor {
     pub(crate) speaks: bool,
     /// The model has finished, and its words are still being spoken. No clock cuts that off (Q4).
     pub(crate) only_speaks: bool,
+    /// What the voices of the turns cost, until it is saved.
+    pub(crate) bill: Bill,
+    /// The same from prepared turns that were used or thrown away.
+    pub(crate) adopted: Vec<Bill>,
     /// The next turn, while somebody still speaks (VOI-04).
     pub(crate) preparing: Option<Preparing>,
     /// Until then nobody else begins to speak (VOI-05).
@@ -157,6 +162,8 @@ impl Actor {
             voices: parts.voices,
             speaks: false,
             only_speaks: false,
+            bill: Bill::default(),
+            adopted: Vec::new(),
             preparing: None,
             breath_ends: None,
             providers: Providers::new(),
@@ -196,6 +203,8 @@ impl Actor {
     /// Leaves the conversation so that it can be continued later.
     async fn leave(&mut self) -> Result<(), StoreError> {
         self.throw_away().await?;
+        let costs = self.voice_costs();
+        self.log.record_together(costs).await?;
         for payload in std::mem::take(&mut self.meanwhile) {
             self.log.record(payload).await?;
         }

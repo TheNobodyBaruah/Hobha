@@ -71,21 +71,28 @@ impl SavedModels {
         let key = match &provider.key_name {
             None if service(provider.kind).needs_key() => return Err("it has no key".into()),
             None => None,
-            Some(name) => {
-                let (secrets, name) = (self.secrets.clone(), name.clone());
-                let reading = spawn_blocking(move || secrets.read(&name));
-                let key = timeout_at(deadline, reading).await;
-                let key = key.map_err(|_| "the keychain did not answer in time")?;
-                let key = key.map_err(|error| error.to_string())??;
-                // Never go on without it: the whole conversation would be sent for nothing.
-                Some(ApiKey::new(
-                    &key.ok_or("its key is missing from the keychain")?,
-                ))
-            }
+            // Never go on without it: the whole conversation would be sent for nothing.
+            Some(name) => Some(read_key(&self.secrets, name, deadline).await?),
         };
         Provider::new(service(provider.kind), address(provider), key)
             .map_err(|error| error.to_string())
     }
+}
+
+/// The keychain may ask the user something, so it is not waited for forever.
+pub async fn read_key(
+    secrets: &Arc<dyn Secrets>,
+    name: &str,
+    deadline: Instant,
+) -> Result<ApiKey, String> {
+    let (secrets, name) = (secrets.clone(), name.to_owned());
+    let reading = spawn_blocking(move || secrets.read(&name));
+    let key = timeout_at(deadline, reading).await;
+    let key = key.map_err(|_| "the keychain did not answer in time")?;
+    let key = key.map_err(|error| error.to_string())??;
+    Ok(ApiKey::new(
+        &key.ok_or("its key is missing from the keychain")?,
+    ))
 }
 
 /// Where the provider is.

@@ -14,7 +14,8 @@
   import type { Talk } from '../talk.svelte'
   import { thinkingNote } from '../thinking'
   import { withoutTools, type Grants } from '../tools'
-  import { clock } from '../words'
+  import { clock, isFromGoogle } from '../words'
+  import GoogleVoices from './GoogleVoices.svelte'
   import LimitFields from './LimitFields.svelte'
   import ToolGrid from './ToolGrid.svelte'
   import VoiceSpeed from './VoiceSpeed.svelte'
@@ -41,6 +42,7 @@
   /** Those who speak aloud, when the voices are on (VOI-06). */
   let aloud = $state<AgentId[]>((talk.session?.agents ?? []).map(({ id }) => id).filter((id) => !before.muted.includes(id)))
   let voices = $state<VoicesView | null>(null)
+  const speakers = $derived(talk.partner ? [talk.partner] : (talk.session?.agents ?? []).filter(({ id }) => aloud.includes(id)))
   // svelte-ignore state_referenced_locally
   void api.voices().then((now) => (voices = now), () => {})
   let wrong = $state('')
@@ -203,9 +205,10 @@
         <input type="checkbox" bind:checked={voicesOn} />
         {talk.partner ? `${talk.partner.name} speaks aloud` : 'Agents speak aloud'}, from the next turn on
       </label>
-      {#if voicesOn && voices && !voices.are_here}
+      {#if voicesOn && voices && !voices.are_here && speakers.some(({ voice }) => !isFromGoogle(voice))}
         <p class="note" role="status">The voices are not on this computer yet. Download them in Settings.</p>
       {/if}
+      {#if voicesOn && voices}<GoogleVoices agents={speakers} {voices} />{/if}
       {#if voicesOn && talk.partner}
         <p class="soft">While a conversation speaks aloud, answers here are only written.</p>
       {:else if voicesOn}

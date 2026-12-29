@@ -80,8 +80,8 @@ export interface Turn {
   voice: Voice | null
   /** Words that the voice cannot say (VOI-12). */
   unspoken: string[]
-  /** The voice does not work (VOI-07). */
-  voiceFailed: boolean
+  /** Why the voice does not work, or nothing (VOI-07). */
+  voiceFailed: string
 }
 
 /** What stands in the speech bubble, and whose it is. */
@@ -569,7 +569,7 @@ export class Talk {
       case 'voice_failed':
         if (turn?.seq !== update.turn) return
         turn.voice = null
-        turn.voiceFailed = true
+        turn.voiceFailed = update.why
         return
       case 'retrying':
         if (turn?.seq !== update.turn) return
@@ -624,7 +624,7 @@ export class Talk {
           tool: null,
           voice: null,
           unspoken: [],
-          voiceFailed: false,
+          voiceFailed: '',
         }
         return
       case 'ThoughtRecorded': {

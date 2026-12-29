@@ -4,4 +4,4 @@
  * How an agent sounds (AGT-01, VOI-01). The name in the database says first who makes the voice, so that others can
  * be added later.
  */
-export type Voice = "kokoro/af_heart" | "kokoro/af_bella" | "kokoro/af_nicole" | "kokoro/af_aoede" | "kokoro/af_kore" | "kokoro/af_sarah" | "kokoro/bf_emma" | "kokoro/am_fenrir" | "kokoro/am_michael" | "kokoro/am_puck";
+export type Voice = "kokoro/af_heart" | "kokoro/af_bella" | "kokoro/af_nicole" | "kokoro/af_aoede" | "kokoro/af_kore" | "kokoro/af_sarah" | "kokoro/bf_emma" | "kokoro/am_fenrir" | "kokoro/am_michael" | "kokoro/am_puck" | "gemini/Zephyr" | "gemini/Puck" | "gemini/Charon" | "gemini/Kore" | "gemini/Fenrir" | "gemini/Leda" | "gemini/Orus" | "gemini/Aoede" | "gemini/Callirrhoe" | "gemini/Autonoe" | "gemini/Enceladus" | "gemini/Iapetus" | "gemini/Umbriel" | "gemini/Algieba" | "gemini/Despina" | "gemini/Erinome" | "gemini/Algenib" | "gemini/Rasalgethi" | "gemini/Laomedeia" | "gemini/Achernar" | "gemini/Alnilam" | "gemini/Schedar" | "gemini/Gacrux" | "gemini/Pulcherrima" | "gemini/Achird" | "gemini/Zubenelgenubi" | "gemini/Vindemiatrix" | "gemini/Sadachbia" | "gemini/Sadaltager" | "gemini/Sulafat";

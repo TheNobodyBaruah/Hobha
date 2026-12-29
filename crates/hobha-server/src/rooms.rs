@@ -74,6 +74,12 @@ impl Rooms {
         let added = Added::new(options.added, options.secrets.clone(), options.web.clone());
         let added = Arc::new(added);
         let commands = Arc::new(Commands::new(options.sandbox));
+        let voices = Voices::new(
+            options.voices,
+            options.cloud_voices,
+            options.saved.clone(),
+            options.secrets.clone(),
+        );
         Rooms {
             store: options.store.clone(),
             saved: options.saved,
@@ -92,7 +98,7 @@ impl Rooms {
             web: options.web,
             heard: Arc::new(Heard::new(options.speakers.clone())),
             speakers: options.speakers,
-            voices: Arc::new(Voices::new(options.voices)),
+            voices: Arc::new(voices),
             library,
             workspaces,
             changing: tokio::sync::Mutex::default(),
@@ -300,7 +306,7 @@ mod tests {
     use hobha_ingest::Reader;
     use hobha_orchestrator::{Providers, SystemClock};
     use hobha_store::{NewAgent, NewSession};
-    use hobha_testkit::{MemoryStore, Notebook, PretendModel, PretendVoices};
+    use hobha_testkit::{MemoryStore, Notebook, PretendCloud, PretendModel, PretendVoices};
 
     use super::*;
 
@@ -383,6 +389,7 @@ mod tests {
             web: Arc::new(hobha_tools::Web::new().unwrap()),
             sandbox: Arc::new(hobha_sandbox::Container::with(&[])),
             voices: Arc::new(PretendVoices::default()),
+            cloud_voices: Arc::new(PretendCloud::default()),
             speakers: Arc::new(hobha_media::Silent),
             workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),

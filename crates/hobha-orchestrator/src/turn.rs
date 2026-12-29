@@ -9,12 +9,13 @@ use hobha_domain::{
 };
 use hobha_llm::{ChatRequest, StopReason, ToolCall, ToolSpec, Usage};
 use hobha_store::StoreError;
+use hobha_voice::Spent;
 use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::Live;
 use crate::actor::{Actor, Halt, Next};
-use crate::aloud::{Aloud, Step};
+use crate::aloud::{Aloud, Bill, Step};
 use crate::attempts::{TurnItem, attempts};
 use crate::known::Known;
 use crate::room::Room;
@@ -226,7 +227,11 @@ impl Actor {
         let has_to_answer = self.room.has_to_answer(&self.log, turn);
         let (request, given) = self.room.request(&self.log, turn, has_to_answer.is_none());
         let (mut items, first) = match self.prepared_for(turn.agent, &request).await? {
-            Some(prepared) => prepared.now(),
+            Some(prepared) => {
+                let (items, first, bill) = prepared.now();
+                self.adopted.push(bill);
+                (items, first)
+            }
             // Starting and resuming made sure that every agent has a provider.
             None => (attempts(self.providers[&turn.agent].clone(), request), None),
         };
@@ -394,7 +399,7 @@ impl Actor {
     }
 
     /// The thinking and the costs of a reply.
-    pub(crate) fn what_it_took(&self, turn: &Turn, reply: &mut Reply) -> Vec<EventPayload> {
+    pub(crate) fn what_it_took(&mut self, turn: &Turn, reply: &mut Reply) -> Vec<EventPayload> {
         let thought = |thought| EventPayload::ThoughtRecorded {
             agent: turn.agent,
             turn: turn.began,
@@ -410,6 +415,7 @@ impl Actor {
             }));
         }
         events.extend(self.usage(turn.agent, std::mem::take(&mut reply.usage)));
+        events.extend(self.voice_costs());
         let data = reply.data.take().map(Thought::ProviderData);
         events.extend(data.map(thought));
         events
@@ -420,6 +426,28 @@ impl Actor {
         let usage = usage.into_iter();
         usage
             .map(|usage| usage_event(Some(agent), model.clone(), usage))
+            .collect()
+    }
+
+    /// What the voices have cost since this was asked last, together for each agent (RUN-09).
+    pub(crate) fn voice_costs(&mut self) -> Vec<EventPayload> {
+        let mut all: Vec<(AgentId, Spent)> = Vec::new();
+        let bills = self.adopted.iter().chain([&self.bill]);
+        for (agent, spent) in bills.flat_map(Bill::take) {
+            let same = all
+                .iter_mut()
+                .find(|(other, sum)| *other == agent && sum.model == spent.model);
+            match same {
+                Some((_, sum)) => add(&mut sum.usage, spent.usage),
+                None => all.push((agent, spent)),
+            }
+        }
+        // Looked at after they were emptied. What is written on a closed one before that is not lost.
+        self.adopted
+            .retain(|bill| !bill.is_closed() || !bill.is_empty());
+        let events = all.into_iter();
+        events
+            .map(|(agent, spent)| usage_event(Some(agent), spent.model.into(), spent.usage))
             .collect()
     }
 
@@ -525,6 +553,18 @@ pub(crate) fn said(
         spoken_ms,
         sources,
     }
+}
+
+fn add(sum: &mut Usage, more: Usage) {
+    sum.input_tokens += more.input_tokens;
+    sum.cached_input_tokens += more.cached_input_tokens;
+    sum.stored_input_tokens += more.stored_input_tokens;
+    sum.output_tokens += more.output_tokens;
+    // If one of them is not known, the sum is not known either.
+    sum.cost_micros = sum
+        .cost_micros
+        .zip(more.cost_micros)
+        .map(|(one, other)| one + other);
 }
 
 fn usage_event(agent: Option<AgentId>, model: String, usage: Usage) -> EventPayload {

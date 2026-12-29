@@ -119,9 +119,10 @@ pub struct SearchModelView {
     pub problem: Option<String>,
 }
 
-/// The voices on this computer.
+/// The voices on this computer, and those of Google.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct VoicesView {
+    /// Are those of this computer downloaded?
     pub are_here: bool,
     /// How many bytes the download has.
     pub size: u64,
@@ -129,7 +130,9 @@ pub struct VoicesView {
     pub so_far: Option<u64>,
     /// Why the download failed, for people to read.
     pub problem: Option<String>,
-    /// All of them, also before they are here. There is one for each creature.
+    /// Is there a saved key that Google's voices can use?
+    pub has_google_key: bool,
+    /// All of them, also those that cannot speak yet. First one for each creature, then those of Google.
     pub voices: Vec<VoiceView>,
 }
 
@@ -139,8 +142,10 @@ pub struct VoiceView {
     pub name: String,
     /// Such as "British woman".
     pub about: String,
-    /// The creature that has it, unless the user chooses another one.
-    pub usual_for: Avatar,
+    /// If not, whatever it says is sent to Google.
+    pub is_local: bool,
+    /// The creature that has it, unless the user chooses another one. Only a local voice has one.
+    pub usual_for: Option<Avatar>,
 }
 
 /// The user wants to hear this voice.
@@ -648,7 +653,11 @@ pub enum Update {
         unspoken: Vec<String>,
     },
     /// The voice does not work, so the rest of this turn is only written (VOI-07).
-    VoiceFailed { agent: AgentId, turn: Seq },
+    VoiceFailed {
+        agent: AgentId,
+        turn: Seq,
+        why: String,
+    },
     /// The next words of the agent's thinking. Never shown as something it said (THK-03).
     Thought {
         agent: AgentId,

@@ -8,6 +8,10 @@ export type VoiceView = { voice: Voice, name: string,
  */
 about: string, 
 /**
- * The creature that has it, unless the user chooses another one.
+ * If not, whatever it says is sent to Google.
  */
-usual_for: Avatar, };
+is_local: boolean, 
+/**
+ * The creature that has it, unless the user chooses another one. Only a local voice has one.
+ */
+usual_for: Avatar | null, };

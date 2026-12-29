@@ -27,10 +27,72 @@ pub enum Voice {
     Michael,
     #[serde(rename = "kokoro/am_puck")]
     Puck,
+    // From here on they are Google's (VOI-02). Some have the same names as those above.
+    #[serde(rename = "gemini/Zephyr")]
+    GeminiZephyr,
+    #[serde(rename = "gemini/Puck")]
+    GeminiPuck,
+    #[serde(rename = "gemini/Charon")]
+    GeminiCharon,
+    #[serde(rename = "gemini/Kore")]
+    GeminiKore,
+    #[serde(rename = "gemini/Fenrir")]
+    GeminiFenrir,
+    #[serde(rename = "gemini/Leda")]
+    GeminiLeda,
+    #[serde(rename = "gemini/Orus")]
+    GeminiOrus,
+    #[serde(rename = "gemini/Aoede")]
+    GeminiAoede,
+    #[serde(rename = "gemini/Callirrhoe")]
+    GeminiCallirrhoe,
+    #[serde(rename = "gemini/Autonoe")]
+    GeminiAutonoe,
+    #[serde(rename = "gemini/Enceladus")]
+    GeminiEnceladus,
+    #[serde(rename = "gemini/Iapetus")]
+    GeminiIapetus,
+    #[serde(rename = "gemini/Umbriel")]
+    GeminiUmbriel,
+    #[serde(rename = "gemini/Algieba")]
+    GeminiAlgieba,
+    #[serde(rename = "gemini/Despina")]
+    GeminiDespina,
+    #[serde(rename = "gemini/Erinome")]
+    GeminiErinome,
+    #[serde(rename = "gemini/Algenib")]
+    GeminiAlgenib,
+    #[serde(rename = "gemini/Rasalgethi")]
+    GeminiRasalgethi,
+    #[serde(rename = "gemini/Laomedeia")]
+    GeminiLaomedeia,
+    #[serde(rename = "gemini/Achernar")]
+    GeminiAchernar,
+    #[serde(rename = "gemini/Alnilam")]
+    GeminiAlnilam,
+    #[serde(rename = "gemini/Schedar")]
+    GeminiSchedar,
+    #[serde(rename = "gemini/Gacrux")]
+    GeminiGacrux,
+    #[serde(rename = "gemini/Pulcherrima")]
+    GeminiPulcherrima,
+    #[serde(rename = "gemini/Achird")]
+    GeminiAchird,
+    #[serde(rename = "gemini/Zubenelgenubi")]
+    GeminiZubenelgenubi,
+    #[serde(rename = "gemini/Vindemiatrix")]
+    GeminiVindemiatrix,
+    #[serde(rename = "gemini/Sadachbia")]
+    GeminiSadachbia,
+    #[serde(rename = "gemini/Sadaltager")]
+    GeminiSadaltager,
+    #[serde(rename = "gemini/Sulafat")]
+    GeminiSulafat,
 }
 
 impl Voice {
-    pub const ALL: [Voice; 10] = [
+    /// Those that run on this computer.
+    pub const LOCAL: [Voice; 10] = [
         Voice::Heart,
         Voice::Bella,
         Voice::Nicole,
@@ -42,6 +104,52 @@ impl Voice {
         Voice::Michael,
         Voice::Puck,
     ];
+
+    /// Those of Google Gemini, in Google's order. Whatever they say is sent to Google.
+    pub const GEMINI: [Voice; 30] = [
+        Voice::GeminiZephyr,
+        Voice::GeminiPuck,
+        Voice::GeminiCharon,
+        Voice::GeminiKore,
+        Voice::GeminiFenrir,
+        Voice::GeminiLeda,
+        Voice::GeminiOrus,
+        Voice::GeminiAoede,
+        Voice::GeminiCallirrhoe,
+        Voice::GeminiAutonoe,
+        Voice::GeminiEnceladus,
+        Voice::GeminiIapetus,
+        Voice::GeminiUmbriel,
+        Voice::GeminiAlgieba,
+        Voice::GeminiDespina,
+        Voice::GeminiErinome,
+        Voice::GeminiAlgenib,
+        Voice::GeminiRasalgethi,
+        Voice::GeminiLaomedeia,
+        Voice::GeminiAchernar,
+        Voice::GeminiAlnilam,
+        Voice::GeminiSchedar,
+        Voice::GeminiGacrux,
+        Voice::GeminiPulcherrima,
+        Voice::GeminiAchird,
+        Voice::GeminiZubenelgenubi,
+        Voice::GeminiVindemiatrix,
+        Voice::GeminiSadachbia,
+        Voice::GeminiSadaltager,
+        Voice::GeminiSulafat,
+    ];
+
+    #[must_use]
+    pub fn is_local(self) -> bool {
+        Voice::LOCAL.contains(&self)
+    }
+
+    /// Without who makes it, so two voices can have the same name.
+    #[must_use]
+    pub fn name(self) -> String {
+        let name = format!("{self:?}");
+        name.strip_prefix("Gemini").unwrap_or(&name).to_owned()
+    }
 }
 
 /// How fast all voices speak (VOI-06).
@@ -103,7 +211,7 @@ mod tests {
     #[test]
     fn voi_01_every_creature_has_a_voice_of_its_own() {
         let voices: HashSet<Voice> = Avatar::ALL.map(Avatar::usual_voice).into();
-        assert_eq!(voices, HashSet::from(Voice::ALL));
+        assert_eq!(voices, HashSet::from(Voice::LOCAL)); // none of them sends anything anywhere (VOI-02)
         assert_eq!(voices.len(), 10);
     }
 
@@ -119,9 +227,16 @@ mod tests {
     /// These names are in the database, so they never change.
     #[test]
     fn voi_01_the_saved_name_says_who_makes_the_voice() {
-        for voice in Voice::ALL {
+        for voice in Voice::LOCAL {
             let name = serde_json::to_string(&voice).unwrap();
-            assert!(name.starts_with("\"kokoro/"), "{name}");
+            assert!(name.starts_with("\"kokoro/") && voice.is_local(), "{name}");
         }
+        for voice in Voice::GEMINI {
+            let name = serde_json::to_string(&voice).unwrap();
+            assert_eq!(name, format!("\"gemini/{}\"", voice.name()));
+            assert!(!voice.is_local());
+        }
+        assert_eq!(HashSet::from(Voice::GEMINI).len(), 30);
+        assert_eq!(Voice::Kore.name(), Voice::GeminiKore.name());
     }
 }

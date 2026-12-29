@@ -218,7 +218,7 @@ impl Provider {
 
     /// Each part is written so that it stays one part, whatever letters it has. The name of a model comes
     /// from the user, and must not be able to lead anywhere else.
-    fn url(&self, parts: &[&str]) -> Url {
+    pub(crate) fn url(&self, parts: &[&str]) -> Url {
         let mut url = self.address.clone();
         if let Ok(mut path) = url.path_segments_mut() {
             path.pop_if_empty().extend(parts);
@@ -246,7 +246,7 @@ impl Provider {
         Ok(headers)
     }
 
-    async fn send(&self, url: Url, body: &Value) -> Result<Response, ProviderError> {
+    pub(crate) async fn send(&self, url: Url, body: &Value) -> Result<Response, ProviderError> {
         let post = self.client.post(url).headers(self.headers()?).json(body);
         let response = post.send().await.map_err(|error| {
             // Being unable to connect in time is something else than a model that stays silent.
@@ -299,7 +299,7 @@ impl Provider {
     }
 
     /// Makes text from the provider safe to show: without the key, and not too long.
-    fn readable(&self, error: ProviderError) -> ProviderError {
+    pub(crate) fn readable(&self, error: ProviderError) -> ProviderError {
         let tidy = |text: String| -> String {
             let text = match &self.key {
                 Some(key) => key.hide_in(&text),

@@ -38,7 +38,7 @@ use hobha_orchestrator::{Clock, Connect, recover};
 use hobha_sandbox::Sandbox;
 use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
-use hobha_voice::LocalVoices;
+use hobha_voice::{CloudVoices, LocalVoices};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -84,6 +84,8 @@ pub struct Options {
     pub sandbox: Arc<dyn Sandbox>,
     /// They read aloud what agents say.
     pub voices: Arc<dyn LocalVoices>,
+    /// The same at Google, with the key of the user.
+    pub cloud_voices: Arc<dyn CloudVoices>,
     /// Where everything is heard.
     pub speakers: Arc<dyn Speakers>,
     /// Where the files go that agents write, with a folder for each conversation.

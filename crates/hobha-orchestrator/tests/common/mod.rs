@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hobha_domain::*;
-use hobha_llm::{ProviderError, ToolCall};
+use hobha_llm::{ProviderError, ToolCall, Usage};
 use hobha_orchestrator::{
     Chair, Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, Voices, create,
 };
 use hobha_store::{EventStore, NewAgent, NewSession, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use hobha_tools::{About, Granted, Mode, Output, Tool, ToolError, Toolbox};
-use hobha_voice::{Speech, VoiceProblem};
+use hobha_voice::{Speech, Spent, VoiceProblem};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot};
 use tokio::time::{Instant, sleep, timeout};
@@ -138,15 +138,20 @@ pub struct PretendVoices {
     /// How long it takes until a text has become sound.
     pub takes: Mutex<Duration>,
     pub said: Mutex<Vec<String>>,
+    /// Google's limit is reached, so only its voices fail.
+    pub limit: AtomicBool,
 }
+
+/// What each sentence of a pretended voice from Google costs.
+pub const SENTENCE: u64 = 3;
 
 #[async_trait]
 impl Voices for PretendVoices {
-    fn are_here(&self) -> bool {
-        !self.missing.load(Ordering::Relaxed)
+    fn can_speak(&self, voice: Voice) -> bool {
+        !voice.is_local() || !self.missing.load(Ordering::Relaxed)
     }
 
-    async fn speak(&self, text: &str, _: Voice) -> Result<Speech, VoiceProblem> {
+    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem> {
         self.said.lock().unwrap().push(text.into());
         let takes = *self.takes.lock().unwrap();
         sleep(takes).await;
@@ -154,13 +159,31 @@ impl Voices for PretendVoices {
             return Err(VoiceProblem {
                 message: "It is broken.",
                 details: "a test wanted it".into(),
+                try_again: true,
             });
         }
+        if !voice.is_local() && self.limit.load(Ordering::Relaxed) {
+            return Err(VoiceProblem {
+                message: "The limit is reached.",
+                details: "a test wanted it".into(),
+                try_again: false,
+            });
+        }
+        let spent = Spent {
+            model: "voice",
+            usage: Usage {
+                input_tokens: 1,
+                output_tokens: 2,
+                cost_micros: Some(SENTENCE),
+                ..Usage::default()
+            },
+        };
         let words = text.split_whitespace();
         let (unspoken, spoken): (Vec<&str>, Vec<&str>) = words.partition(|word| !word.is_ascii());
         Ok(Speech {
             sound: vec![0.1; spoken.len() * hobha_voice::RATE],
             unspoken: unspoken.into_iter().map(String::from).collect(),
+            spent: (!voice.is_local()).then_some(spent),
         })
     }
 }
@@ -355,6 +378,28 @@ impl Table {
         for (agent, tool, mode) in grants {
             new.agents[*agent].grants.insert((*tool).into(), *mode);
         }
+        Table::of(store, new, mocks, tools).await
+    }
+
+    /// Each agent has the voice with its number.
+    pub async fn with_voices(
+        settings: Settings,
+        mocks: Vec<MockProvider>,
+        voices: &[Voice],
+    ) -> Table {
+        let mut new = setup(1, mocks.len(), settings);
+        for (agent, voice) in new.agents.iter_mut().zip(voices) {
+            agent.voice = *voice;
+        }
+        Table::of(Arc::default(), new, mocks, Vec::new()).await
+    }
+
+    async fn of(
+        store: Arc<MemoryStore>,
+        new: NewSession,
+        mocks: Vec<MockProvider>,
+        tools: Vec<PretendTool>,
+    ) -> Table {
         create(&*store, &new).await.unwrap();
         let clock = Arc::new(TestClock::new());
         let heard = Arc::new(Heard::default());

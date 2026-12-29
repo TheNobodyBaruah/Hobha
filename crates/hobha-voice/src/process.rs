@@ -79,6 +79,7 @@ fn hear(helper: &mut Helper) -> Result<Speech, String> {
             .map(|four| f32::from_le_bytes(*four))
             .collect(),
         unspoken: told.unspoken,
+        spent: None,
     })
 }
 

@@ -16,7 +16,9 @@ use hobha_server::*;
 use hobha_store::{
     AppSettings, EventStore, Found, NewSession, PrivateTalk, Search, StoreError, ToolRow,
 };
-use hobha_testkit::{MemoryStore, MockProvider, MockReply, Notebook, PretendModel, PretendVoices};
+use hobha_testkit::{
+    MemoryStore, MockProvider, MockReply, Notebook, PretendCloud, PretendModel, PretendVoices,
+};
 use hobha_tools::{Ask, Download, GetPage, Kind, Reply, WebError};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
@@ -157,6 +159,7 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
         web: Arc::new(PretendWeb),
         sandbox: Arc::new(Container::with(&[])),
         voices: Arc::new(PretendVoices::default()),
+        cloud_voices: Arc::new(PretendCloud::default()),
         speakers: Arc::new(Silent),
         workspaces: env::temp_dir().join(format!("hobha-server-{}", process::id())),
         allowed_origins: vec![WINDOW.into()],

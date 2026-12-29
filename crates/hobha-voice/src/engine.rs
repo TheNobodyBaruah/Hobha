@@ -10,6 +10,7 @@ use loqui_g2p::{Dialect, G2p, OovFallback};
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::loudness::LOUDNESS;
 use crate::text::{best_cut, readable, sentences};
 use crate::{RATE, Speech, files};
 
@@ -23,12 +24,9 @@ const LONG: usize = 1000;
 /// How many numbers describe a voice for one length of a text.
 const STYLE: usize = 256;
 
-/// How loud every voice is in the end, in LUFS. Louder, the highest peaks would be cut.
-const LOUDNESS: f32 = -22.0;
-
 /// The silence that stays around a piece, in seconds. The model makes up to half a second.
 const BEFORE: f32 = 0.05;
-const AFTER_A_SENTENCE: f32 = 0.25;
+pub(crate) const AFTER_A_SENTENCE: f32 = 0.25;
 const AFTER_A_PART: f32 = 0.1;
 /// Everything softer than this counts as silence.
 const SILENCE: f32 = 0.01;
@@ -171,13 +169,14 @@ impl Engine {
             let after = if ends { AFTER_A_SENTENCE } else { AFTER_A_PART };
             sound.extend_from_slice(trimmed(&self.say(&numbers, voice, speed)?, after));
         }
-        let gain = gain(voice);
+        let gain = gain(voice)?;
         for one in &mut sound {
             *one *= gain;
         }
         Ok(Speech {
             sound,
             unspoken: readable.unspoken,
+            spent: None,
         })
     }
 
@@ -191,7 +190,11 @@ impl Engine {
         let style = match self.voices.get(&voice) {
             Some(open) => open,
             None => {
-                let read = read_voice(&self.home.join(files::name(voice)))?;
+                let read = read_voice(
+                    &self
+                        .home
+                        .join(files::name(voice).ok_or_else(|| files::not_here(voice))?),
+                )?;
                 self.voices.entry(voice).or_insert(read)
             }
         };
@@ -217,7 +220,7 @@ impl Engine {
 }
 
 /// Makes all voices equally loud (VOI-06). It is the same for every sentence, so a quiet sentence stays quiet.
-fn gain(voice: Voice) -> f32 {
+fn gain(voice: Voice) -> Result<f32, String> {
     // Measured over six texts of 35 to 55 seconds together, as ITU BS.1770 says (LUFS). Between the texts, a voice
     // differs by about 1, and the speed makes no difference.
     let measured: f32 = match voice {
@@ -231,8 +234,9 @@ fn gain(voice: Voice) -> f32 {
         Voice::Fenrir => -19.4,
         Voice::Michael => -24.2,
         Voice::Puck => -18.8,
+        _ => return Err(files::not_here(voice)),
     };
-    10_f32.powf((LOUDNESS - measured) / 20.0)
+    Ok(10_f32.powf((LOUDNESS - measured) / 20.0))
 }
 
 fn read_voice(file: &Path) -> Result<Vec<f32>, String> {
@@ -244,7 +248,7 @@ fn read_voice(file: &Path) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-fn trimmed(sound: &[f32], after: f32) -> &[f32] {
+pub(crate) fn trimmed(sound: &[f32], after: f32) -> &[f32] {
     let is_heard = |one: &f32| one.abs() >= SILENCE;
     let (Some(first), Some(last)) = (
         sound.iter().position(is_heard),

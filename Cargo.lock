@@ -2447,6 +2447,7 @@ name = "hobha-llm"
 version = "0.1.0"
 dependencies = [
  "async-stream",
+ "base64 0.23.1",
  "dotenvy",
  "futures",
  "reqwest",
@@ -2538,6 +2539,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "futures",
  "getrandom 0.4.4",
@@ -2623,7 +2625,9 @@ name = "hobha-voice"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "hobha-domain",
+ "hobha-llm",
  "hobha-onnx",
  "loqui-g2p",
  "ort",

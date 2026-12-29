@@ -12,6 +12,7 @@ mod reader;
 mod responses;
 mod service;
 mod sizes;
+mod speech;
 mod sse;
 mod thinking;
 
@@ -25,6 +26,7 @@ pub use key::ApiKey;
 pub use provider::{Provider, base_address};
 pub use service::Service;
 pub use sizes::Window;
+pub use speech::{GeminiSpeech, Recording, SPEECH_MODEL, SPEECH_RATE};
 pub use thinking::{ModelAbilities, Thinking, ThinkingSupport};
 
 /// A service that runs chat models.

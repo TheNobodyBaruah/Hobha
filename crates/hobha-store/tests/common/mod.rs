@@ -23,7 +23,7 @@ pub fn draft(speakers: usize) -> NewSession {
         model: "mock".into(),
         thinking: Thinking::Usual,
         reads_at_most: (n == 0).then_some(5_000),
-        voice: Voice::ALL[n],
+        voice: Voice::LOCAL[n],
         grants: Grants::new(),
     });
     NewSession {

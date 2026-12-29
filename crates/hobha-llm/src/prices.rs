@@ -116,7 +116,11 @@ mod tests {
                 for price in long.chain([entry.price]) {
                     let cached = price.cached.unwrap_or(price.input);
                     let stored = price.stored.unwrap_or(price.input);
-                    let in_order = 0.0 < cached && cached < price.input && price.input <= stored;
+                    // Only a voice reads nothing again, so it has no second price for that.
+                    let is_voice = entry.names == [crate::SPEECH_MODEL];
+                    assert_eq!(price.cached.is_none(), is_voice, "{:?}", entry.names);
+                    let is_less = cached < price.input || is_voice;
+                    let in_order = 0.0 < cached && is_less && price.input <= stored;
                     assert!(in_order && stored < price.output, "{:?}", entry.names);
                 }
             }
