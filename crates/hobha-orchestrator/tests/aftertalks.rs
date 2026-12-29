@@ -199,6 +199,39 @@ async fn aft_02_only_the_eliminated_agent_does_not_know_the_end() {
     assert_eq!(after.thread().await, ["User: So?", "Agent: Mock reply 1"]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn aft_02_the_agent_keeps_the_voice_it_had() {
+    let mut new = setup(1, 1, settings(true));
+    new.agents[0].voice = Voice::Emma; // not the one of its creature
+    let store = MemoryStore::default();
+    create(&store, &new).await.unwrap();
+    for payload in [
+        EventPayload::SessionStarted {},
+        EventPayload::SessionEnding {
+            reason: EndReason::UserStopped,
+        },
+        EventPayload::SessionEnded {},
+    ] {
+        let last = store.session(new.id).await.unwrap().last_seq;
+        let event = Event {
+            session: new.id,
+            seq: last.next(),
+            at: TestClock::START,
+            payload,
+        };
+        store.append(&[event]).await.unwrap();
+    }
+    let parent = Parent {
+        session: new.id,
+        agent: new.agents[0].id,
+    };
+    let ids = (SessionId(Uuid::new_v4()), AgentId(Uuid::new_v4()));
+    let made = create_aftertalk(&store, parent, ids, TestClock::START).await;
+    made.unwrap();
+    let after = store.setup(ids.0).await.unwrap();
+    assert_eq!(after.agents[0].voice, Voice::Emma);
+}
+
 /// AFT-04, and it also proves that Hobha asks a model only when the user has written something.
 #[tokio::test(start_paused = true)]
 async fn aft_04_nothing_is_added_to_the_conversation_and_no_other_agent_hears_it() {

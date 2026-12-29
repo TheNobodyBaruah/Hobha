@@ -13,6 +13,7 @@ mod session;
 mod settings;
 mod shot;
 mod status;
+mod voice;
 
 pub use avatar::Avatar;
 pub use event::{
@@ -33,3 +34,4 @@ pub use status::{
     Control, ControlRefused, Outcome, SessionKind, SessionStatus, UNFINISHED, after_restart,
     control,
 };
+pub use voice::Voice;

@@ -1,7 +1,7 @@
 //! What the user saves to use again: providers and agents.
 
 use async_trait::async_trait;
-use hobha_domain::{Avatar, Grants, Thinking};
+use hobha_domain::{Avatar, Grants, Thinking, Voice};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -67,6 +67,9 @@ pub struct SavedAgent {
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     #[serde(default)]
     pub reads_at_most: Option<u32>,
+    /// `None` for the usual voice of its creature.
+    #[serde(default)]
+    pub voice: Option<Voice>,
     /// What it may do with tools. One that is not in here has the mode that new agents begin with.
     #[serde(default)]
     pub grants: Grants,

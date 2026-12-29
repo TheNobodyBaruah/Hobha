@@ -184,6 +184,7 @@ async fn read_setup(rooms: &Rooms, request: NewSessionRequest) -> Result<NewSess
         model: agent.model,
         thinking: agent.thinking,
         reads_at_most: agent.reads_at_most,
+        voice: agent.voice.unwrap_or_else(|| agent.avatar.usual_voice()),
         grants: agent.grants,
     });
     Ok(NewSession {

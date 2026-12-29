@@ -2,12 +2,17 @@
 import type { Avatar } from "./Avatar";
 import type { GrantMode } from "./GrantMode";
 import type { Thinking } from "./Thinking";
+import type { Voice } from "./Voice";
 
 export type SavedAgentRequest = { name: string, avatar: Avatar, system_prompt: string, provider: string | null, model: string, thinking: Thinking, 
 /**
  * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
  */
 reads_at_most: number | null, 
+/**
+ * `None` for the usual voice of its creature.
+ */
+voice: Voice | null, 
 /**
  * What it may do with tools. One that is not in here has the usual mode.
  */

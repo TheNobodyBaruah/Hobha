@@ -11,7 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
-    AgentId, AgentState, Event, Grants, Seat, Seq, Session, SessionId, SessionStatus, Settings,
+    AgentId, AgentState, Avatar, Event, Grants, Seat, Seq, Session, SessionId, SessionStatus,
+    Settings,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -102,8 +103,8 @@ impl EventStore for PgStore {
             sqlx::query(
                 "INSERT INTO session_agents
                    (id, session_id, seat, role, name, avatar_id, system_prompt, provider_id, model,
-                    thinking, reads_at_most)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                    thinking, reads_at_most, voice_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
             .bind(agent.id.0)
             .bind(new.id.0)
@@ -116,6 +117,7 @@ impl EventStore for PgStore {
             .bind(&agent.model)
             .bind(to_text(&agent.thinking)?)
             .bind(agent.reads_at_most.map(to_int))
+            .bind(to_text(&agent.voice)?)
             .execute(&mut *tx)
             .await
             .map_err(no_provider)?;
@@ -263,7 +265,7 @@ impl EventStore for PgStore {
         let mut agents = Vec::new();
         let rows = sqlx::query(
             "SELECT id, role, name, avatar_id, system_prompt, provider_id, model, thinking,
-                    reads_at_most
+                    reads_at_most, voice_id
              FROM session_agents WHERE session_id = $1 ORDER BY seat",
         )
         .bind(id.0)
@@ -271,12 +273,16 @@ impl EventStore for PgStore {
         .await?;
         for agent in rows {
             let id: Uuid = agent.try_get("id")?;
+            let avatar: Avatar = from_text(agent.try_get("avatar_id")?)?;
             agents.push(NewAgent {
                 id: AgentId(id),
                 grants: grants.remove(&id).unwrap_or_default(),
                 role: from_text(agent.try_get("role")?)?,
                 name: agent.try_get("name")?,
-                avatar: from_text(agent.try_get("avatar_id")?)?,
+                avatar,
+                // Conversations from before Hobha had voices have none.
+                voice: maybe_from_text(agent.try_get("voice_id")?)?
+                    .unwrap_or_else(|| avatar.usual_voice()),
                 system_prompt: agent.try_get("system_prompt")?,
                 provider: agent.try_get("provider_id")?,
                 model: agent.try_get("model")?,
@@ -549,7 +555,7 @@ impl SavedItems for PgStore {
     async fn agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, name, avatar_id, system_prompt, provider_id, model, thinking,
-                    reads_at_most, grants
+                    reads_at_most, voice_id, grants
              FROM agents ORDER BY lower(name), id",
         )
         .fetch_all(&self.pool)
@@ -565,6 +571,7 @@ impl SavedItems for PgStore {
                 model: row.try_get("model")?,
                 thinking: from_text(row.try_get("thinking")?)?,
                 reads_at_most: to_number(row.try_get("reads_at_most")?),
+                voice: maybe_from_text(row.try_get("voice_id")?)?,
                 grants: serde_json::from_value(row.try_get("grants")?)?,
             });
         }
@@ -574,8 +581,8 @@ impl SavedItems for PgStore {
     async fn add_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO agents (id, name, avatar_id, system_prompt, provider_id, model, thinking,
-                                 reads_at_most, grants)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                                 reads_at_most, grants, voice_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(agent.id)
         .bind(&agent.name)
@@ -586,6 +593,7 @@ impl SavedItems for PgStore {
         .bind(to_text(&agent.thinking)?)
         .bind(agent.reads_at_most.map(to_int))
         .bind(serde_json::to_value(&agent.grants)?)
+        .bind(agent.voice.map(|voice| to_text(&voice)).transpose()?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -595,7 +603,8 @@ impl SavedItems for PgStore {
     async fn change_agent(&self, agent: &SavedAgent) -> Result<(), StoreError> {
         let result = sqlx::query(
             "UPDATE agents SET name = $2, avatar_id = $3, system_prompt = $4, provider_id = $5,
-               model = $6, thinking = $7, reads_at_most = $8, grants = $9, updated_at = now()
+               model = $6, thinking = $7, reads_at_most = $8, grants = $9, voice_id = $10,
+               updated_at = now()
              WHERE id = $1",
         )
         .bind(agent.id)
@@ -607,6 +616,7 @@ impl SavedItems for PgStore {
         .bind(to_text(&agent.thinking)?)
         .bind(agent.reads_at_most.map(to_int))
         .bind(serde_json::to_value(&agent.grants)?)
+        .bind(agent.voice.map(|voice| to_text(&voice)).transpose()?)
         .execute(&self.pool)
         .await
         .map_err(no_provider)?;
@@ -773,4 +783,10 @@ fn to_text<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
 
 fn from_text<T: DeserializeOwned>(text: String) -> Result<T, serde_json::Error> {
     serde_json::from_value(Value::String(text))
+}
+
+fn maybe_from_text<T: DeserializeOwned>(
+    text: Option<String>,
+) -> Result<Option<T>, serde_json::Error> {
+    text.map(from_text).transpose()
 }

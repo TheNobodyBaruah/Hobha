@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, Avatar, Event, EventPayload, Grants, Participant, ReplayError, Role, Seq, Session,
-    SessionId, SessionKind, SessionStatus, Settings, Thinking,
+    SessionId, SessionKind, SessionStatus, Settings, Thinking, Voice,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -275,6 +275,8 @@ pub struct NewAgent {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// How it sounds. It stays the same, also if the creature gets another usual voice one day.
+    pub voice: Voice,
     /// What it may do with tools at the start. A tool that is not in here is denied (TOOL-02).
     pub grants: Grants,
 }

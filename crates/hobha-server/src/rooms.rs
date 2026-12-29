@@ -326,6 +326,7 @@ mod tests {
                 model: "mock".into(),
                 thinking: hobha_domain::Thinking::Usual,
                 reads_at_most: None,
+                voice: avatar.usual_voice(),
                 grants: hobha_domain::Grants::new(),
             };
             let new = NewSession {

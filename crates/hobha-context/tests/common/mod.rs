@@ -56,6 +56,7 @@ impl Table {
             model: "mock".into(),
             thinking: Thinking::Usual,
             reads_at_most: None,
+            voice: avatar.usual_voice(),
             grants: Grants::new(),
         });
         let setup = NewSession {

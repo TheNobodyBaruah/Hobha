@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, GrantMode, Grants, Progress, Role, Seq,
-    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking,
+    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking, Voice,
 };
 use hobha_store::{
     HttpSettings, ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme,
@@ -132,6 +132,8 @@ pub struct NewAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// `None` for the usual voice of its creature.
+    pub voice: Option<Voice>,
     /// What it may do with tools. One that is not in here is denied (TOOL-02).
     #[serde(default)]
     pub grants: Grants,
@@ -197,6 +199,8 @@ pub struct SavedAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// `None` for the usual voice of its creature.
+    pub voice: Option<Voice>,
     /// What it may do with tools. One that is not in here has the usual mode.
     #[serde(default)]
     pub grants: Grants,
@@ -487,6 +491,7 @@ pub struct AgentView {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    pub voice: Voice,
     /// With every change made so far. A tool that is not in here is denied.
     pub grants: Grants,
     pub state: AgentState,
@@ -514,6 +519,7 @@ impl SessionView {
             model: agent.model,
             thinking: agent.thinking,
             reads_at_most: agent.reads_at_most,
+            voice: agent.voice,
             grants: agent.grants,
         });
         SessionView {
