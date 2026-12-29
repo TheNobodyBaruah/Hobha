@@ -17,6 +17,40 @@ Newest first. Each entry says what was decided and why.
 - **About half a second of silence between two speakers,** because the next voice could begin after 0.3 seconds, and that
   may sound rushed.
 
+**How it works**
+
+- **A prepared reply is only a request that began early** (`prepare.rs` in `hobha-orchestrator`). Nothing of it is saved,
+  shown or done before its turn, also not its thoughts. If it is not complete then, the turn goes on listening to it.
+- **It is used only if the request of its turn is exactly the same.** The request is made as always, and both are compared.
+  So nobody has to list what could change meanwhile, such as messages, picks, shots, grants, limits or thinking.
+- **To ask early, Hobha has to know what will be saved.** `Known` has the events of a conversation and what they add up to.
+  A copy of it takes in the message that is still being spoken, and the usual rules then say who is next, with which tools.
+- **The same comparison is made after each click and each warning about the time.** So a request that is of no use any more is
+  cancelled at once.
+- **What has to be found out before a turn is found out early, too:** how much a model reads, its tools, and the search in the
+  files. So also the first round is prepared.
+- **Not prepared:** the turn after an agent that uses a tool or fires, because nobody knows what comes of that, and a turn
+  before which a summary is needed. Also none during the scene of a shot.
+- **The first sentence becomes sound early,** but only after all sentences of the speaker, because the voices work on one
+  text at a time. After a change of the speed, this one sentence may still have the old one.
+- **Its cost is saved when it is used or thrown away,** and not before. Otherwise it could reach the limit for costs, and the
+  conversation would end before the reply that was already paid for. After a crash that cost is not known.
+- **Before its turn the model is asked only once.** Waiting and trying again (RUN-10) begin only with the turn.
+
+**Measured on the owner's Windows PC,** with the real voices and `qwen3.5:4b` without thinking, two or three agents, times from
+the event stream. The mark, written down before, was less than 1 second if the reply was ready in time.
+
+| | Before | Now |
+|---|---|---|
+| From the end of one sound to the beginning of the next speaker | 5.3 to 6.5 s | 0.16 to 0.22 s |
+| The same after a message of the user | not measured | 6.8 s |
+| From the end of the scene of a shot to the next speaker | not measured | 7.3 s |
+| Replies that were paid for in 6, 7 and 7 undisturbed turns | not measured | 6, 7 and 7 |
+
+- The sound itself has about 0.3 seconds of silence there, so what one hears is about half a second.
+- **In one of seven conversations there was one gap of 0.3 seconds inside the first speech.** The next model already wrote
+  then, and the voices are slower beside it (M7.0). It did not come again, also not at 1.5 times the speed.
+
 ## 2026-12-29: Agents speak in conversations, part 1 (M7.3)
 
 **What the owner decided**
