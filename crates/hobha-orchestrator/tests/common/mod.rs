@@ -199,6 +199,7 @@ pub fn setup(number: u128, agents: usize, settings: Settings) -> NewSession {
         model: "mock".into(),
         thinking: Thinking::Usual,
         reads_at_most: None,
+        voice: Avatar::ALL[n].usual_voice(),
         grants: Grants::new(),
     });
     NewSession {

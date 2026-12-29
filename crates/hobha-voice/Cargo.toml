@@ -6,5 +6,25 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+async-trait.workspace = true
+hobha-domain.workspace = true
+hobha-onnx.workspace = true
+loqui-g2p.workspace = true
+ort.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+# It starts itself as the process with the voices, so it needs a `main` of its own.
+[[test]]
+name = "runtime"
+harness = false
+
 [lints]
 workspace = true

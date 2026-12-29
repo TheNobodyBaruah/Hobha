@@ -25,6 +25,7 @@ import type { Reason } from './generated/Reason'
 import type { SavedAgent } from './generated/SavedAgent'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { SayRequest } from './generated/SayRequest'
+import type { SampleRequest } from './generated/SampleRequest'
 import type { SandboxView } from './generated/SandboxView'
 import type { SearchModelView } from './generated/SearchModelView'
 import type { SearchRequest } from './generated/SearchRequest'
@@ -37,6 +38,8 @@ import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
 import type { Update } from './generated/Update'
+import type { Voice } from './generated/Voice'
+import type { VoicesView } from './generated/VoicesView'
 import type { WebSearchRequest } from './generated/WebSearchRequest'
 import type { WebSearchView } from './generated/WebSearchView'
 
@@ -126,6 +129,14 @@ export class Api {
   searchModel = (): Promise<SearchModelView> => this.#ask('GET', '/api/search-model')
   /** Downloads it. Ask the user first. */
   getSearchModel = (): Promise<void> => this.#ask('POST', '/api/search-model')
+
+  /** All of them, and whether they are on this computer. */
+  voices = (): Promise<VoicesView> => this.#ask('GET', '/api/voices')
+  /** Downloads them. Ask the user first. */
+  getVoices = (): Promise<void> => this.#ask('POST', '/api/voices')
+  /** Says a few words with it. The answer comes when it begins. */
+  tryVoice = (voice: Voice): Promise<void> =>
+    this.#ask('POST', '/api/voices/sample', { voice } satisfies SampleRequest)
 
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)

@@ -87,7 +87,7 @@ jobs:
       # Without the examples, because Windows cannot replace the one that is running.
       - run: >-
           cargo run -p hobha-store --example with_postgres --locked --
-          cargo test -p hobha-app -p hobha-embed -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
+          cargo test -p hobha-app -p hobha-embed -p hobha-onnx -p hobha-voice -p hobha-store -p hobha-orchestrator -p hobha-server -p hobha-cli
           --lib --bins --tests --locked -- --include-ignored
 
   # With real containers, which only the Linux computers of GitHub can run.

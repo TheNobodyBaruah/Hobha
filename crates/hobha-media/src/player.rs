@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use hobha_domain::SessionId;
 
 use crate::device::UsualDevice;
-use crate::mixer::Mixer;
-use crate::{Loudness, Scene, Speakers, effects};
+use crate::mixer::{Mixer, Of};
+use crate::{Loudness, Scene, Speakers, effects, speech};
 
 /// How often the thread looks at the device while it is open.
 const LOOK: Duration = Duration::from_millis(100);
@@ -37,6 +37,8 @@ pub(crate) trait Opened: Send {
 enum Order {
     /// Calculate this scene, and see to it that it is heard.
     Play { ticket: u64, scene: Scene },
+    /// Begin with this voice as soon as it can be heard.
+    Say { ticket: u64, sound: Vec<f32> },
     /// Something has changed in the mixer.
     Look,
 }
@@ -87,13 +89,21 @@ impl Speakers for Player {
     fn play(&self, scene: Scene) {
         if *lock(&self.effects) {
             // Announced here, so that a Stop that comes next already finds it.
-            let ticket = lock(&self.mixer).announce(scene.session, Instant::now());
+            let ticket = lock(&self.mixer).announce(Of::Scene(scene.session), Instant::now());
             self.order(Order::Play { ticket, scene });
         }
     }
 
+    fn try_voice(&self, sound: Vec<f32>) {
+        let mut mixer = lock(&self.mixer);
+        mixer.silence(|of| of == Of::Sample);
+        let ticket = mixer.announce(Of::Sample, Instant::now());
+        drop(mixer);
+        self.order(Order::Say { ticket, sound });
+    }
+
     fn silence(&self, session: SessionId) {
-        lock(&self.mixer).silence(|of| of == session);
+        lock(&self.mixer).silence(|of| of == Of::Scene(session));
     }
 
     fn set(&self, loudness: Loudness) {
@@ -101,7 +111,7 @@ impl Speakers for Player {
         let mut mixer = lock(&self.mixer);
         mixer.set_volume(if loudness.muted { 0 } else { loudness.volume });
         if !loudness.effects {
-            mixer.silence(|_| true); // so far, there are no other sounds
+            mixer.silence(|of| matches!(of, Of::Scene(_)));
         }
         drop(mixer);
         self.order(Order::Look);
@@ -142,6 +152,14 @@ impl Thread {
                 Ok(Order::Play { ticket, scene }) => {
                     let frames = effects::scene(scene.shooter, scene.from, scene.to);
                     lock(&self.mixer).deliver(ticket, frames);
+                }
+                Ok(Order::Say { ticket, sound }) => {
+                    let frames = speech::in_the_middle(&sound);
+                    // First the device, because opening it takes a moment. The voice must not begin before it.
+                    if self.device.is_none() && lock(&self.mixer).can_be_heard() {
+                        self.open(Instant::now());
+                    }
+                    lock(&self.mixer).begin(ticket, frames, Instant::now());
                 }
                 Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -215,6 +233,8 @@ mod tests {
         lost: Arc<AtomicBool>,
         opened: Arc<AtomicUsize>,
         is_open: Arc<AtomicBool>,
+        /// It takes a moment to open it.
+        is_slow: Arc<AtomicBool>,
     }
 
     struct PretendOpened(Pretend);
@@ -223,6 +243,9 @@ mod tests {
         fn open(&mut self, _: Arc<Mutex<Mixer>>) -> Result<Box<dyn Opened>, String> {
             if self.missing.load(Ordering::SeqCst) {
                 return Err("there is none".into());
+            }
+            if self.is_slow.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(700));
             }
             self.lost.store(false, Ordering::SeqCst);
             self.is_open.store(true, Ordering::SeqCst);
@@ -347,6 +370,47 @@ mod tests {
         // Switching them off counts at once.
         player.set(loudness);
         assert_eq!(heard(&player), 0.0);
+    }
+
+    /// Half a second of a voice, on a device that needs longer than that to open.
+    #[test]
+    fn voi_02_a_voice_waits_until_the_device_is_open() {
+        let device = Pretend::default();
+        device.is_slow.store(true, Ordering::SeqCst);
+        let player = Player::on(Box::new(device.clone()));
+        player.try_voice(vec![0.5; crate::VOICE_RATE / 2]);
+        wait_for("it is heard", || heard(&player) > 0.4);
+        assert!(device.is_open.load(Ordering::SeqCst));
+        wait_for("it is over", || {
+            !lock(&player.mixer).is_busy(Instant::now())
+        });
+    }
+
+    #[test]
+    fn voi_13_a_voice_does_not_depend_on_the_effects() {
+        let player = Player::on(Box::new(Pretend::default()));
+        let loudness = Loudness {
+            volume: 100,
+            muted: false,
+            effects: false,
+        };
+        player.set(loudness);
+        player.try_voice(vec![0.5; crate::VOICE_RATE * 20]);
+        wait_for("it is heard", || heard(&player) > 0.4);
+        player.set(loudness);
+        player.silence(new_session());
+        assert!(heard(&player) > 0.4);
+        // The next one takes its place, so there are never two at once.
+        player.try_voice(vec![0.1; crate::VOICE_RATE * 20]);
+        wait_for("only the next one is heard", || {
+            let now = heard(&player);
+            now > 0.05 && now < 0.15
+        });
+        player.set(Loudness {
+            muted: true,
+            ..loudness
+        });
+        wait_for("mute counts for it too", || heard(&player) == 0.0);
     }
 
     #[test]

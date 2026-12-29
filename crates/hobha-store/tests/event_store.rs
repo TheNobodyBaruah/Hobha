@@ -756,6 +756,7 @@ fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
         model: "some/model".into(),
         thinking: Thinking::Low,
         reads_at_most: Some(9_000),
+        voice: Some(Voice::Emma),
         grants: Grants::from([("web_search".into(), GrantMode::Ask)]),
     }
 }
@@ -816,6 +817,7 @@ async fn prd_8_saved_agents_can_be_changed_and_deleted(store: Store) {
         model: "other".into(),
         thinking: Thinking::Usual,
         reads_at_most: None,
+        voice: None,
         grants: Grants::new(),
     };
     store.change_agent(&sam).await.unwrap();

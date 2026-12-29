@@ -41,6 +41,25 @@ async fn prd_8_migrations_run_twice_without_harm() {
     .await;
 }
 
+/// Everything that was saved before M7.2 has no voice.
+#[tokio::test]
+#[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
+async fn voi_01_agents_from_before_have_the_voice_of_their_creature() {
+    with_database(async |url| {
+        let store = PgStore::open(&url).await.unwrap();
+        let db = PgPool::connect(&url).await.unwrap();
+        let mut new = draft(3);
+        store.create(&new).await.unwrap();
+        assert_eq!(store.setup(new.id).await.unwrap(), new);
+        run(&db, "UPDATE session_agents SET voice_id = NULL".into()).await;
+        for agent in &mut new.agents {
+            agent.voice = agent.avatar.usual_voice();
+        }
+        assert_eq!(store.setup(new.id).await.unwrap(), new);
+    })
+    .await;
+}
+
 #[tokio::test]
 #[ignore = "needs HOBHA_DATABASE_URL, see compose.yaml"]
 async fn prd_8_events_cannot_be_changed_or_deleted_alone() {

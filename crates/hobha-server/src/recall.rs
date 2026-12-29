@@ -226,7 +226,7 @@ fn heard_before(before: &Before, told_the_rest: bool) -> Vec<Seq> {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use hobha_domain::{Avatar, Role, SessionKind, Settings, Thinking, Thought};
+    use hobha_domain::{Avatar, Role, SessionKind, Settings, Thinking, Thought, Voice};
     use hobha_ingest::Reader;
     use hobha_store::NewAgent;
     use hobha_testkit::{MemoryStore, PretendModel};
@@ -251,6 +251,7 @@ mod tests {
             model: "mock".into(),
             thinking: Thinking::Usual,
             reads_at_most: None,
+            voice: Voice::Heart,
             grants: hobha_domain::Grants::new(),
         };
         NewSession {

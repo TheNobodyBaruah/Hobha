@@ -157,6 +157,7 @@ fn read_agent(rooms: &Rooms, id: Uuid, request: SavedAgentRequest) -> Result<Sav
         model: model_name(&request.model),
         thinking: request.thinking,
         reads_at_most: request.reads_at_most.map(reading_limit),
+        voice: request.voice,
         grants: request.grants,
     })
 }

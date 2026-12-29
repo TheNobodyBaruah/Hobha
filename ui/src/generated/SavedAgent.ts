@@ -2,6 +2,7 @@
 import type { Avatar } from "./Avatar";
 import type { GrantMode } from "./GrantMode";
 import type { Thinking } from "./Thinking";
+import type { Voice } from "./Voice";
 
 /**
  * An agent to use in new conversations. Each conversation takes a copy (AGT-04).
@@ -11,6 +12,10 @@ export type SavedAgent = { id: string, name: string, avatar: Avatar, system_prom
  * How many tokens it reads in one turn (CTX-04). `None` for the usual number.
  */
 reads_at_most: number | null, 
+/**
+ * `None` for the usual voice of its creature.
+ */
+voice: Voice | null, 
 /**
  * What it may do with tools. One that is not in here has the mode that new agents begin with.
  */

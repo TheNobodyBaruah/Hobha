@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use hobha_domain::{
     AgentId, AgentState, Author, Avatar, EndReason, Event, GrantMode, Grants, Progress, Role, Seq,
-    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking,
+    Session, SessionId, SessionKind, SessionStatus, Settings, Thinking, Voice,
 };
 use hobha_store::{
     HttpSettings, ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme,
@@ -119,6 +119,37 @@ pub struct SearchModelView {
     pub problem: Option<String>,
 }
 
+/// The voices on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoicesView {
+    pub are_here: bool,
+    /// How many bytes the download has.
+    pub size: u64,
+    /// How many of them have come, while it is downloaded.
+    pub so_far: Option<u64>,
+    /// Why the download failed, for people to read.
+    pub problem: Option<String>,
+    /// All of them, also before they are here. There is one for each creature.
+    pub voices: Vec<VoiceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceView {
+    pub voice: Voice,
+    pub name: String,
+    /// Such as "British woman".
+    pub about: String,
+    /// The creature that has it, unless the user chooses another one.
+    pub usual_for: Avatar,
+}
+
+/// The user wants to hear this voice.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SampleRequest {
+    pub voice: Voice,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct NewAgentRequest {
@@ -132,6 +163,8 @@ pub struct NewAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// `None` for the usual voice of its creature.
+    pub voice: Option<Voice>,
     /// What it may do with tools. One that is not in here is denied (TOOL-02).
     #[serde(default)]
     pub grants: Grants,
@@ -197,6 +230,8 @@ pub struct SavedAgentRequest {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    /// `None` for the usual voice of its creature.
+    pub voice: Option<Voice>,
     /// What it may do with tools. One that is not in here has the usual mode.
     #[serde(default)]
     pub grants: Grants,
@@ -487,6 +522,7 @@ pub struct AgentView {
     pub thinking: Thinking,
     /// How many tokens it reads in one turn (CTX-04). `None` for the usual number.
     pub reads_at_most: Option<u32>,
+    pub voice: Voice,
     /// With every change made so far. A tool that is not in here is denied.
     pub grants: Grants,
     pub state: AgentState,
@@ -514,6 +550,7 @@ impl SessionView {
             model: agent.model,
             thinking: agent.thinking,
             reads_at_most: agent.reads_at_most,
+            voice: agent.voice,
             grants: agent.grants,
         });
         SessionView {

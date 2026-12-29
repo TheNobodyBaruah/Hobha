@@ -1,0 +1,34 @@
+[package]
+name = "hobha-onnx"
+description = "What all models that run on this computer need: the download, ONNX Runtime and a process of their own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+
+# ONNX Runtime runs the models. On Linux and macOS it becomes a part of Hobha. Microsoft's own files for these two
+# report to Microsoft how they are used, so never take those.
+[target.'cfg(not(windows))'.dependencies]
+ort = { workspace = true, features = ["download-binaries", "tls-rustls"] }
+
+# On Windows it is a file next to Hobha, from `scripts/get_onnxruntime.py`. As a part of Hobha it would need
+# other files that not every computer has, and without them Hobha would not even start.
+[target.'cfg(windows)'.dependencies]
+ort = { workspace = true, features = ["load-dynamic"] }
+
+# It starts itself as the helper, so it needs a `main` of its own.
+[[test]]
+name = "helper"
+harness = false
+
+[lints]
+workspace = true

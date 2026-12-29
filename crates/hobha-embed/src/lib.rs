@@ -5,7 +5,6 @@ mod process;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::thread::available_parallelism;
 
 use async_trait::async_trait;
 use fastembed::{
@@ -13,10 +12,10 @@ use fastembed::{
 };
 use hobha_context::{Embedder, ModelProblem, SearchModel};
 
-use ort::environment::EnvironmentBuilder;
-use process::Helper;
+use hobha_onnx::{DownloadError, load, usual_threads};
+use process::Remote;
 
-pub use files::{ModelFile, Source};
+pub use hobha_onnx::{ModelFile, Source};
 pub use process::{SEARCH_MODEL, answer};
 
 /// Longer texts are cut off by the model.
@@ -41,7 +40,7 @@ impl LocalModel {
             program,
             runtime,
             home,
-            source: Source::usual(),
+            source: files::usual(),
         }
     }
 
@@ -67,43 +66,26 @@ impl SearchModel for LocalModel {
     }
 
     async fn download(&self, so_far: &(dyn Fn(u64) + Send + Sync)) -> Result<(), ModelProblem> {
-        self.source.download(&self.home, so_far).await
+        let done = self.source.download(&self.home, so_far).await;
+        done.map_err(not_here)
     }
 
     fn open(&self) -> Result<Box<dyn Embedder>, ModelProblem> {
-        let helper = Helper::start(&self.program, &self.runtime, &self.home)?;
+        let helper = Remote::start(&self.program, &self.runtime, &self.home)?;
         Ok(Box::new(helper))
     }
 }
 
 /// Opens the model in this process, which can be done only once. The app uses [`LocalModel`].
 pub fn open_here(runtime: &Path, home: &Path) -> Result<Box<dyn Embedder>, ModelProblem> {
-    // Half of the processor stays free for everything else.
-    let threads = available_parallelism().map_or(1, |all| (all.get() / 2).clamp(1, 6));
-    Ok(Box::new(Open::read(runtime, home, threads)?))
-}
-
-#[cfg(not(windows))]
-fn load(_: &Path) -> Result<EnvironmentBuilder, ModelProblem> {
-    Ok(ort::init())
-}
-
-#[cfg(windows)]
-fn load(folder: &Path) -> Result<EnvironmentBuilder, ModelProblem> {
-    // Windows does not look for these in the folder of the file that needs them. Once they are loaded, it
-    // finds them. If one is missing here, the computer may have its own.
-    for needed in ["vcruntime140", "vcruntime140_1", "msvcp140", "msvcp140_1"] {
-        let _ = ort::util::preload_dylib(folder.join(needed).with_extension("dll"));
-    }
-    ort::init_from(folder.join("onnxruntime.dll")).map_err(broken)
+    Ok(Box::new(Open::read(runtime, home, usual_threads())?))
 }
 
 struct Open(TextEmbedding);
 
 impl Open {
     fn read(runtime: &Path, home: &Path, threads: usize) -> Result<Open, ModelProblem> {
-        // The one for Windows can tell Windows how it is used, unless it is told not to.
-        let runtime = load(runtime)?.with_telemetry(false).build();
+        let runtime = load(runtime).map_err(broken)?.build();
         let read = |name: &str| {
             fs::read(home.join(name)).map_err(|error| broken(format!("{name}: {error}")))
         };
@@ -146,4 +128,22 @@ fn broken(error: impl std::fmt::Display) -> ModelProblem {
         message: "The search model could not be used.",
         details: error.to_string(),
     }
+}
+
+fn not_here(error: DownloadError) -> ModelProblem {
+    let (message, details) = match error {
+        DownloadError::NotReached(why) => (
+            "The search model could not be downloaded. Is this computer online?",
+            why,
+        ),
+        DownloadError::NotSaved(why) => (
+            "The search model could not be saved. Is there enough space?",
+            why,
+        ),
+        DownloadError::NotTheSame(why) => (
+            "What was downloaded is not the search model that Hobha expects, so it was not used.",
+            why,
+        ),
+    };
+    ModelProblem { message, details }
 }

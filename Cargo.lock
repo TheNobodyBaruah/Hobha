@@ -1645,6 +1645,17 @@ dependencies = [
 
 [[package]]
 name = "fancy-regex"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "fancy-regex"
 version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
@@ -2332,6 +2343,7 @@ dependencies = [
  "hobha-store",
  "hobha-testkit",
  "hobha-tools",
+ "hobha-voice",
  "keyring",
  "reqwest",
  "serde",
@@ -2402,13 +2414,10 @@ dependencies = [
  "async-trait",
  "axum",
  "fastembed",
- "futures",
  "hobha-context",
- "ort",
- "reqwest",
+ "hobha-onnx",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
 ]
 
@@ -2475,6 +2484,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hobha-onnx"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "ort",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "hobha-orchestrator"
 version = "0.1.0"
 dependencies = [
@@ -2528,6 +2551,7 @@ dependencies = [
  "hobha-store",
  "hobha-testkit",
  "hobha-tools",
+ "hobha-voice",
  "reqwest",
  "serde",
  "serde_json",
@@ -2571,6 +2595,7 @@ dependencies = [
  "hobha-orchestrator",
  "hobha-sandbox",
  "hobha-store",
+ "hobha-voice",
  "serde_json",
  "sqlx",
  "tokio",
@@ -2595,6 +2620,18 @@ dependencies = [
 [[package]]
 name = "hobha-voice"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hobha-domain",
+ "hobha-onnx",
+ "loqui-g2p",
+ "ort",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "html5ever"
@@ -3248,6 +3285,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "libredox"
 version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3324,6 +3367,20 @@ dependencies = [
  "thiserror 2.0.24",
  "ttf-parser",
  "weezl",
+]
+
+[[package]]
+name = "loqui-g2p"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a3f233ea8cca8ed1d1b1cc56496cd1cf24ab242bd345f5c065d611e482a84ba"
+dependencies = [
+ "fancy-regex 0.14.0",
+ "libm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -6211,7 +6268,7 @@ dependencies = [
  "ahash",
  "bitcannon",
  "dary_heap",
- "fancy-regex",
+ "fancy-regex 0.19.2",
  "icu_normalizer",
  "icu_properties",
  "log",

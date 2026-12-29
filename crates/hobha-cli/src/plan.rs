@@ -119,6 +119,7 @@ impl Plan {
                 model: agent.model.clone(),
                 thinking: agent.thinking,
                 reads_at_most: None,
+                voice: avatar.usual_voice(),
                 grants: Grants::new(),
             }
         });

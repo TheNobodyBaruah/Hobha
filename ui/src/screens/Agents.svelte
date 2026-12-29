@@ -4,6 +4,7 @@
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
   import type { SavedAgentRequest } from '../generated/SavedAgentRequest'
+  import type { VoicesView } from '../generated/VoicesView'
   import type { ToolView } from '../generated/ToolView'
   import AgentFields from '../parts/AgentFields.svelte'
   import Creature from '../parts/Creature.svelte'
@@ -16,6 +17,7 @@
   let providers = $state<ProviderView[]>([])
   /** Dangerous ones are allowed anew in each conversation, so they are not offered here (TOOL-03). */
   let tools = $state<ToolView[]>([])
+  let voices = $state<VoicesView | null>(null)
   /** With an `id` it is a saved one that is being changed. */
   let form = $state<(SavedAgentRequest & { id?: string }) | null>(null)
   let problem = $state('')
@@ -40,6 +42,7 @@
       model: '',
       thinking: 'default',
       reads_at_most: null,
+      voice: null,
       grants: {},
     })
 
@@ -54,8 +57,9 @@
   }
 
   void attempt(async () => {
-    providers = await api.providers()
-    tools = (await api.tools()).filter((tool) => !tool.dangerous)
+    const all = await Promise.all([api.providers(), api.tools(), api.voices()])
+    ;[providers, , voices] = all
+    tools = all[1].filter((tool) => !tool.dangerous)
   }).then(() => (loaded = true))
 </script>
 
@@ -72,7 +76,7 @@
 
   {#if form}
     <form class="card" onsubmit={save}>
-      <AgentFields {api} bind:agent={form} {providers} />
+      <AgentFields {api} bind:agent={form} {providers} {voices} />
       {#if tools.length > 0}
         <ToolGrid
           rows={[{ id: 'this', name: form.name.trim() || 'This agent', grants: form.grants }]}

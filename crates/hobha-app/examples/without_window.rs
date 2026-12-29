@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{env, io};
 
-use hobha_app::{App, Database, DocumentTools, Setup, Silent, was_helper};
+use hobha_app::{App, Database, Helpers, Setup, Silent, was_helper};
 use hobha_testkit::Notebook;
 
 #[tokio::main]
@@ -24,10 +24,11 @@ async fn main() {
         // Forgotten at the end, so each start needs a new folder. The computer's own keychain stays as it is.
         secrets: Arc::new(Notebook::default()),
         allowed_origins: vec!["http://localhost:5173".into()],
-        documents: DocumentTools {
+        helpers: Helpers {
             program: env::current_exe().unwrap(),
             runtime: folder("HOBHA_ONNXRUNTIME_DIR"),
-            model: home.join("search-model"),
+            search_model: home.join("search-model"),
+            voices: home.join("voices"),
         },
         workspaces: home.join("workspaces"),
         speakers: Arc::new(Silent),

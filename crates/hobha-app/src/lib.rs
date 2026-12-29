@@ -17,6 +17,7 @@ use hobha_sandbox::Container;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use hobha_tools::Web;
+use hobha_voice::{Kokoro, VOICES};
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -49,26 +50,28 @@ pub struct Setup {
     /// Where the database's password and the providers' keys are kept (SEC-01).
     pub secrets: Arc<dyn Secrets>,
     pub allowed_origins: Vec<String>,
-    pub documents: DocumentTools,
+    pub helpers: Helpers,
     /// Where the files go that agents write.
     pub workspaces: PathBuf,
     pub speakers: Arc<dyn Speakers>,
 }
 
-/// What reading and searching documents needs.
-pub struct DocumentTools {
-    /// Hobha's own program. It is started a second time as a helper, see [`was_helper`].
+/// What works in processes of its own, see [`was_helper`]: reading files, the search model and the voices.
+pub struct Helpers {
+    /// Hobha's own program. It is started again as a helper.
     pub program: PathBuf,
     /// The folder with ONNX Runtime, on Windows. On the other systems it is a part of Hobha.
     pub runtime: PathBuf,
     /// Where the search model goes when the user downloads it.
-    pub model: PathBuf,
+    pub search_model: PathBuf,
+    /// The same for the voices.
+    pub voices: PathBuf,
 }
 
 /// If this program was started as a helper, does that work and says `true`. Then it has to end.
 ///
-/// A broken file can crash whoever reads it, and the search model does not give its memory back. So both have a
-/// process of their own.
+/// A broken file can crash whoever reads it, and models do not give their memory back. So each of them has a process
+/// of its own.
 #[must_use]
 pub fn was_helper() -> bool {
     let mut given = env::args_os().skip(1);
@@ -81,6 +84,8 @@ pub fn was_helper() -> bool {
         let _ = hobha_ingest::answer(kind.to_str());
     } else if work == SEARCH_MODEL {
         let _ = hobha_embed::answer(given);
+    } else if work == VOICES {
+        let _ = hobha_voice::answer(given);
     } else {
         return false;
     }
@@ -257,7 +262,7 @@ impl App {
                 return Err(Failure::Store(error));
             }
         };
-        let tools = &self.setup.documents;
+        let helpers = &self.setup.helpers;
         let options = Options {
             store: store.clone(),
             clock: Arc::new(SystemClock),
@@ -269,11 +274,16 @@ impl App {
             saved: store.clone(),
             added: store.clone(),
             documents: store.clone(),
-            reader: Arc::new(Reader::new(tools.program.clone())),
+            reader: Arc::new(Reader::new(helpers.program.clone())),
             model: Arc::new(LocalModel::new(
-                tools.program.clone(),
-                tools.runtime.clone(),
-                tools.model.clone(),
+                helpers.program.clone(),
+                helpers.runtime.clone(),
+                helpers.search_model.clone(),
+            )),
+            voices: Arc::new(Kokoro::new(
+                helpers.program.clone(),
+                helpers.runtime.clone(),
+                helpers.voices.clone(),
             )),
             secrets: self.setup.secrets.clone(),
             web: Arc::new(Web::new().expect("the parts for secure connections are built in")),

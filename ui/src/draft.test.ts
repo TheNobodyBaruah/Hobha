@@ -32,11 +32,12 @@ test('conv-02 a template never replaces terms that the user wrote', () => {
 
 test('agt-03 ten agents have ten avatars, also when saved agents share one', () => {
   const draft = newDraft()
-  const saved = { name: 'Sam', avatar: 'dewdrop', system_prompt: '', provider: null, model: '', thinking: 'high', reads_at_most: 9000, grants: { read_document: 'ask' } } as const
+  const saved = { name: 'Sam', avatar: 'dewdrop', system_prompt: '', provider: null, model: '', thinking: 'high', reads_at_most: 9000, voice: 'kokoro/af_kore', grants: { read_document: 'ask' } } as const
   while (draft.agents.length < 10) addAgent(draft, saved)
   expect(new Set(draft.agents.map((agent) => agent.avatar))).toEqual(new Set(AVATARS))
   expect(draft.agents.at(-1)!.thinking, 'a saved agent keeps its setting').toBe('high')
   expect(draft.agents.at(-1)!.reads_at_most).toBe(9000)
+  expect(draft.agents.map((agent) => agent.voice).slice(1, 3), 'VOI-01: only a chosen voice is kept').toEqual([null, 'kokoro/af_kore'])
   draft.agents.at(-1)!.grants['read_document'] = 'deny'
   expect(saved.grants, 'a change here does not change the saved agent').toEqual({ read_document: 'ask' })
 })
