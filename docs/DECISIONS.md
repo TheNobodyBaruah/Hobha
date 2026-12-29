@@ -39,6 +39,8 @@ Newest first. Each entry says what was decided and why.
   too, the rest of the turn is text, and the next turn tries again.
 - **Tools and shots of an agent wait for its words.** Whether they are allowed is looked at after the words, because the user
   can forbid a tool meanwhile.
+- **`hobha-orchestrator` now needs `hobha-voice`,** for the pieces and the form of a spoken sentence. It does not know the
+  model of the voices: the server gives it something that can speak, and the tests give it pretended voices.
 - **Thoughts and costs are saved when the model has finished,** before its voice has. After a crash nobody would know them.
 - **Data that a service wants back** (THK-04) is saved only with a whole reply. A service refuses it with a part.
 - **`MessageCommitted` has a new field `spoken_ms`,** so that a replay shows a long speech as speaking, and not as
@@ -49,6 +51,9 @@ Newest first. Each entry says what was decided and why.
 - **One place for all conversations** says who may speak. A running conversation keeps it until it pauses or ends, and a
   private talk only for one answer. Whoever does not get it writes that turn.
 - **A voice cannot be tried in Settings while a conversation speaks.** A sample that plays ends when an agent begins.
+
+- **The speed is saved with the choices for the whole app,** and the two switches with the settings of each conversation.
+  Both places can take new values, so the database needed no migration.
 
 **How loud**
 
