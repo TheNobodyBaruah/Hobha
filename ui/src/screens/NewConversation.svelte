@@ -243,6 +243,19 @@
   </section>
 
   <section class="card">
+    <fieldset>
+      <legend>Voices</legend>
+      <label><input type="checkbox" bind:checked={draft.voices} /> Agents speak aloud. You can change this at any time.</label>
+      {#if draft.voices && voices && !voices.are_here}
+        <div class="note row" role="status">
+          <span>The voices are not on this computer yet, so the agents will only write. Download them in Settings.</span>
+          <button class="push" type="button" onclick={onsettings}>Open Settings</button>
+        </div>
+      {/if}
+    </fieldset>
+  </section>
+
+  <section class="card">
     <LimitFields bind:limits={draft} />
   </section>
 

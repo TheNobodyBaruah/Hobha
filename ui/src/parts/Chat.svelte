@@ -17,6 +17,7 @@
   import type { Source } from '../generated/Source'
   import type { Talk } from '../talk.svelte'
   import { callState, toolName, type Call } from '../tools'
+  import { aside } from '../words'
   import Creature from './Creature.svelte'
   import Question from './Question.svelte'
 
@@ -84,7 +85,7 @@
   }
 </script>
 
-{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; state?: string })}
+{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; aside?: string; state?: string })}
   {const agent = $derived(agentOf(author))}
   <!-- Its avatar is a button that does the same, for the keyboard. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -106,6 +107,7 @@
           {/each}
         </ul>
       {/if}
+      {#if more.aside}<span class="soft">{more.aside}</span>{/if}
       {#if more.cutOff}<span class="soft">cut off</span>{/if}
       {#if more.state}<span class="soft">{more.state}</span>{/if}
     </div>
@@ -158,6 +160,7 @@
       {#if talk.turn}
         {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
         {@render message({ agent }, missed ? `… ${text}` : text, {
+          aside: aside(talk.turn),
           state: trouble || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
         })}
       {/if}

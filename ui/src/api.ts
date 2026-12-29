@@ -34,6 +34,7 @@ import type { ServerWay } from './generated/ServerWay'
 import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { ShotRequest } from './generated/ShotRequest'
+import type { SkipRequest } from './generated/SkipRequest'
 import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
@@ -167,6 +168,9 @@ export class Api {
   /** ELM-14. */
   fire = (id: string, shot: ShotRequest): Promise<void> => this.#ask('POST', `/api/sessions/${id}/shot`, shot)
   takeBack = (id: string): Promise<void> => this.#ask('DELETE', `/api/sessions/${id}/shot`)
+  /** The rest of this turn is not spoken (VOI-06). */
+  skip = (id: string, turn: number): Promise<void> =>
+    this.#ask('POST', `/api/sessions/${id}/skip`, { turn } satisfies SkipRequest)
   change = (id: string, setting: Setting): Promise<void> =>
     this.#ask('PATCH', `/api/sessions/${id}/settings`, setting)
 

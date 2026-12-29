@@ -16,12 +16,12 @@ import type { Source } from './generated/Source'
 import type { Update } from './generated/Update'
 import type { WhyNoTools } from './generated/WhyNoTools'
 import { Replay } from './replay.svelte'
-import { type Mood, moodAt } from './stage/moods'
+import { type Mood, moodAt, type Voice } from './stage/moods'
 import { BEATS, SCENE, type Shot } from './stage/scene'
 import type { Kept } from './stage/view'
 import { advance, happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { grantChanged, inputWords, withoutTools, type Call } from './tools'
-import { ENDINGS, addressed, amount, authorName, settingChanged, type ThoughtKind } from './words'
+import { ENDINGS, addressed, amount, aside, authorName, settingChanged, type ThoughtKind } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
@@ -32,6 +32,8 @@ export interface Line {
   cutOff: boolean
   /** The places in files that it names (CTX-05). */
   sources: Source[]
+  /** What the voice could not say (VOI-07, VOI-12). It is not saved, so it is there only for what was heard just now. */
+  aside?: string
   /** What can be opened below a small line, such as a summary (CTX-03). */
   more: string
   /** For a small line about a tool that an agent uses. `text` is then what the agent said on the way. */
@@ -74,6 +76,12 @@ export interface Turn {
   rateLimit: boolean
   /** The tool that it uses, or waits for, right now. */
   tool: string | null
+  /** The sentence that is heard now. `null` if this turn is only written (VOI-08). */
+  voice: Voice | null
+  /** Words that the voice cannot say (VOI-12). */
+  unspoken: string[]
+  /** The voice does not work (VOI-07). */
+  voiceFailed: boolean
 }
 
 /** What stands in the speech bubble, and whose it is. */
@@ -225,6 +233,11 @@ export class Talk {
     return agent.state !== 'active' && agent.id !== this.scene?.shooter && agent.id !== this.scene?.target
   }
 
+  /** Somebody is speaking aloud, and the rest can be skipped (VOI-06). */
+  get isHeard(): boolean {
+    return !this.replay && !!this.turn?.voice
+  }
+
   /** How long it has been running, in milliseconds. */
   elapsed(now: number): number {
     if (!this.session) return 0
@@ -333,6 +346,12 @@ export class Talk {
     const back = await this.#attempt(() => this.#api.takeBack(this.id))
     if (back) this.aimed = null
     return back
+  }
+
+  /** VOI-06. If the turn is over already, nothing happens. */
+  async skip(): Promise<boolean> {
+    const turn = this.turn?.seq
+    return turn !== undefined && this.#attempt(() => this.#api.skip(this.id, turn))
   }
 
   change = (setting: Setting): Promise<boolean> => this.#attempt(() => this.#api.change(this.id, setting))
@@ -538,12 +557,27 @@ export class Talk {
         if (turn?.seq !== update.turn) return
         turn.text += update.text
         turn.trouble = ''
+        turn.voice = null
+        return
+      case 'sentence':
+        if (turn?.seq !== update.turn) return
+        turn.text += update.text
+        turn.trouble = ''
+        turn.voice = { loudness: update.loudness, since: performance.now() }
+        for (const word of update.unspoken) if (!turn.unspoken.includes(word)) turn.unspoken.push(word)
+        return
+      case 'voice_failed':
+        if (turn?.seq !== update.turn) return
+        turn.voice = null
+        turn.voiceFailed = true
         return
       case 'retrying':
         if (turn?.seq !== update.turn) return
         turn.text = ''
         turn.thought = ''
         turn.missed = false
+        turn.voice = null
+        turn.unspoken = []
         turn.rateLimit = update.rate_limit
         turn.trouble = update.rate_limit
           ? `waiting for the rate limit. It goes on in ${update.seconds} seconds.`
@@ -588,6 +622,9 @@ export class Talk {
           trouble: '',
           rateLimit: false,
           tool: null,
+          voice: null,
+          unspoken: [],
+          voiceFailed: false,
         }
         return
       case 'ThoughtRecorded': {
@@ -599,6 +636,7 @@ export class Talk {
       }
       case 'MessageCommitted': {
         const { author, text, to, cut_off, sources } = event.payload
+        const left = author !== 'user' && this.turn ? aside(this.turn) : ''
         if (author === 'user') this.#saidAlready(text)
         else {
           this.stuck = false
@@ -606,7 +644,7 @@ export class Talk {
           this.#endTurn()
           this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
         }
-        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, more: '', call: null })
+        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, aside: left, more: '', call: null })
         return
       }
       case 'ToolCallRequested': {
@@ -614,7 +652,7 @@ export class Talk {
         const call: Call = { agent, tool, input: inputWords(input), is: 'running', by: null, output: '' }
         this.lines.push({ seq: event.seq, author: null, text: said, to: null, cutOff: false, sources: [], more: '', call })
         // What it says next is another text, and `said` stays above.
-        if (this.turn) Object.assign(this.turn, { text: '', missed: false, trouble: '', tool })
+        if (this.turn) Object.assign(this.turn, { text: '', missed: false, trouble: '', tool, voice: null })
         return
       }
       case 'ToolApprovalAsked': {
@@ -724,7 +762,7 @@ export class Talk {
         return
       case 'SettingChanged':
         if (event.payload.name === 'time_limit') this.#announcedEnd = null
-        note(settingChanged(event.payload))
+        note(settingChanged(event.payload, (agent) => this.name({ agent })))
         return
       case 'UsageRecorded': {
         const { agent, input_tokens, output_tokens, cost_micros } = event.payload

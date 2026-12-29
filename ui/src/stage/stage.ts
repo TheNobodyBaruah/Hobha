@@ -24,7 +24,7 @@ import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
 import { loadSketch, sketch } from './pictures'
-import type { Moment, Mood } from './moods'
+import { loudAt, type Moment, type Mood, type Voice } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
 import { type Finish, FINISHES } from './quality'
@@ -48,6 +48,8 @@ export interface Scenery {
   speaker: string | null
   /** How much has been said in this turn. When it grows, the mouth moves. */
   said: number
+  /** The sentence that the speaker says aloud now, or `null` if there are only written words (VOI-03). */
+  voice: Voice | null
   /** The scene of a shot (ELM-07). It goes on by itself, also when the conversation stands still. */
   scene: Shot | null
   /** The conversation goes on. If not, everyone sits still, and nothing has to be drawn. */
@@ -95,7 +97,7 @@ export class Stage {
   /** The soft light on whoever speaks. */
   private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
   private bubble: HTMLElement | null = null
-  private scenery: Scenery = { moods: {}, speaker: null, said: 0, scene: null, runs: false }
+  private scenery: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, runs: false }
   /** The user only listens, and is here just for the scene of their own shot (ELM-14). */
   private visits = false
   /** What flies in the scene that is shown now, and who is in it. */
@@ -308,7 +310,7 @@ export class Stage {
 
   /** Everyone does a little more of what they are doing. */
   private act(now: number, seconds: number): void {
-    const { moods, speaker, runs } = this.scenery
+    const { moods, speaker, voice, runs } = this.scenery
     const calm = this.options.calm()
     // With less movement, faces and the words of the page tell what happens.
     const scene = calm ? null : this.scenery.scene
@@ -326,6 +328,7 @@ export class Stage {
         time: acts ? time : runs ? now / 1000 : 0,
         mood: role.mood,
         talking: talking && id === speaker,
+        loud: voice && id === speaker ? loudAt(voice, now) : undefined,
         moves: (runs || acts) && !calm,
         empty: id === 'user',
         blinks: runs,

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { EYES, MOUTHS } from './faces'
-import { face, MOODS, moodOf, pose, type Moment, type Mood } from './moods'
+import { face, loudAt, MOODS, moodOf, pose, type Moment, type Mood } from './moods'
 
 const at = (mood: Mood, time: number, more: Partial<Moment> = {}): Moment => ({
   mood,
@@ -66,4 +66,10 @@ test('ui-07 nobody moves if the user wants less movement, but faces still change
   }
   const mouths = seconds.map((time) => face(at('speaking', time, { talking: true, moves: false }), 0).mouth)
   expect(new Set(mouths).size).toBe(3)
+})
+
+test('voi-03 the mouth follows the voice, and is closed when nothing is heard', () => {
+  const voice = { loudness: [0, 30, 90, 8], since: 1000 }
+  const mouth = (now: number) => face(at('speaking', 1, { talking: true, loud: loudAt(voice, now) }), 0).mouth
+  expect([1000, 1050, 1149, 1150, 1200, 9000, 900].map(mouth)).toEqual(['closed', 'half', 'open', 'closed', 'closed', 'closed', 'closed'])
 })

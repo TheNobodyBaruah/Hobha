@@ -22,6 +22,7 @@ export class Choices {
     volume: 80,
     muted: false,
     sound_effects: true,
+    voice_speed: '1',
   })
   /** The 3D room could not be opened. This is not saved, because it may work the next time. */
   broken = $state(false)

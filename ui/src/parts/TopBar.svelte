@@ -127,8 +127,14 @@
           {cost}
         </span>
       </span>
-      <!-- Whatever is opened from the library or as an after-talk has no sound yet. -->
-      {#if !onback && !talk.replay}<Volume {choices} />{/if}
+      <!-- What is opened from the library to be read has no sound, and neither has a replay yet. -->
+      {#if (!onback || talk.partner) && !talk.replay}
+        {#if session.settings.voices && !talk.over}
+          <!-- Always there, so that nothing beside it moves with every turn (VOI-06). -->
+          <button disabled={!talk.isHeard} onclick={() => talk.skip()}>Skip this speech</button>
+        {/if}
+        <Volume {choices} />
+      {/if}
       <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
       <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
       {#if session.files_written > 0}
@@ -140,7 +146,7 @@
       {/if}
       {#if talk.partner}
         {#if session.status !== 'draft'}<button disabled={saved.busy} onclick={save}>Export</button>{/if}
-        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Model, thinking and tools…</button>
+        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Model, voice and tools…</button>
         <!-- It only cuts off the answer, so there is nothing to ask before (AFT-05). -->
         {#if talk.answers}<button class="main" disabled={talk.stopping} onclick={() => talk.stop()}>Stop</button>{/if}
       {:else if onback}

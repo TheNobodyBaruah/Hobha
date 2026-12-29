@@ -13,6 +13,8 @@
   import type { Reason } from '../generated/Reason'
   import CommandsCard from '../parts/CommandsCard.svelte'
   import VoicesCard from '../parts/VoicesCard.svelte'
+  import VoiceSpeed from '../parts/VoiceSpeed.svelte'
+  import Volume from '../parts/Volume.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
   interface Props {
@@ -316,6 +318,8 @@
 
   <section class="card">
     <h2>Sound</h2>
+    <div class="row"><Volume {choices} /></div>
+    <VoiceSpeed {choices} />
     <label>
       <input
         type="checkbox"
@@ -324,7 +328,7 @@
       />
       Sound effects, when somebody fires
     </label>
-    <p class="soft">Volume and “Mute” are at the top of a conversation while it runs. Replays have no sound yet.</p>
+    <p class="soft">Volume and “Mute” are also at the top of a conversation. Replays have no sound yet.</p>
     {#if choices.forgetful}
       <p class="problem" role="alert">Your choice counts now, but Hobha could not save it.</p>
     {/if}

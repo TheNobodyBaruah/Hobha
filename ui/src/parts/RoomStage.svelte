@@ -69,6 +69,8 @@
       moods: Object.fromEntries(agents.map((agent) => [agent.id, talk.mood(agent)])),
       speaker: talk.spoken?.agent ?? null,
       said: talk.spoken?.text.length ?? 0,
+      // The bubble can still show the last words of somebody else.
+      voice: talk.turn?.agent === talk.spoken?.agent ? (talk.turn?.voice ?? null) : null,
       scene: talk.scene,
       runs: talk.moves,
     }),
