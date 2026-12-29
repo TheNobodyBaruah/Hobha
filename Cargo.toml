@@ -26,6 +26,7 @@ hobha-server = { path = "crates/hobha-server" }
 hobha-store = { path = "crates/hobha-store" }
 hobha-testkit = { path = "crates/hobha-testkit" }
 hobha-tools = { path = "crates/hobha-tools" }
+hobha-voice = { path = "crates/hobha-voice" }
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 async-stream = "0.3.6"
@@ -49,6 +50,9 @@ flate2 = "1"
 futures = "0.3.34"
 getrandom = "0.4.4"
 keyring = "4.2.0"
+# Turns English words into sounds. It is young, so this is exactly the version that was tried. Only
+# `crates/hobha-voice/src/engine.rs` knows it.
+loqui-g2p = "=0.4.0"
 # The same version as in pdf-extract. Only tests use it, to write PDF files.
 lopdf = { version = "0.42", default-features = false }
 # The version that fastembed needs.
@@ -85,6 +89,14 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 # Its tests count the tokens of hundreds of long prompts.
 [profile.dev.package.hobha-context]
+opt-level = 2
+
+# Their tests turn text into sounds, which takes ten times as long without this.
+[profile.dev.package.loqui-g2p]
+opt-level = 2
+[profile.dev.package.fancy-regex]
+opt-level = 2
+[profile.dev.package.serde_json]
 opt-level = 2
 
 [workspace.lints.rust]
