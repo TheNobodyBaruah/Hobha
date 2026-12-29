@@ -432,13 +432,12 @@ async fn voi_06_skip_shows_the_rest_at_once_and_it_counts_as_said() {
     let table = table(aloud(2), 2).await;
     pass(seconds(3)).await;
     let turn = turn_of(&table).await;
-    let (seen, _) = tokio::join!(watch(&table, 2), async {
+    let (seen, _) = tokio::join!(watch(&table, 1), async {
         table.talk.skip(turn).await.unwrap();
     });
     assert_eq!(seen[0], (0, format!("text: {TWO}{THREE}")));
     assert_eq!(seen[1], (0, format!("Sam: {}", all_three())));
     // It comes too late for its own turn, and must not skip the next one, which has begun.
-    pass(seconds(1)).await;
     assert_ne!(turn_of(&table).await, turn);
     table.talk.skip(turn).await.unwrap();
     pass(seconds(1)).await;
