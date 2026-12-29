@@ -20,6 +20,7 @@ mod saved;
 mod sound;
 mod stream;
 mod tools;
+mod voices;
 mod web;
 mod wire;
 mod workspaces;
@@ -37,6 +38,7 @@ use hobha_orchestrator::{Clock, Connect, recover};
 use hobha_sandbox::Sandbox;
 use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
+use hobha_voice::LocalVoices;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -51,10 +53,10 @@ pub use wire::{
     ConfirmRequest, DocumentView, FoundMessage, FoundPiece, GrantRequest, HttpToolRequest,
     HttpToolView, Knows, LibraryEntry, LibraryPage, LinkRequest, McpServerRequest, McpServerView,
     McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest,
-    NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SandboxState,
-    SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest, SearchView,
-    SessionView, ShotRequest, ThinkingSupport, ThinkingView, ToolSource, ToolView, Update,
-    WebSearchRequest, WebSearchView,
+    NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SampleRequest,
+    SandboxState, SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest,
+    SearchView, SessionView, ShotRequest, ThinkingSupport, ThinkingView, ToolSource, ToolView,
+    Update, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;
@@ -80,6 +82,8 @@ pub struct Options {
     pub web: Arc<dyn GetPage>,
     /// Runs the commands of agents (TOOL-06).
     pub sandbox: Arc<dyn Sandbox>,
+    /// They read aloud what agents say.
+    pub voices: Arc<dyn LocalVoices>,
     /// Where everything is heard.
     pub speakers: Arc<dyn Speakers>,
     /// Where the files go that agents write, with a folder for each conversation.

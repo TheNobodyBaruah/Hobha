@@ -149,9 +149,10 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     model: last?.model ?? '',
     thinking: 'default' as const,
     reads_at_most: null,
+    voice: null,
     grants: {},
   }
-  const { name, system_prompt, provider, model, thinking, reads_at_most, grants, avatar } = saved ?? blank
+  const { name, system_prompt, provider, model, thinking, reads_at_most, voice, grants, avatar } = saved ?? blank
   draft.agents.push({
     form: ++forms,
     name,
@@ -160,6 +161,7 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
     model,
     thinking,
     reads_at_most,
+    voice,
     grants: { ...grants }, // a copy, or changing it here would change the saved agent on the screen
     avatar: free.includes(avatar) ? avatar : free[0]!, // AGT-03
   })

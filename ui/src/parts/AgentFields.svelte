@@ -5,20 +5,24 @@
   import type { Avatar } from '../generated/Avatar'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgentRequest } from '../generated/SavedAgentRequest'
+  import type { VoicesView } from '../generated/VoicesView'
   import type { ThinkingView } from '../generated/ThinkingView'
   import { thinkingChoices, thinkingNote } from '../thinking'
   import Creature from './Creature.svelte'
+  import VoiceField from './VoiceField.svelte'
 
   interface Props {
     api: Api
     agent: SavedAgentRequest
     providers: ProviderView[]
+    /** `null` until they are known. */
+    voices: VoicesView | null
     /** Avatars of the other agents in the same conversation (AGT-03). */
     taken?: Avatar[]
     /** Is thinking off for everyone in this conversation (THK-05)? */
     offForAll?: boolean
   }
-  let { api, agent = $bindable(), providers, taken = [], offForAll = false }: Props = $props()
+  let { api, agent = $bindable(), providers, voices, taken = [], offForAll = false }: Props = $props()
 
   const group = $props.id()
 
@@ -64,6 +68,7 @@
   Name
   <input bind:value={agent.name} maxlength="60" />
 </label>
+{#if voices}<VoiceField {api} bind:agent {voices} />{/if}
 <div class="pair">
   <label class="field">
     Provider

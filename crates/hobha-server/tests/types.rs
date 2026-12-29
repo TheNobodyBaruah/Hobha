@@ -34,6 +34,8 @@ fn prd_10_the_typescript_types_are_written() {
     SearchRequest::export_all(&config).unwrap();
     SearchView::export_all(&config).unwrap();
     SearchModelView::export_all(&config).unwrap();
+    VoicesView::export_all(&config).unwrap();
+    SampleRequest::export_all(&config).unwrap();
     LinkRequest::export_all(&config).unwrap();
     WebSearchRequest::export_all(&config).unwrap();
     WebSearchView::export_all(&config).unwrap();

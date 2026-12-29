@@ -22,6 +22,7 @@ use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::sound::Heard;
 use crate::tools::BuiltIn;
+use crate::voices::Voices;
 use crate::workspaces::Workspaces;
 use crate::{Options, closed};
 
@@ -39,6 +40,7 @@ pub struct Rooms {
     pub workspaces: Workspaces,
     pub web: Arc<dyn GetPage>,
     pub speakers: Arc<dyn Speakers>,
+    pub voices: Arc<Voices>,
     /// Held while the settings, a provider or a key change, because that takes several steps.
     pub changing: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
@@ -87,6 +89,7 @@ impl Rooms {
             commands,
             web: options.web,
             speakers: options.speakers,
+            voices: Arc::new(Voices::new(options.voices)),
             library,
             workspaces,
             changing: tokio::sync::Mutex::default(),
@@ -293,7 +296,7 @@ mod tests {
     use hobha_ingest::Reader;
     use hobha_orchestrator::{Providers, SystemClock};
     use hobha_store::{NewAgent, NewSession};
-    use hobha_testkit::{MemoryStore, Notebook, PretendModel};
+    use hobha_testkit::{MemoryStore, Notebook, PretendModel, PretendVoices};
 
     use super::*;
 
@@ -375,6 +378,7 @@ mod tests {
             model: Arc::new(PretendModel::default()),
             web: Arc::new(hobha_tools::Web::new().unwrap()),
             sandbox: Arc::new(hobha_sandbox::Container::with(&[])),
+            voices: Arc::new(PretendVoices::default()),
             speakers: Arc::new(hobha_media::Silent),
             workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),

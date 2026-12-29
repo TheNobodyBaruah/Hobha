@@ -12,6 +12,7 @@
   import type { SearchService } from '../generated/SearchService'
   import type { Reason } from '../generated/Reason'
   import CommandsCard from '../parts/CommandsCard.svelte'
+  import VoicesCard from '../parts/VoicesCard.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
 
   interface Props {
@@ -303,6 +304,7 @@
   </form>
 
   <CommandsCard {api} />
+  <VoicesCard {api} />
 
   <section class="card">
     <h2>Conversations</h2>

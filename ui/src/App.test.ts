@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { visible } from './added'
 import App from './App.svelte'
 import { usualLook } from './choices.svelte'
+import type { VoicesView } from './generated/VoicesView'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
 import { connect, exportConversation, openFolder } from './tauri'
@@ -46,6 +47,18 @@ const connection = { address: 'http://127.0.0.1:1234', token: 'secret-token' }
 const nvidia: ProviderView = { id: 'p1', kind: 'nvidia', label: 'NVIDIA', address: 'https://integrate.api.nvidia.com/v1', has_key: true }
 const own = { description: '', from: { is: 'hobha' }, sends_out: false, dangerous: false, usual: 'allow', works: true }
 const reading = { ...own, name: 'read_document' }
+const voices = (more: Partial<VoicesView> = {}): VoicesView => ({
+  are_here: true,
+  size: 97_587_013,
+  so_far: null,
+  problem: null,
+  voices: [
+    { voice: 'kokoro/am_puck', name: 'Puck', about: 'American man', usual_for: 'emberling' },
+    { voice: 'kokoro/af_heart', name: 'Heart', about: 'American woman', usual_for: 'dewdrop' },
+    { voice: 'kokoro/bf_emma', name: 'Emma', about: 'British woman', usual_for: 'sproutkin' },
+  ],
+  ...more,
+})
 let app: Record<string, unknown>
 
 /** What the local API answers, such as `GET /api/settings`. A test can change it. */
@@ -113,6 +126,7 @@ beforeEach(() => {
     'GET /api/tools': () => [reading],
     'GET /api/web-search': () => ({ service: null }),
     'GET /api/sandbox': () => ({ state: 'ready', is_loading: false, problem: null }),
+    'GET /api/voices': () => voices(),
     'GET /api/mcp-servers': () => [],
     'GET /api/http-tools': () => [],
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
@@ -433,6 +447,70 @@ test('ctx-02 the search model is downloaded only when the user agrees, and resul
   await vi.waitFor(() => expect(shown()).toContain('could not be used'), 3000)
   press('Try again')
   expect(times('POST /api/search-model')).toBe(2)
+})
+
+test('voi-02 the voices are downloaded in Settings, only when the user asks', async () => {
+  let now = voices({ are_here: false })
+  answers['GET /api/voices'] = () => now
+  answers['POST /api/voices'] = () => {
+    now = voices({ are_here: false, so_far: 27_000_000 })
+    return new Response(null, { status: 204 })
+  }
+  open()
+  await see('New conversation')
+  press('Settings')
+  await see('Download the voices (98 MB)')
+  await see('Once, from huggingface.co.')
+  expect(times('POST /api/voices')).toBe(0)
+  press('Download the voices (98 MB)')
+  await see('Downloading the voices: 27 of 98 MB')
+  now = voices({ are_here: false, problem: 'The voices could not be downloaded. Is this computer online?' })
+  await vi.waitFor(() => expect(shown()).toContain('Is this computer online?'), 3000)
+  answers['POST /api/voices'] = () => {
+    now = voices()
+    return new Response(null, { status: 204 })
+  }
+  press('Download the voices (98 MB)')
+  await see('The voices are on this computer.')
+  expect(shown()).not.toContain('Is this computer online?')
+  expect(shown()).toContain('Agents do not speak in conversations yet.')
+})
+
+test('voi-01 an agent has the voice of its creature until the user chooses another one', async () => {
+  let finish = () => {}
+  answers['POST /api/voices/sample'] = () =>
+    new Promise((resolve) => (finish = () => resolve(new Response(null, { status: 204 }))))
+  answers['POST /api/sessions'] = () => new Promise(() => {}) // nothing goes on after this test
+  await fillIn()
+  await see('The one of its creature: Puck, American man')
+  press('Listen to Puck')
+  await vi.waitFor(() => expect(asked.at(-1)).toMatchObject({ what: 'POST /api/voices/sample', body: { voice: 'kokoro/am_puck' } }))
+  expect(shown()).toContain('One moment…')
+  finish()
+  await vi.waitFor(() => expect(shown()).not.toContain('One moment…'))
+
+  // Another creature, another voice.
+  document.querySelector<HTMLInputElement>('input[value=sproutkin]')!.click()
+  flushSync()
+  answers['POST /api/voices/sample'] = () => refuse('muted', 'The sound of Hobha is off.')
+  press('Listen to Emma')
+  await see('The sound of Hobha is off.')
+
+  choose('Voice', 'kokoro/af_heart')
+  expect(shown()).not.toContain('The sound of Hobha is off.')
+  document.querySelector<HTMLInputElement>('input[value=emberling]')!.click()
+  flushSync()
+  press('Start')
+  await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
+  const agents = asked.find((one) => one.what === 'POST /api/sessions')!.body.agents
+  expect(agents.map((agent: { voice: unknown }) => agent.voice)).toEqual(['kokoro/af_heart', null])
+})
+
+test('voi-02 without the voices the list is there, and says where to get them', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false })
+  open()
+  await see('To hear it, download the voices in Settings.')
+  expect(document.querySelector('[aria-label^="Listen to"]')).toBeNull()
 })
 
 test('u5 a page that loads again finds the running conversation and its Stop button', async () => {
@@ -1603,7 +1681,7 @@ function setCell(cell: string, mode: string) {
 
 test('tool-02 the setup has a grid of agents and tools, and sends every cell', async () => {
   const bash = { ...own, name: 'bash', dangerous: true, usual: 'deny' }
-  const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: 'p1', model: 'm', thinking: 'off', reads_at_most: null, grants: { read_document: 'ask' } }
+  const sam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: 'p1', model: 'm', thinking: 'off', reads_at_most: null, voice: null, grants: { read_document: 'ask' } }
   answers['GET /api/tools'] = () => [reading, bash]
   answers['GET /api/agents'] = () => [sam]
   answers['POST /api/sessions'] = () => refuse('same_name', 'Two agents have the same name.')
@@ -1993,7 +2071,8 @@ test('sec-08 the page says who receives the conversation, and that NVIDIA logs i
   open()
   await see('is sent to Ollama.')
   expect(shown()).not.toContain("NVIDIA's free trial")
-  const select = document.querySelector('select')!
+  const label = [...document.querySelectorAll('label')].find((one) => one.textContent!.trim().startsWith('Provider'))!
+  const select = label.querySelector('select')!
   select.selectedIndex = 2
   select.dispatchEvent(new Event('change', { bubbles: true }))
   flushSync()

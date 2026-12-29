@@ -35,6 +35,7 @@ use crate::saved::{
 };
 use crate::stream::follow;
 use crate::tools::{approve, grant, list_tools};
+use crate::voices::{get_voices, read_voices, try_voice};
 use crate::web::{add_link, read_web_search, save_web_search};
 use crate::wire::{
     AftertalkRequest, AftertalkView, AppChoices, FoundMessage, Knows, LibraryEntry, LibraryPage,
@@ -65,6 +66,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
             get(read_document).delete(drop_document),
         )
         .route("/api/search-model", get(read_model).post(get_model))
+        .route("/api/voices", get(read_voices).post(get_voices))
+        .route("/api/voices/sample", post(try_voice))
         .route("/api/tools", get(list_tools))
         .route("/api/sandbox", get(read_sandbox))
         .route("/api/sandbox/image", post(get_image))

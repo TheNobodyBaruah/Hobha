@@ -119,6 +119,37 @@ pub struct SearchModelView {
     pub problem: Option<String>,
 }
 
+/// The voices on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoicesView {
+    pub are_here: bool,
+    /// How many bytes the download has.
+    pub size: u64,
+    /// How many of them have come, while it is downloaded.
+    pub so_far: Option<u64>,
+    /// Why the download failed, for people to read.
+    pub problem: Option<String>,
+    /// All of them, also before they are here. There is one for each creature.
+    pub voices: Vec<VoiceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceView {
+    pub voice: Voice,
+    pub name: String,
+    /// Such as "British woman".
+    pub about: String,
+    /// The creature that has it, unless the user chooses another one.
+    pub usual_for: Avatar,
+}
+
+/// The user wants to hear this voice.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SampleRequest {
+    pub voice: Voice,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct NewAgentRequest {

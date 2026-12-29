@@ -6,6 +6,7 @@
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
   import type { SavedAgent } from '../generated/SavedAgent'
+  import type { VoicesView } from '../generated/VoicesView'
   import type { ToolView } from '../generated/ToolView'
   import { lookAgain } from '../files'
   import AgentFields from '../parts/AgentFields.svelte'
@@ -27,6 +28,7 @@
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
   let tools = $state<ToolView[]>([])
+  let voices = $state<VoicesView | null>(null)
   let problem = $state('')
   let termsKept = $state(false)
   let previews = $state<PromptPreview[] | null>(null)
@@ -41,8 +43,8 @@
 
   async function load() {
     try {
-      const all = await Promise.all([api.providers(), api.agents(), api.tools()])
-      ;[providers, saved, tools] = all
+      const all = await Promise.all([api.providers(), api.agents(), api.tools(), api.voices()])
+      ;[providers, saved, tools, voices] = all
       fixProviders(draft, all[0])
     } catch (error) {
       problem = explain(error)
@@ -167,6 +169,7 @@
         {api}
         bind:agent={draft.agents[place]!}
         providers={providers ?? []}
+        {voices}
         taken={draft.agents.filter((other) => other !== agent).map((other) => other.avatar)}
         offForAll={draft.thinkingOffAll}
       />
