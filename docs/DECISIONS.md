@@ -2,6 +2,65 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: Local voices (M7.2)
+
+**What the owner decided:** the plan of this milestone, with one voice for each creature, and that agents begin to speak
+in conversations only in M7.3, together with the switch "Voices on".
+
+| Creature | Voice | Creature | Voice |
+|---|---|---|---|
+| Emberling | Puck, American man | Frostpip | Kore, American woman |
+| Dewdrop | Heart, American woman | Wispling | Nicole, American woman |
+| Sproutkin | Emma, British woman | Petalmoth | Bella, American woman |
+| Voltkit | Fenrir, American man | Clankcub | Michael, American man |
+| Pebblepuff | Sarah, American woman | Starlet | Aoede, American woman |
+
+New conversations take the creatures in this order, so the first four have the voices that differ most.
+
+**New dependency: `loqui-g2p` 0.4.0** (MIT), which turns English words into sounds. It was tried in M7.0. It is young, so
+the version is fixed. Only `crates/hobha-voice/src/engine.rs` knows it.
+
+**New crate `hobha-onnx`.** The search model and the voices need the same three things: a checked download, ONNX Runtime,
+and a process of their own. They were in `hobha-embed`, and are now in one place. New is that a helper which takes too
+long is ended.
+
+**The voice of an agent**
+
+- **A saved agent keeps a voice only if the user chose one.** Otherwise it has the one of its creature, also after the
+  creature is changed. That also gives older saved agents a voice. The database had the columns since the beginning.
+- **In a conversation it is fixed at the start,** like the name and the creature. After-talks keep it (AFT-02).
+- **Two agents may have the same voice,** if the user wants that.
+
+**The model**
+
+- **It runs in a process of its own,** like the search model. If it crashes, there is a message, and the next text starts it
+  anew. After two minutes without work it closes, and its memory is free again.
+- **It never reads more than 150 signs of sound at once,** because its memory grows with the longest piece and is not given
+  back. A longer sentence is cut after `;` or `:`, else at a dash, a comma, or a space. Very short sentences are read
+  together with the next one, because the model reads them badly alone.
+- **It makes the same sound as the trial.** On the owner's PC, the example of the makers and all ten samples are the same,
+  except for rounding.
+
+**What is changed before reading aloud**
+
+- Measures after a number (km, m², cm, mm, kg, mg, ml, km/h, mph, kWh, °C, °F), dates such as 24.12.2026 and 2026-12-24, the
+  fractions 1/2, 1/3, 2/3, 1/4 and 3/4, and "St." as saint or street. A date such as 3/4/2026 stays, because it can mean
+  two days. "m" and "g" stay as well, because they can mean something else.
+- "café" becomes "cafe", which sounds right. Emojis and marks such as `**` are left out.
+- **Words in other scripts are reported,** together with the sound, and not left out in silence. The page has no place for
+  that yet. It gets one when agents speak (M7.3).
+- **No square bracket ever reaches the library,** because it reads `[word](/sounds/)` as an order (SEC-03).
+
+**"Listen"**
+
+- It always says the same sentence, so the local API cannot be used to read something else aloud.
+- Whoever presses it several times hears only the last voice, and the ones between are not calculated.
+- It goes through the mixer, so volume and mute count, but not the switch for the effects. If nothing could be heard, the
+  page says why. The voice begins only when the sound device is open, so that its first word is not lost.
+
+**Still open:** the voices are not equally loud. In the samples, Aoede is about twice as strong as Michael. That matters when
+they talk with each other, so it belongs to M7.3.
+
 ## 2026-12-28: Sound (M7.1)
 
 **What the owner decided** (VOI-13): sounds only for the scene of a shot. Replays are silent for now, because the page

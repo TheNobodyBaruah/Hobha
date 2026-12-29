@@ -154,6 +154,7 @@ hobha/
 │  ├─ hobha-ingest/       PDF, DOCX, HTML, Markdown, text → plain text
 │  ├─ hobha-context/      builds each agent's prompt; budgets, summaries, retrieval
 │  ├─ hobha-store/        Postgres, migrations, queries
+│  ├─ hobha-onnx/         models on this computer: download, ONNX Runtime, helper process
 │  ├─ hobha-voice/        SpeechSynth trait, local and cloud voices
 │  ├─ hobha-media/        audio mixer, window capture, ffmpeg, YouTube
 │  ├─ hobha-orchestrator/ session actor, floor policies, timer, after-talks
@@ -797,7 +798,7 @@ pub trait FloorPolicy: Send {
 // hobha-voice
 #[async_trait::async_trait]
 pub trait SpeechSynth: Send + Sync {
-    async fn speak(&self, text: &str, voice: &VoiceId) -> Result<PcmAudio, VoiceError>;
+    async fn speak(&self, text: &str, voice: Voice) -> Result<Speech, VoiceProblem>;
 }
 ```
 
@@ -835,6 +836,8 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/documents/link` | Read a web page as a document (CONV-03) |
 | `POST /api/documents/search` | The pieces of some files that fit a question best (CTX-02) |
 | `GET/POST /api/search-model` | Is the search model here? · download it, after the user agreed |
+| `GET/POST /api/voices` | The ten voices, and are they here? (VOI-02) · download them, after the user agreed |
+| `POST /api/voices/sample` | Say a fixed sentence with one voice. The words cannot be chosen |
 | `GET /api/sessions/{id}/events?after={seq}` | Live event stream, with the agents' thoughts; resumes from `seq` |
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
