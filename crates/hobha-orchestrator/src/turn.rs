@@ -4,8 +4,8 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use hobha_context::{Files, Offer, Place, build_prompt, may_ask, named_sources};
 use hobha_domain::{
-    AgentId, Author, CancelReason, EndReason, EventPayload, Seq, SessionStatus, Source, Thinking,
-    Thought, WhyNoTools,
+    AgentId, Author, CancelReason, EndReason, EventPayload, Seq, SessionStatus, Source, Thought,
+    WhyNoTools,
 };
 use hobha_llm::{ChatRequest, StopReason, ToolCall, ToolSpec, Usage};
 use hobha_store::StoreError;
@@ -16,6 +16,8 @@ use crate::Live;
 use crate::actor::{Actor, Halt, Next};
 use crate::aloud::{Aloud, Step};
 use crate::attempts::{TurnItem, attempts};
+use crate::known::Known;
+use crate::room::Room;
 use crate::shots::Shot;
 
 /// How often a model may use tools in one turn (TOOL-09).
@@ -23,11 +25,11 @@ const MOST_CALLS: u32 = 8;
 
 /// The turn that goes on now. Services check that nothing at the beginning of a request changes while a model
 /// uses tools, so what is in here stays the same until it has answered.
-pub(crate) struct Turn<'a> {
+pub(crate) struct Turn {
     pub agent: AgentId,
     pub began: Seq,
     /// The places in files that fit to what was said last, if they are not read whole.
-    found: &'a [Place],
+    found: Vec<Place>,
     /// What the model is told about.
     pub tools: Vec<ToolSpec>,
     thinking: hobha_llm::Thinking,
@@ -39,6 +41,29 @@ pub(crate) struct Turn<'a> {
     was_too_long: bool,
     /// What the tools gave was too much for the model.
     without_results: bool,
+}
+
+impl Turn {
+    pub fn new(
+        known: &Known,
+        agent: AgentId,
+        began: Seq,
+        found: Vec<Place>,
+        tools: Vec<ToolSpec>,
+    ) -> Turn {
+        Turn {
+            agent,
+            began,
+            found,
+            tools,
+            thinking: known.thinking(agent),
+            step: 0,
+            calls: 0,
+            used: 0,
+            was_too_long: false,
+            without_results: false,
+        }
+    }
 }
 
 /// What a model has given so far to one request.
@@ -99,26 +124,11 @@ impl Actor {
     pub(crate) async fn take_turn(
         &mut self,
         agent: AgentId,
-        found: &[Place],
+        found: Vec<Place>,
         tools: Vec<ToolSpec>,
     ) -> Result<(), Halt> {
-        let names = tools.iter().map(|tool| tool.name.clone()).collect();
-        let started = EventPayload::TurnStarted {
-            agent,
-            tools: names,
-        };
-        let mut turn = Turn {
-            agent,
-            began: self.log.record(started).await?,
-            found,
-            tools,
-            thinking: self.thinking(agent),
-            step: 0,
-            calls: 0,
-            used: 0,
-            was_too_long: false,
-            without_results: false,
-        };
+        let began = self.log.record(turn_begins(agent, &tools)).await?;
+        let mut turn = Turn::new(&self.log, agent, began, found, tools);
         self.grace_ends = None;
         self.speaks = self.will_speak(agent);
         let (reply, end) = loop {
@@ -212,16 +222,22 @@ impl Actor {
     }
 
     /// Asks the model once, and listens until it is done.
-    async fn ask_model(&mut self, turn: &Turn<'_>) -> Result<(Reply, ReplyEnd), Halt> {
-        let has_to_answer = self.has_to_answer(turn);
-        let (request, given) = self.request(turn, has_to_answer.is_none());
-        // Starting and resuming made sure that every agent has a provider.
-        let mut items = attempts(self.providers[&turn.agent].clone(), request);
+    async fn ask_model(&mut self, turn: &Turn) -> Result<(Reply, ReplyEnd), Halt> {
+        let has_to_answer = self.room.has_to_answer(&self.log, turn);
+        let (request, given) = self.room.request(&self.log, turn, has_to_answer.is_none());
+        let (mut items, first) = match self.prepared_for(turn.agent, &request).await? {
+            Some(prepared) => prepared.now(),
+            // Starting and resuming made sure that every agent has a provider.
+            None => (attempts(self.providers[&turn.agent].clone(), request), None),
+        };
         let mut reply = Reply {
             given,
             aloud: self.aloud(turn.agent),
             ..Reply::default()
         };
+        if let Some(aloud) = &mut reply.aloud {
+            aloud.first = first;
+        }
         let end = loop {
             let next = next_of(&mut items, &mut reply.aloud);
             let item = match self.wait_in_turn(next).await? {
@@ -322,7 +338,7 @@ impl Actor {
     /// together, so there is never half a shot (ELM-04).
     async fn save_reply(
         &mut self,
-        turn: &Turn<'_>,
+        turn: &Turn,
         mut reply: Reply,
         end: ReplyEnd,
     ) -> Result<(), Halt> {
@@ -362,11 +378,11 @@ impl Actor {
                 if nothing_said {
                     cancelled(CancelReason::Fired)
                 } else {
-                    said(agent, reply, false, sources)
+                    said(agent, reply.text, false, reply.spoken_ms, sources)
                 }
             }
             ReplyEnd::CutOff | ReplyEnd::UsesTools | ReplyEnd::Finished(_) => {
-                said(agent, reply, cut_off, sources)
+                said(agent, reply.text, cut_off, reply.spoken_ms, sources)
             }
         });
         events.extend(shot);
@@ -399,8 +415,8 @@ impl Actor {
         events
     }
 
-    fn usage(&self, agent: AgentId, usage: Vec<Usage>) -> Vec<EventPayload> {
-        let model = self.model(agent);
+    pub(crate) fn usage(&self, agent: AgentId, usage: Vec<Usage>) -> Vec<EventPayload> {
+        let model = self.log.model(agent);
         let usage = usage.into_iter();
         usage
             .map(|usage| usage_event(Some(agent), model.clone(), usage))
@@ -417,22 +433,28 @@ impl Actor {
         self.log.record(usage_event(agent, model, usage)).await?;
         Ok(())
     }
+}
 
-    fn request(&self, turn: &Turn, may_call: bool) -> (ChatRequest, Vec<Source>) {
-        let log = &self.log;
+impl Room {
+    pub fn request(
+        &self,
+        known: &Known,
+        turn: &Turn,
+        may_call: bool,
+    ) -> (ChatRequest, Vec<Source>) {
         let agent = turn.agent;
-        let budget = self.room.budget(agent);
-        let files = match self.files_for(budget) {
-            Files::Found(_) => Files::Found(turn.found),
+        let budget = self.budget(agent);
+        let files = match self.files_for(known, budget) {
+            Files::Found(_) => Files::Found(&turn.found),
             other => other,
         };
         let offer = Offer {
             tools: &turn.tools,
             without_results: turn.without_results,
         };
-        let prompt = build_prompt(&log.story(), agent, budget, files, offer);
+        let prompt = build_prompt(&known.story(), agent, budget, files, offer);
         let request = ChatRequest {
-            model: self.model(agent),
+            model: known.model(agent),
             messages: prompt.messages,
             thinking: turn.thinking,
             // Thinking would count towards it, so a short limit could leave no answer. The prompt
@@ -445,12 +467,12 @@ impl Actor {
     }
 
     /// Why the agent may not use any more tools in this turn, if that is so. The text is for the agent.
-    pub(crate) fn has_to_answer(&self, turn: &Turn) -> Option<&'static str> {
-        let progress = &self.log.progress;
-        let budget = self.room.budget(turn.agent);
+    pub fn has_to_answer(&self, known: &Known, turn: &Turn) -> Option<&'static str> {
+        let progress = &known.progress;
+        let budget = self.budget(turn.agent);
         if turn.tools.is_empty() || turn.without_results || turn.calls >= MOST_CALLS {
             Some("No more tools in this turn. Answer now.")
-        } else if self.log.session.status != SessionStatus::Running {
+        } else if known.session.status != SessionStatus::Running {
             Some("The time is up. Answer now.")
         } else if progress.cost_limit_reached() || progress.cost_limit_fails() {
             Some("The limit for costs is reached. Answer now.")
@@ -458,19 +480,6 @@ impl Actor {
             Some("There is no room for anything more to read. Answer now.")
         } else {
             None
-        }
-    }
-
-    /// Read again for each turn, so a change counts from the next one on (THK-05).
-    fn thinking(&self, agent: AgentId) -> hobha_llm::Thinking {
-        let own = self.setup_of(agent).map(|agent| agent.thinking);
-        match own.unwrap_or_default() {
-            _ if self.log.progress.settings.thinking_off_all => hobha_llm::Thinking::Off,
-            Thinking::Usual => hobha_llm::Thinking::Usual,
-            Thinking::Off => hobha_llm::Thinking::Off,
-            Thinking::Low => hobha_llm::Thinking::Low,
-            Thinking::Medium => hobha_llm::Thinking::Medium,
-            Thinking::High => hobha_llm::Thinking::High,
         }
     }
 }
@@ -493,14 +502,27 @@ async fn next_of(items: &mut BoxStream<'static, TurnItem>, aloud: &mut Option<Al
     }
 }
 
-fn said(agent: AgentId, reply: Reply, cut_off: bool, sources: Vec<Source>) -> EventPayload {
+pub(crate) fn turn_begins(agent: AgentId, tools: &[ToolSpec]) -> EventPayload {
+    EventPayload::TurnStarted {
+        agent,
+        tools: tools.iter().map(|tool| tool.name.clone()).collect(),
+    }
+}
+
+pub(crate) fn said(
+    agent: AgentId,
+    text: String,
+    cut_off: bool,
+    spoken_ms: u32,
+    sources: Vec<Source>,
+) -> EventPayload {
     EventPayload::MessageCommitted {
         author: Author::Agent(agent),
-        text: reply.text,
+        text,
         to: None,
         replying_to: None,
         cut_off,
-        spoken_ms: reply.spoken_ms,
+        spoken_ms,
         sources,
     }
 }

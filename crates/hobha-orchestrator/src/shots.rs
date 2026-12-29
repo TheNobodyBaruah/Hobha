@@ -5,7 +5,7 @@
 
 use hobha_domain::{
     AgentId, Author, EventPayload, SessionStatus, ShotRefused, check_shot, check_user_shot,
-    enough_speakers, may_fire, one_line,
+    may_fire, one_line,
 };
 use hobha_llm::{ToolCall, ToolSpec};
 use hobha_store::StoreError;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::Refused;
 use crate::actor::Actor;
+use crate::known::Known;
 use crate::turn::Turn;
 
 /// The name of the action. No tool may have it.
@@ -50,14 +51,16 @@ fn about() -> ToolSpec {
     }
 }
 
-impl Actor {
+impl Known {
     /// The action, if this agent could hit anybody now (ELM-02).
     pub(crate) fn action_of(&self, agent: AgentId) -> Option<ToolSpec> {
-        let (rules, rounds) = (&self.log.setup.settings.shots, self.log.progress.rounds);
-        let may = may_fire(&self.log.session, rules, rounds, agent);
+        let (rules, rounds) = (&self.setup.settings.shots, self.progress.rounds);
+        let may = may_fire(&self.session, rules, rounds, agent);
         may.is_ok().then(about)
     }
+}
 
+impl Actor {
     /// Is this a shot that is allowed now? If not, the text is for the agent (ELM-03).
     pub(crate) fn aim(&self, shooter: AgentId, input: &Value) -> Result<Shot, &'static str> {
         let (rules, rounds) = (&self.log.setup.settings.shots, self.log.progress.rounds);
@@ -158,12 +161,6 @@ impl Actor {
             .await?;
         self.scene_begins(Author::User, target);
         Ok(true)
-    }
-
-    /// ELM-09.
-    pub(crate) fn too_few_speakers(&self) -> bool {
-        let takes_part = self.log.progress.settings.user_takes_part;
-        !enough_speakers(&self.log.session.seats, takes_part)
     }
 }
 

@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt};
 use hobha_context::{
     Budget, Files, Place, SummaryTask, fits_whole, has_room, next_summary, search_question,
 };
@@ -19,8 +20,9 @@ use hobha_tools::{Mode, Toolbox};
 use tokio::time::{sleep, timeout};
 
 use crate::actor::{Actor, Halt};
+use crate::known::Known;
 use crate::shots::FIRE_AT;
-use crate::{Connect, Live};
+use crate::{Connect, Live, Providers};
 
 /// A model on this computer may need a minute for a summary. After this the conversation goes on without one.
 const LONGEST_SUMMARY: Duration = Duration::from_secs(180);
@@ -51,6 +53,22 @@ pub struct Room {
     pub toolboxes: HashMap<AgentId, Toolbox>,
     /// Agents whose models have said so.
     pub cannot_use_tools: HashSet<AgentId>,
+    /// What was looked for last in the files, and the places that fit to it.
+    searched: Option<(String, Vec<Place>)>,
+}
+
+/// Something that has to be known before a turn.
+pub enum Learned {
+    Budget(AgentId, Budget),
+    Toolbox(AgentId, Toolbox),
+    Whole {
+        most: u64,
+        files: Option<Vec<Place>>,
+    },
+    Places {
+        question: String,
+        places: Vec<Place>,
+    },
 }
 
 impl Room {
@@ -65,6 +83,7 @@ impl Room {
             tools,
             toolboxes: HashMap::new(),
             cannot_use_tools: HashSet::new(),
+            searched: None,
         }
     }
 
@@ -74,6 +93,123 @@ impl Room {
         self.writer_budget = None;
         self.toolboxes.clear();
         self.cannot_use_tools.clear();
+        self.searched = None;
+    }
+
+    /// What has to be found out next, before anything can be said about the turn of this agent. The work does not begin
+    /// before somebody waits for it.
+    pub fn missing(
+        &self,
+        known: &Known,
+        providers: &Providers,
+        agent: AgentId,
+    ) -> Option<BoxFuture<'static, Learned>> {
+        if !self.budgets.contains_key(&agent) {
+            let (provider, model) = (providers[&agent].clone(), known.model(agent));
+            let chosen = known.setup_of(agent).and_then(|agent| agent.reads_at_most);
+            let work = async move {
+                let window = provider.window(&model).await;
+                Learned::Budget(agent, Budget::new(chosen, window))
+            };
+            return Some(work.boxed());
+        }
+        if !self.toolboxes.contains_key(&agent) {
+            let (tools, setup) = (self.tools.clone(), known.setup.clone());
+            let work = async move { Learned::Toolbox(agent, tools.toolbox(&setup, agent).await) };
+            return Some(work.boxed());
+        }
+        let most = self.budget(agent).for_files();
+        if !known.setup.documents.is_empty() && self.whole.is_none() && self.tried < most {
+            let (files, documents) = (self.files.clone(), known.setup.documents.clone());
+            let work = async move {
+                let files = files.whole(&documents, most).await;
+                Learned::Whole { most, files }
+            };
+            return Some(work.boxed());
+        }
+        None
+    }
+
+    /// The search in the files, if this agent needs one that was not made yet.
+    pub fn search(&self, known: &Known, agent: AgentId) -> Option<BoxFuture<'static, Learned>> {
+        let question = self.question(known, agent)?;
+        if self.places(&question).is_some() {
+            return None;
+        }
+        let (files, documents) = (self.files.clone(), known.setup.documents.clone());
+        let work = async move {
+            let places = files.find(&documents, &question).await;
+            Learned::Places { question, places }
+        };
+        Some(work.boxed())
+    }
+
+    pub fn learn(&mut self, learned: Learned) {
+        match learned {
+            Learned::Budget(agent, budget) => {
+                self.budgets.insert(agent, budget);
+            }
+            Learned::Toolbox(agent, toolbox) => {
+                self.toolboxes.insert(agent, toolbox);
+            }
+            Learned::Whole { most, files } => {
+                self.whole = files;
+                self.tried = most;
+            }
+            Learned::Places { question, places } => self.searched = Some((question, places)),
+        }
+    }
+
+    /// What this agent would look for in the files. `None` if it reads them whole, or if there are none.
+    fn question(&self, known: &Known, agent: AgentId) -> Option<String> {
+        let files = self.files_for(known, self.budget(agent));
+        matches!(files, Files::Found(_)).then(|| search_question(&known.story(), agent))
+    }
+
+    fn places(&self, question: &str) -> Option<&Vec<Place>> {
+        let (last, places) = self.searched.as_ref()?;
+        (last == question).then_some(places)
+    }
+
+    /// The places in the files for the next turn of this agent, once the search is done.
+    pub fn found(&self, known: &Known, agent: AgentId) -> Vec<Place> {
+        let question = self.question(known, agent);
+        let places = question.and_then(|question| self.places(&question));
+        places.cloned().unwrap_or_default()
+    }
+
+    /// Whether an agent with this budget reads the files whole. The places are found later.
+    pub fn files_for(&self, known: &Known, budget: Budget) -> Files<'_> {
+        if known.setup.documents.is_empty() {
+            return Files::None;
+        }
+        match &self.whole {
+            Some(whole) if fits_whole(whole, budget) => Files::Whole(whole),
+            _ => Files::Found(&[]),
+        }
+    }
+
+    pub fn summary_for(
+        &self,
+        known: &Known,
+        agent: AgentId,
+        tools: &[ToolSpec],
+    ) -> Option<SummaryTask> {
+        let budget = self.budget(agent);
+        let everyone = self.budgets.values().copied();
+        let smallest = everyone.min_by_key(|budget| budget.prompt());
+        let usual = Budget::new(None, Window::ON_THIS_COMPUTER);
+        next_summary(
+            &known.story(),
+            agent,
+            (
+                budget,
+                smallest.unwrap_or(budget),
+                self.writer_budget.unwrap_or(usual),
+            ),
+            self.files_for(known, budget),
+            tools,
+        )
     }
 
     /// Also one that this conversation has no use for now.
@@ -132,26 +268,14 @@ impl Actor {
     /// Does one step towards the turn of this agent, or takes the turn if everything is ready. After a step
     /// the actor looks again at the time, the cost and who is next.
     pub async fn get_ready(&mut self, agent: AgentId) -> Result<(), Halt> {
-        if !self.room.budgets.contains_key(&agent) {
-            let provider = self.providers[&agent].clone();
-            let model = self.model(agent);
-            let Some(window) = self.wait_for(provider.window(&model)).await? else {
+        while let Some(work) = self.room.missing(&self.log, &self.providers, agent) {
+            let Some(learned) = self.wait_for(work).await? else {
                 return Ok(());
             };
-            let chosen = self.setup_of(agent).and_then(|agent| agent.reads_at_most);
-            self.room.budgets.insert(agent, Budget::new(chosen, window));
+            self.room.learn(learned);
         }
         let budget = self.room.budget(agent);
-        let documents = self.log.setup.documents.clone();
-        if !self.room.toolboxes.contains_key(&agent) {
-            let source = self.room.tools.clone();
-            let setup = self.log.setup.clone();
-            let Some(toolbox) = self.wait_for(source.toolbox(&setup, agent)).await? else {
-                return Ok(());
-            };
-            self.room.toolboxes.insert(agent, toolbox);
-        }
-        let mut tools = self.tools_of(agent);
+        let mut tools = self.room.tools_of(&self.log, agent);
         if !has_room(&self.log.story(), agent, budget, &tools) {
             if !has_room(&self.log.story(), agent, budget, &[]) {
                 return self.cannot_read_this(agent).await;
@@ -161,43 +285,22 @@ impl Actor {
             self.say_tools_are_left_out(agent, WhyNoTools::NoRoom)
                 .await?;
         }
-        let files = self.room.files.clone();
-        let most = budget.for_files();
-        if !documents.is_empty() && self.room.whole.is_none() && self.room.tried < most {
-            let Some(whole) = self.wait_for(files.whole(&documents, most)).await? else {
-                return Ok(());
-            };
-            self.room.whole = whole;
-            self.room.tried = most;
-        }
-        if let Some(task) = self.summary_for(agent, &tools) {
+        if let Some(task) = self.room.summary_for(&self.log, agent, &tools) {
             return self.write_summary(agent, task).await;
         }
-        let mut found = Vec::new();
-        if let Files::Found(_) = self.files_for(budget) {
+        if let Some(work) = self.room.search(&self.log, agent) {
             let before = self.log.session.last_seq;
-            let question = search_question(&self.log.story(), agent);
-            match self.wait_for(files.find(&documents, &question)).await? {
+            match self.wait_for(work).await? {
                 // If the user wrote something meanwhile, the agent should look for that too.
-                Some(places) if self.log.session.last_seq == before => found = places,
+                Some(learned) if self.log.session.last_seq == before => self.room.learn(learned),
                 _ => return Ok(()),
             }
         }
+        let found = self.room.found(&self.log, agent);
         // Asked again, because the user may have changed a grant during the search.
         let policy = &self.log.policy;
         tools.retain(|tool| tool.name == FIRE_AT || policy.mode(&agent, &tool.name) != Mode::Deny);
-        self.take_turn(agent, &found, tools).await
-    }
-
-    /// Whether an agent with this budget reads the files whole. The places are found later.
-    pub fn files_for(&self, budget: Budget) -> Files<'_> {
-        if self.log.setup.documents.is_empty() {
-            return Files::None;
-        }
-        match &self.room.whole {
-            Some(whole) if fits_whole(whole, budget) => Files::Whole(whole),
-            _ => Files::Found(&[]),
-        }
+        self.take_turn(agent, found, tools).await
     }
 
     /// A turn that fails at once, so that the user sees why, and the conversation pauses if it goes on.
@@ -219,24 +322,6 @@ impl Actor {
             })
             .await?;
         Ok(())
-    }
-
-    fn summary_for(&self, agent: AgentId, tools: &[ToolSpec]) -> Option<SummaryTask> {
-        let budget = self.room.budget(agent);
-        let everyone = self.room.budgets.values().copied();
-        let smallest = everyone.min_by_key(|budget| budget.prompt());
-        let writer = self.room.writer_budget;
-        next_summary(
-            &self.log.story(),
-            agent,
-            (
-                budget,
-                smallest.unwrap_or(budget),
-                writer.unwrap_or(Budget::new(None, Window::ON_THIS_COMPUTER)),
-            ),
-            self.files_for(budget),
-            tools,
-        )
     }
 
     async fn write_summary(&mut self, agent: AgentId, task: SummaryTask) -> Result<(), Halt> {

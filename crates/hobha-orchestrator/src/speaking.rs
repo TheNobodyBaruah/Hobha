@@ -2,12 +2,14 @@
 
 use std::time::Duration;
 
-use hobha_domain::{AgentId, Seq, SessionStatus};
+use hobha_domain::{AgentId, EventPayload, Seq, SessionStatus};
+use hobha_llm::StopReason;
 use tokio::time::Instant;
 
 use crate::actor::{Actor, Halt};
-use crate::aloud::{Aloud, Step};
-use crate::turn::{Reply, ReplyEnd, Turn, Waited};
+use crate::aloud::{Aloud, BREATH, Step};
+use crate::prepare::{News, Preparing, news_of};
+use crate::turn::{Reply, ReplyEnd, Turn, Waited, said};
 use crate::{Chair, Live};
 
 impl Actor {
@@ -19,7 +21,13 @@ impl Actor {
             self.sound.has_spoken(id);
             return false;
         }
-        !settings.muted.contains(&agent) && self.voices.are_here() && self.sound.may_speak(id)
+        self.has_a_voice(agent) && self.sound.may_speak(id)
+    }
+
+    /// The same without asking whether another conversation speaks. It only looks, so it can be asked at any moment.
+    pub(crate) fn has_a_voice(&self, agent: AgentId) -> bool {
+        let settings = &self.log.progress.settings;
+        settings.voices && !settings.muted.contains(&agent) && self.voices.are_here()
     }
 
     /// Somebody who has not said anything yet. `None` if this turn is only written.
@@ -35,7 +43,8 @@ impl Actor {
             of: agents.len(),
         };
         let (voices, sound) = (self.voices.clone(), self.sound.clone());
-        Some(Aloud::new(voices, sound, agents[number].voice, chair))
+        let voice = agents[number].voice;
+        Some(Aloud::new(voices, sound, voice, chair, self.breath_ends))
     }
 
     /// The user does not want to hear the rest of this turn (VOI-06).
@@ -57,7 +66,7 @@ impl Actor {
                 loudness: sentence.loudness,
                 unspoken: sentence.unspoken,
             }),
-            Step::Quiet => {}
+            Step::Quiet | Step::AllCalculated => {}
             Step::Failed => {
                 self.speaks = false;
                 self.log.send(Live::VoiceFailed { agent, turn });
@@ -93,7 +102,7 @@ impl Actor {
     /// The model has finished. Before anything else happens, its words are spoken to their end.
     pub(crate) async fn say_the_rest(
         &mut self,
-        turn: &Turn<'_>,
+        turn: &Turn,
         reply: &mut Reply,
         mut end: ReplyEnd,
     ) -> Result<ReplyEnd, Halt> {
@@ -142,8 +151,17 @@ impl Actor {
             let events = self.what_it_took(turn, reply);
             self.log.record_together(events).await?;
             reply.data = data;
-            if !self.speak_to_the_end(turn, reply).await? {
+            // What will be saved, unless the user cuts it off.
+            let message = match &end {
+                ReplyEnd::Finished(reason) => {
+                    let cut_off = *reason != StopReason::Finished;
+                    Some(said(turn.agent, reply.text.clone(), cut_off, 0, Vec::new()))
+                }
+                _ => None,
+            };
+            if !self.speak_to_the_end(turn, reply, message).await? {
                 cut_short(reply);
+                self.throw_away().await?;
                 return Ok(ReplyEnd::CutOff);
             }
         }
@@ -154,22 +172,45 @@ impl Actor {
     }
 
     /// Says `false` if the user cuts it off. The clock does not: the seconds of the last speaker are for a model that is
-    /// still writing (Q4).
-    async fn speak_to_the_end(&mut self, turn: &Turn<'_>, reply: &mut Reply) -> Result<bool, Halt> {
+    /// still writing (Q4). If it is known what will be saved, the next turn is prepared meanwhile (VOI-04).
+    async fn speak_to_the_end(
+        &mut self,
+        turn: &Turn,
+        reply: &mut Reply,
+        message: Option<EventPayload>,
+    ) -> Result<bool, Halt> {
         let left = self.grace_ends.take();
         let left = left.map(|end| end.saturating_duration_since(Instant::now()));
         self.only_speaks = true;
         let mut is_done = true;
+        if !self.pause_after_turn {
+            self.go_on_preparing(message.as_ref());
+        }
         while is_done
             && let Some(aloud) = &mut reply.aloud
             && aloud.has_more()
         {
-            match self.wait_in_turn(aloud.next()).await? {
-                Waited::Done(step) => self.step(turn, reply, step),
-                Waited::GoOn => self.heed_the_user(turn, reply),
+            // Only then, because the voices work on one text at a time, and whoever speaks now goes first.
+            if aloud.all_is_calculated() {
+                self.prepare_the_voice();
+            }
+            // Taken out while it is waited for, and put back whatever has happened.
+            let mut preparing = self.preparing.take();
+            let waited = self.wait_in_turn(next_of(aloud, &mut preparing)).await;
+            self.preparing = preparing;
+            match waited? {
+                Waited::Done(Came::Voice(step)) => self.step(turn, reply, step),
+                Waited::Done(Came::Prepared(news)) => {
+                    self.take_in_news(news, message.as_ref()).await?;
+                }
+                Waited::GoOn => {
+                    self.heed_the_user(turn, reply);
+                    self.check_prepared(message.as_ref()).await?;
+                }
                 Waited::CutOff => is_done = false,
             }
         }
+        self.breath_ends = Some(Instant::now() + BREATH);
         self.only_speaks = false;
         if self.log.session.status == SessionStatus::Ending {
             let left = left.unwrap_or_else(|| self.last_speaker_time());
@@ -185,6 +226,21 @@ impl Actor {
 
     pub(crate) fn user_cuts_off(&self) -> bool {
         self.stop_now || self.speaker_is_hit()
+    }
+}
+
+/// What comes next while an agent speaks and the turn after it is prepared.
+enum Came {
+    Voice(Step),
+    Prepared(News),
+}
+
+/// It may be dropped at any moment and asked again.
+async fn next_of(aloud: &mut Aloud, preparing: &mut Option<Preparing>) -> Came {
+    tokio::select! {
+        biased;
+        step = aloud.next() => Came::Voice(step),
+        news = news_of(preparing) => Came::Prepared(news),
     }
 }
 

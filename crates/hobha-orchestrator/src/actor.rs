@@ -15,12 +15,14 @@ use hobha_domain::{
     Seq, SessionKind, SessionStatus, Setting, SetupRefused, TimeLimit, control, enough_speakers,
     interruption, model_name, was_told_the_rest,
 };
-use hobha_store::{NewAgent, StoreError};
+use hobha_store::StoreError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, sleep_until};
 use uuid::Uuid;
 
+use crate::known::Comes;
 use crate::log::Log;
+use crate::prepare::Preparing;
 use crate::room::Room;
 use crate::shots::Shot;
 use crate::{Connect, Live, Parts, Providers, Refused, Sound, Voices};
@@ -30,8 +32,6 @@ const WARNING: TimeDelta = TimeDelta::seconds(60);
 /// A paused conversation with a clock-time limit warns the user earlier, and never ends without it
 /// (the owner's decision).
 const WARNING_WHILE_PAUSED: TimeDelta = TimeDelta::seconds(120);
-/// RUN-10.
-const FAILURES_BEFORE_PAUSE: u32 = 3;
 /// ELM-07: how long nobody speaks after a shot, so that its scene can be seen. The page shows it in the same time
 /// (`ui/src/stage/scene.ts`).
 const SCENE: Duration = Duration::from_secs(4);
@@ -92,6 +92,10 @@ pub struct Actor {
     pub(crate) speaks: bool,
     /// The model has finished, and its words are still being spoken. No clock cuts that off (Q4).
     pub(crate) only_speaks: bool,
+    /// The next turn, while somebody still speaks (VOI-04).
+    pub(crate) preparing: Option<Preparing>,
+    /// Until then nobody else begins to speak (VOI-05).
+    pub(crate) breath_ends: Option<Instant>,
     /// How to reach every agent's model. Filled at each start and resume.
     pub(crate) providers: Providers,
     /// The same with a model that the user has just chosen, until its event is saved (AFT-07).
@@ -105,7 +109,7 @@ pub struct Actor {
     /// opened, or since the limit changed.
     announced_end: Option<DateTime<Utc>>,
     /// Pause was pressed during a turn.
-    pause_after_turn: bool,
+    pub(crate) pause_after_turn: bool,
     /// Stop was pressed during a turn.
     pub(crate) stop_now: bool,
     /// When the last speaker is cut off. `None` while there is still time.
@@ -153,6 +157,8 @@ impl Actor {
             voices: parts.voices,
             speaks: false,
             only_speaks: false,
+            preparing: None,
+            breath_ends: None,
             providers: Providers::new(),
             new_providers: None,
             takeovers: 0,
@@ -189,6 +195,7 @@ impl Actor {
 
     /// Leaves the conversation so that it can be continued later.
     async fn leave(&mut self) -> Result<(), StoreError> {
+        self.throw_away().await?;
         for payload in std::mem::take(&mut self.meanwhile) {
             self.log.record(payload).await?;
         }
@@ -207,6 +214,7 @@ impl Actor {
                 }
                 SessionStatus::Draft | SessionStatus::Paused => {
                     self.sound.has_spoken(self.log.session.id);
+                    self.keep_only_what_is_complete().await?;
                     if !self.look_at_the_time().await? {
                         self.wait().await?;
                     }
@@ -232,37 +240,27 @@ impl Actor {
         if self.fire_for_the_user().await? {
             return Ok(());
         }
-        let progress = &self.log.progress;
-        let after_failures = progress.failed_in_a_row >= FAILURES_BEFORE_PAUSE;
-        let cost_unknown = progress.cost_limit_fails();
-        if self.pause_after_turn || after_failures || cost_unknown {
-            self.pause_after_turn = false;
-            let pause = EventPayload::SessionPaused {
-                interrupted: false,
+        self.check_prepared(None).await?;
+        match self.log.what_comes(self.pause_after_turn) {
+            Comes::Pause {
                 after_failures,
                 cost_unknown,
-            };
-            self.log.record(pause).await?;
-            return Ok(());
-        }
-        // Asked after the pause, because the end is final. Until then a limit can still be raised, and the user can
-        // still join the last agent.
-        if self.too_few_speakers() {
-            return Ok(self.end(EndReason::NotEnoughSpeakers).await?);
-        }
-        if progress.turns_used_up() {
-            return Ok(self.end(EndReason::TurnLimit).await?);
-        }
-        if progress.cost_limit_reached() {
-            return Ok(self.end(EndReason::BudgetLimit).await?);
-        }
-        match progress.next_speaker(&self.log.session) {
-            FloorDecision::Speak(agent) => self.get_ready(agent).await,
-            FloorDecision::WaitForUser => {
+            } => {
+                self.pause_after_turn = false;
+                let pause = EventPayload::SessionPaused {
+                    interrupted: false,
+                    after_failures,
+                    cost_unknown,
+                };
+                self.log.record(pause).await?;
+                Ok(())
+            }
+            Comes::End(reason) => Ok(self.end(reason).await?),
+            Comes::Turn(agent) => self.get_ready(agent).await,
+            Comes::WaitForUser => {
                 self.log.send(Live::WaitingForUser);
                 self.wait().await
             }
-            FloorDecision::NobodyCanSpeak => Ok(self.end(EndReason::NotEnoughSpeakers).await?),
         }
     }
 
@@ -594,7 +592,7 @@ impl Actor {
                     return Err(Refused::LimitReached);
                 }
             }
-            Setting::Muted { agent, .. } if self.setup_of(agent).is_none() => {
+            Setting::Muted { agent, .. } if self.log.setup_of(agent).is_none() => {
                 return Err(Refused::UnknownAgent);
             }
             Setting::TimeLimit(None)
@@ -663,6 +661,7 @@ impl Actor {
         if !(reason == EndReason::TimeLimit && somebody_speaks) {
             self.sound.silence(self.log.session.id);
         }
+        self.throw_away().await?;
         let mut events = vec![EventPayload::SessionEnding { reason }];
         // Nobody is left to finish speaking. While it was `ending` it would count as running, and
         // another conversation may be running now (HIST-05).
@@ -751,16 +750,6 @@ impl Actor {
             }),
             _ => None,
         }
-    }
-
-    pub(crate) fn model(&self, agent: AgentId) -> String {
-        let setup = self.setup_of(agent);
-        setup.map_or_else(String::new, |agent| agent.model.clone())
-    }
-
-    pub(crate) fn setup_of(&self, agent: AgentId) -> Option<&NewAgent> {
-        let mut agents = self.log.setup.agents.iter();
-        agents.find(|other| other.id == agent)
     }
 }
 

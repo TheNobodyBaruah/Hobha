@@ -16,6 +16,8 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::Refused;
 use crate::actor::{Actor, Halt};
+use crate::known::Known;
+use crate::room::Room;
 use crate::shots::FIRE_AT;
 use crate::turn::{Reply, ReplyEnd, Turn, Waited};
 
@@ -41,22 +43,22 @@ enum Permission {
     CutOff,
 }
 
-impl Actor {
+impl Room {
     /// The tools that this agent's model is told about in its next turn. Those that are denied are not among
     /// them (TOOL-04), and neither are those that have no use yet. Firing comes last, if it is possible now.
-    pub(crate) fn tools_of(&self, agent: AgentId) -> Vec<ToolSpec> {
-        if self.room.cannot_use_tools.contains(&agent) {
+    pub(crate) fn tools_of(&self, known: &Known, agent: AgentId) -> Vec<ToolSpec> {
+        if self.cannot_use_tools.contains(&agent) {
             return Vec::new();
         }
-        let toolbox = self.room.toolboxes.get(&agent);
+        let toolbox = self.toolboxes.get(&agent);
         let allowed = toolbox
             .into_iter()
             .flat_map(Toolbox::all)
             .filter(|tool| tool.name != FIRE_AT)
-            .filter(|tool| self.log.policy.mode(&agent, &tool.name) != Mode::Deny)
+            .filter(|tool| known.policy.mode(&agent, &tool.name) != Mode::Deny)
             .filter(|tool| {
-                let (setup, events) = (&self.log.setup, &self.log.events);
-                self.room.tools.has_a_use(&tool.name, setup, events)
+                let (setup, events) = (&known.setup, &known.events);
+                self.tools.has_a_use(&tool.name, setup, events)
             });
         allowed
             .map(|tool| ToolSpec {
@@ -64,10 +66,12 @@ impl Actor {
                 description: tool.description.clone(),
                 input: tool.input.clone(),
             })
-            .chain(self.action_of(agent))
+            .chain(known.action_of(agent))
             .collect()
     }
+}
 
+impl Actor {
     /// Tells the user once in a conversation, not in every turn. But once more for another model (AFT-07).
     pub(crate) async fn say_tools_are_left_out(
         &mut self,
@@ -90,7 +94,7 @@ impl Actor {
     /// (ELM-05).
     pub(crate) async fn use_tools(
         &mut self,
-        turn: &mut Turn<'_>,
+        turn: &mut Turn,
         reply: &mut Reply,
     ) -> Result<Option<ReplyEnd>, Halt> {
         let mut calls = std::mem::take(&mut reply.calls);
@@ -134,7 +138,7 @@ impl Actor {
     /// Says `false` if the turn was cut off.
     async fn use_these(
         &mut self,
-        turn: &mut Turn<'_>,
+        turn: &mut Turn,
         reply: &mut Reply,
         calls: Vec<ToolCall>,
     ) -> Result<bool, Halt> {
@@ -170,11 +174,11 @@ impl Actor {
 
     async fn one_call(
         &mut self,
-        turn: &mut Turn<'_>,
+        turn: &mut Turn,
         seq: Seq,
         call: &ToolCall,
     ) -> Result<Called, Halt> {
-        let has_to_answer = self.has_to_answer(turn);
+        let has_to_answer = self.room.has_to_answer(&self.log, turn);
         turn.calls += 1;
         let no_shot = self.why_no_shot(turn, call, has_to_answer);
         if let Some(why) = no_shot.or_else(|| why_not(turn, call, has_to_answer)) {
@@ -312,7 +316,7 @@ impl Actor {
     /// Says `false` if there is nothing to save, because the turn was cut off.
     async fn save_result(
         &mut self,
-        turn: &mut Turn<'_>,
+        turn: &mut Turn,
         seq: Seq,
         called: Called,
     ) -> Result<bool, Halt> {
@@ -378,7 +382,7 @@ impl Actor {
         mode: GrantMode,
     ) -> Result<(), Refused> {
         self.check_open(true)?;
-        if self.setup_of(agent).is_none() {
+        if self.log.setup_of(agent).is_none() {
             return Err(Refused::UnknownAgent);
         }
         if !self.room.knows_tool(&tool) {
