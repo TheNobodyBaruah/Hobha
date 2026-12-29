@@ -17,7 +17,7 @@ use hobha_sandbox::Container;
 use hobha_server::{Options, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use hobha_tools::Web;
-use hobha_voice::{Kokoro, VOICES};
+use hobha_voice::{Google, Kokoro, VOICES};
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -285,6 +285,7 @@ impl App {
                 helpers.runtime.clone(),
                 helpers.voices.clone(),
             )),
+            cloud_voices: Arc::new(Google),
             secrets: self.setup.secrets.clone(),
             web: Arc::new(Web::new().expect("the parts for secure connections are built in")),
             sandbox: Arc::new(Container::default()),

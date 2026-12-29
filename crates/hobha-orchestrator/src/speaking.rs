@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use hobha_domain::{AgentId, EventPayload, Seq, SessionStatus};
+use hobha_domain::{AgentId, EventPayload, Seq, SessionStatus, Voice};
 use hobha_llm::StopReason;
 use tokio::time::Instant;
 
 use crate::actor::{Actor, Halt};
-use crate::aloud::{Aloud, BREATH, Step};
+use crate::aloud::{Aloud, BREATH, Bill, Speaker, Step};
 use crate::prepare::{News, Preparing, news_of};
 use crate::turn::{Reply, ReplyEnd, Turn, Waited, said};
 use crate::{Chair, Live};
@@ -27,7 +27,24 @@ impl Actor {
     /// The same without asking whether another conversation speaks. It only looks, so it can be asked at any moment.
     pub(crate) fn has_a_voice(&self, agent: AgentId) -> bool {
         let settings = &self.log.progress.settings;
-        settings.voices && !settings.muted.contains(&agent) && self.voices.are_here()
+        let can_speak = |voice| self.voices.can_speak(voice);
+        settings.voices
+            && !settings.muted.contains(&agent)
+            && self.voice_of(agent).is_some_and(can_speak)
+    }
+
+    fn voice_of(&self, agent: AgentId) -> Option<Voice> {
+        self.log.setup_of(agent).map(|agent| agent.voice)
+    }
+
+    /// `bill` is where the cost of its sentences goes.
+    pub(crate) fn speaker(&self, agent: AgentId, bill: &Bill) -> Option<Speaker> {
+        Some(Speaker {
+            agent,
+            voice: self.voice_of(agent)?,
+            voices: self.voices.clone(),
+            bill: bill.clone(),
+        })
     }
 
     /// Somebody who has not said anything yet. `None` if this turn is only written.
@@ -42,9 +59,9 @@ impl Actor {
             number,
             of: agents.len(),
         };
-        let (voices, sound) = (self.voices.clone(), self.sound.clone());
-        let voice = agents[number].voice;
-        Some(Aloud::new(voices, sound, voice, chair, self.breath_ends))
+        let speaker = self.speaker(agent, &self.bill)?;
+        let sound = self.sound.clone();
+        Some(Aloud::new(speaker, sound, chair, self.breath_ends))
     }
 
     /// The user does not want to hear the rest of this turn (VOI-06).
@@ -67,9 +84,10 @@ impl Actor {
                 unspoken: sentence.unspoken,
             }),
             Step::Quiet | Step::AllCalculated => {}
-            Step::Failed => {
+            Step::Failed(why) => {
                 self.speaks = false;
-                self.log.send(Live::VoiceFailed { agent, turn });
+                let why = why.to_owned();
+                self.log.send(Live::VoiceFailed { agent, turn, why });
                 self.only_write(agent, turn, reply);
             }
         }

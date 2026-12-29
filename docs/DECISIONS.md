@@ -2,6 +2,57 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: Cloud voices from Google Gemini (M7.4)
+
+**What the owner decided**
+
+- **The model is `gemini-3.8-flash-lite-tts`,** with no choice in the app. The better one costs half as much again.
+- **An agent has a Gemini voice only if the user picks one.** All 30 are offered, with Google's own words for them. Google does
+  not say which are male or female, so Hobha does not guess.
+- **It uses the key of the Gemini provider that is saved already.** Before a voice is used, the app says that the words of the
+  agent go to Google, also if its model runs on this computer.
+- **If Gemini fails, or its limit is reached, that speech goes on as text,** and the app says why. Hobha never takes another
+  voice in silence.
+- **The speed is only approximate,** because Gemini knows words such as "speaking rapidly" and no number.
+- **"Mute" for everything still costs,** because it keeps the pace and so needs the sound. The app says so.
+- **What the voices cost counts towards the limit for costs,** also for sentences that nobody heard.
+- **Nothing was sent to Google while this was built.** The owner cannot pay for it. So the real service is not verified.
+
+**How it works**
+
+- **One request for each sentence** (`speech.rs` in `hobha-llm`), to `v1beta/interactions`, as Google's pages described it on
+  2026-12-29. The key is only in a header. Each request says `store: false`, because otherwise Google keeps the text.
+- **`Voice` has 40 names now,** and `Voice::LOCAL` the ten that run here. Only those are ever the usual voice of a creature. A
+  saved voice is only text in the database, so no migration was needed.
+- **No text of an agent can give Google an order.** Google does `<laugh>` instead of reading it. So every angle bracket is taken
+  out as the last step, also those that only become one on the way, such as `＜`. The words for the speed are Hobha's own.
+- **Each sentence is measured and made as loud as the local voices** (`loudness.rs`), as ITU BS.1770 describes it. The local
+  voices need one number each, but nobody could measure Google's beforehand. Silence at both ends is cut as for the others.
+- **Hobha asks a second time only if Google was busy.** After a limit it asks nothing for as long as Google says, at most for ten
+  minutes, or for one minute if Google says nothing. A new key counts at once.
+- **A sentence may take 20 seconds.** After that it counts as failed, because somebody is waiting.
+- **The reason of a failure goes to the page.** Before this, the chat only said that the voice did not work.
+- **The key is read from the keychain only when somebody speaks with such a voice,** and is forgotten as soon as a provider is
+  added, changed or deleted. With two saved Gemini providers, the first one that has a key is used.
+- **A cost is written on a bill at the moment when the sentence comes** (`Bill` in `aloud.rs`). A prepared sentence has a bill of
+  its own, which counts when the reply is used or thrown away, like the cost of the reply (M7.3).
+- **Costs are calculated with the price of 2027 and as if the key were a paid one,** because Hobha cannot see which one it is.
+  If Google does not count the tokens, they are calculated from the text and from the length of the sound.
+
+**New dependency:** `base64`, because Google sends the sound as letters. It was already built as a part of `reqwest` and others.
+
+**Measured with a pretended Google** that needs 0.4 seconds for each sentence, in a test that goes the whole way from the app's
+server to the request (`google_voices.rs`): 0.2 seconds between two speakers, no gap inside a speech, never two requests at
+once. How long the real one needs is not known.
+
+**Known limits**
+
+- A request that is cancelled halfway, such as with Stop, may cost something at Google that Hobha never hears of.
+- "Listen" also costs, and belongs to no conversation, so no total shows it.
+- Google's limits for this model are only visible in the owner's account. A free key may reach them within one conversation,
+  because every sentence is a request.
+- The free tier may not be offered to users in the EEA, Switzerland and the UK. This matters before Hobha is published.
+
 ## 2026-12-29: The next turn is prepared, part 2 (M7.3)
 
 **What the owner decided** (VOI-04)

@@ -42,7 +42,7 @@ fn main() -> io::Result<()> {
         save(&folder.join("example.wav"), &example)?;
     }
     let text = text.first().map_or(SAMPLE, String::as_str);
-    for voice in Voice::ALL {
+    for voice in Voice::LOCAL {
         let begun = Instant::now();
         let speech = voices.speak(text, voice, Speed::Usual).unwrap();
         let took = begun.elapsed().as_secs_f32();

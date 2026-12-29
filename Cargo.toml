@@ -31,6 +31,8 @@ hobha-voice = { path = "crates/hobha-voice" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 async-stream = "0.3.6"
 async-trait = "0.1.92"
+# Google sends sound written as letters.
+base64 = "0.23.1"
 # A limit for the memory of the process that reads files.
 cap = "0.1.2"
 # Opens files only inside of one folder, whatever their names or links say.

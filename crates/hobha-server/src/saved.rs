@@ -38,6 +38,7 @@ pub async fn add_provider(
     Body(request): Body<ProviderRequest>,
 ) -> Created<ProviderView> {
     let _others_wait = rooms.changing.lock().await;
+    let _no_voice_reads_a_key = rooms.voices.forget_google().await;
     let (mut provider, key) = read(Uuid::new_v4(), request)?;
     check(&provider, key.is_some())?;
     rooms.saved.add_provider(&provider).await?;
@@ -53,6 +54,7 @@ pub async fn change_provider(
     Body(request): Body<ProviderRequest>,
 ) -> Result<Json<ProviderView>, Problem> {
     let _others_wait = rooms.changing.lock().await;
+    let _no_voice_reads_a_key = rooms.voices.forget_google().await;
     let old = find(&rooms, id).await?;
     let (mut provider, key) = read(id, request)?;
     // A key belongs to one address. Sent to another, it would be in a stranger's hands.
@@ -74,6 +76,7 @@ pub async fn change_provider(
 /// The key goes first. If that fails, the provider is still there and shows that something is left.
 pub async fn delete_provider(State(rooms): App, ItemId(id): ItemId) -> Done {
     let _others_wait = rooms.changing.lock().await;
+    let _no_voice_reads_a_key = rooms.voices.forget_google().await;
     delete_key(&rooms, &find(&rooms, id).await?).await?;
     rooms.saved.delete_provider(id).await?;
     Ok(StatusCode::NO_CONTENT)

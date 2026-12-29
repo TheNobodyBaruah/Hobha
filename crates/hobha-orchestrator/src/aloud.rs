@@ -5,11 +5,11 @@
 
 use std::collections::VecDeque;
 use std::future::pending;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hobha_domain::Voice;
-use hobha_voice::{Piece, Pieces, RATE, Speech, VoiceProblem};
+use hobha_domain::{AgentId, Voice};
+use hobha_voice::{Piece, Pieces, RATE, Speech, Spent, VoiceProblem};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -40,14 +40,42 @@ pub(crate) enum Step {
     Quiet,
     /// The voices have nothing more to do for now, whoever is heard.
     AllCalculated,
-    /// The next sentence has no voice. Nobody is heard at this moment.
-    Failed,
+    /// The next sentence has no voice, for this reason. Nobody is heard at this moment.
+    Failed(&'static str),
+}
+
+/// What cloud voices have cost, and is not saved yet (RUN-09). Whoever calculates a sentence writes it here at the moment
+/// when it comes, so it counts whatever happens to the sentence then. A clone is the same bill.
+#[derive(Clone, Default)]
+pub(crate) struct Bill(Arc<Mutex<Vec<(AgentId, Spent)>>>);
+
+impl Bill {
+    pub fn take(&self) -> Vec<(AgentId, Spent)> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
+
+    /// Nobody else has it, so nothing more will be written on it.
+    pub fn is_closed(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
+}
+
+/// Who speaks, and who pays for it.
+#[derive(Clone)]
+pub(crate) struct Speaker {
+    pub agent: AgentId,
+    pub voice: Voice,
+    pub voices: Arc<dyn Voices>,
+    pub bill: Bill,
 }
 
 pub(crate) struct Aloud {
-    voices: Arc<dyn Voices>,
+    speaker: Speaker,
     sound: Arc<dyn Sound>,
-    voice: Voice,
     chair: Chair,
     pieces: Pieces,
     /// How much of the reply it was given.
@@ -57,8 +85,8 @@ pub(crate) struct Aloud {
     /// The first sentence, if it was calculated before this turn began (VOI-04).
     pub first: Option<First>,
     work: Option<Work>,
-    /// Calculated, and waits for its turn. Without a speech, it failed.
-    ready: VecDeque<(String, Option<Speech>)>,
+    /// Calculated, and waits for its turn. Without a speech, there is the reason.
+    ready: VecDeque<(String, Result<Speech, &'static str>)>,
     now: Now,
     /// Everything that has begun. It is always the beginning of the reply.
     pub said: String,
@@ -80,13 +108,25 @@ pub(crate) struct First {
 pub(crate) struct Calculation(JoinHandle<Result<Speech, VoiceProblem>>);
 
 impl Calculation {
-    pub fn begin(voices: Arc<dyn Voices>, spoken: String, voice: Voice) -> Calculation {
+    pub fn begin(speaker: Speaker, spoken: String) -> Calculation {
         Calculation(tokio::spawn(async move {
-            match voices.speak(&spoken, voice).await {
-                // If its process has crashed, it is started anew only for the next text.
-                Err(_) => voices.speak(&spoken, voice).await,
-                speech => speech,
+            let Speaker {
+                agent,
+                voice,
+                voices,
+                bill,
+            } = speaker;
+            let mut speech = voices.speak(&spoken, voice).await;
+            if speech.as_ref().is_err_and(|problem| problem.try_again) {
+                speech = voices.speak(&spoken, voice).await;
             }
+            if let Ok(Speech {
+                spent: Some(spent), ..
+            }) = &speech
+            {
+                bill.0.lock().unwrap().push((agent, spent.clone()));
+            }
+            speech
         }))
     }
 }
@@ -120,21 +160,19 @@ enum Came {
     Rested,
     Begun { in_time: bool },
     Spoken,
-    Calculated(Option<Speech>),
+    Calculated(Result<Speech, &'static str>),
 }
 
 impl Aloud {
     pub fn new(
-        voices: Arc<dyn Voices>,
+        speaker: Speaker,
         sound: Arc<dyn Sound>,
-        voice: Voice,
         chair: Chair,
         not_before: Option<Instant>,
     ) -> Aloud {
         Aloud {
-            voices,
+            speaker,
             sound,
-            voice,
             chair,
             pieces: Pieces::default(),
             given: 0,
@@ -217,8 +255,9 @@ impl Aloud {
             if matches!(self.now, Now::Quiet)
                 && let Some((text, speech)) = self.ready.pop_front()
             {
-                let Some(speech) = speech else {
-                    return Step::Failed;
+                let speech = match speech {
+                    Ok(speech) => speech,
+                    Err(why) => return Step::Failed(why),
                 };
                 let sentence = Sentence {
                     text,
@@ -281,19 +320,22 @@ impl Aloud {
         Step::Begins(sentence)
     }
 
-    /// One text at a time, because the voices do not work on more, and in the right order.
+    /// One text at a time, because the voices do not work on more, and in the right order. After a failure the rest is
+    /// only written, so nothing more is asked for.
     fn go_on_calculating(&mut self) {
-        while self.work.is_none()
+        let has_failed = matches!(self.ready.back(), Some((_, Err(_))));
+        while !has_failed
+            && self.work.is_none()
             && let Some(Piece { shown, spoken }) = self.line.pop_front()
         {
             if spoken.is_empty() {
-                self.ready.push_back((shown, Some(Speech::default())));
+                self.ready.push_back((shown, Ok(Speech::default())));
                 continue;
             }
             let first = self.first.take().filter(|first| first.spoken == spoken);
             let sound = match first {
                 Some(first) => first.sound,
-                None => Calculation::begin(self.voices.clone(), spoken, self.voice),
+                None => Calculation::begin(self.speaker.clone(), spoken),
             };
             self.work = Some(Work { shown, sound });
         }
@@ -325,19 +367,20 @@ async fn moment(now: &mut Now) -> Came {
     }
 }
 
-async fn calculated(work: &mut Option<Work>) -> Option<Speech> {
+/// The error is the reason for the user.
+async fn calculated(work: &mut Option<Work>) -> Result<Speech, &'static str> {
     let Some(work) = work else {
         return pending().await;
     };
     match (&mut work.sound.0).await {
-        Ok(Ok(speech)) => Some(speech),
+        Ok(Ok(speech)) => Ok(speech),
         Ok(Err(problem)) => {
             eprintln!("A voice did not speak: {problem}");
-            None
+            Err(problem.message)
         }
         Err(crash) => {
             eprintln!("A voice did not speak: {crash}");
-            None
+            Err("The voices could not be used.")
         }
     }
 }

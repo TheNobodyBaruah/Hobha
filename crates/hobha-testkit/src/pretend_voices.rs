@@ -1,10 +1,11 @@
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use hobha_domain::{Speed, Voice};
-use hobha_voice::{LocalVoices, Speech, SpeechSynth, VoiceProblem};
+use hobha_llm::{ApiKey, Usage};
+use hobha_voice::{CloudVoices, LocalVoices, Speech, SpeechSynth, Spent, VoiceProblem};
 use tokio::time::sleep;
 
 /// Stands in for the voices on this computer. Everything it says is one tenth of a second long.
@@ -39,6 +40,7 @@ impl PretendVoices {
             return Err(VoiceProblem {
                 message: "The pretend voices are broken.",
                 details: "a test wanted it".into(),
+                try_again: true,
             });
         }
         Ok(())
@@ -55,6 +57,7 @@ impl SpeechSynth for PretendVoices {
         Ok(Speech {
             sound: PretendVoices::sound(voice),
             unspoken: Vec::new(),
+            spent: None,
         })
     }
 }
@@ -75,5 +78,40 @@ impl LocalVoices for PretendVoices {
         self.check()?;
         self.are_here.store(true, Ordering::Relaxed);
         Ok(())
+    }
+}
+
+/// Stands in for Google. Its voices sound like those of [`PretendVoices`], and each sentence costs 5.
+#[derive(Default)]
+pub struct PretendCloud {
+    pub voices: Arc<PretendVoices>,
+    /// How often it was given a key.
+    pub opened: AtomicUsize,
+}
+
+impl CloudVoices for PretendCloud {
+    fn open(&self, _: ApiKey) -> Result<Arc<dyn SpeechSynth>, VoiceProblem> {
+        self.opened.fetch_add(1, Ordering::Relaxed);
+        Ok(Arc::new(PaidVoices(self.voices.clone())))
+    }
+}
+
+struct PaidVoices(Arc<PretendVoices>);
+
+#[async_trait]
+impl SpeechSynth for PaidVoices {
+    async fn speak(&self, text: &str, voice: Voice, speed: Speed) -> Result<Speech, VoiceProblem> {
+        let speech = self.0.speak(text, voice, speed).await?;
+        let usage = Usage {
+            input_tokens: 1,
+            output_tokens: 3,
+            cost_micros: Some(5),
+            ..Usage::default()
+        };
+        let model = "pretend-voice";
+        Ok(Speech {
+            spent: Some(Spent { model, usage }),
+            ..speech
+        })
     }
 }

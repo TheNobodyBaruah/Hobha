@@ -14,7 +14,7 @@ loudness: Array<number>,
 /**
  * Words that the voice cannot say (VOI-12).
  */
-unspoken: Array<string>, } | { "type": "voice_failed", agent: AgentId, turn: Seq, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, 
+unspoken: Array<string>, } | { "type": "voice_failed", agent: AgentId, turn: Seq, why: string, } | { "type": "thought", agent: AgentId, turn: Seq, text: string, } | { "type": "retrying", agent: AgentId, turn: Seq, seconds: number, 
 /**
  * It only waits for its provider's rate limit, so nothing is wrong (RUN-11).
  */

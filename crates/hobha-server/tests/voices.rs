@@ -8,10 +8,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::*;
-use hobha_domain::{EventPayload, Speed, Voice};
+use hobha_domain::{AgentId, EventPayload, Speed, Voice};
 use hobha_media::side_of;
 use hobha_server::*;
-use hobha_testkit::{MemoryStore, PretendVoices};
+use hobha_testkit::{MemoryStore, Notebook, PretendCloud, PretendVoices};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -83,12 +83,20 @@ async fn voi_02_the_voices_are_downloaded_only_when_the_user_agrees() {
 #[tokio::test]
 async fn voi_01_there_are_ten_voices_and_each_can_be_heard() {
     let (api, pretend, speakers) = start(PretendVoices::here()).await;
-    let ten = voices(&api).await.voices;
+    let mut ten = voices(&api).await.voices;
+    let google = ten.split_off(10);
+    assert_eq!(google.len(), 30);
+    assert!(
+        google
+            .iter()
+            .all(|one| !one.is_local && one.usual_for.is_none())
+    );
     let names: HashSet<&str> = ten.iter().map(|one| one.name.as_str()).collect();
     let creatures: HashSet<_> = ten.iter().map(|one| one.usual_for).collect();
     assert_eq!((names.len(), creatures.len()), (10, 10));
     for one in &ten {
-        assert_eq!(one.voice, one.usual_for.usual_voice());
+        assert!(one.is_local);
+        assert_eq!(one.voice, one.usual_for.unwrap().usual_voice());
         api.done(SAMPLE, json!({ "voice": one.voice })).await;
         let sound = PretendVoices::sound(one.voice);
         assert_eq!(speakers.told(), [Told::Try(sound)]);
@@ -289,4 +297,174 @@ async fn voi_01_no_sample_is_played_while_a_conversation_speaks() {
     assert_eq!(refused.reason, Reason::SomebodySpeaks);
     api.done(&path(session.id, "/stop"), json!(null)).await;
     api.done(SAMPLE, json!({ "voice": "kokoro/am_puck" })).await;
+}
+
+/// An app with a keychain, and with a pretended Google.
+struct WithGoogle {
+    api: Api,
+    google: Arc<PretendCloud>,
+    keychain: Arc<Notebook>,
+    speakers: Arc<PretendSpeakers>,
+}
+
+impl WithGoogle {
+    async fn start() -> WithGoogle {
+        let google = Arc::new(PretendCloud::default());
+        let keychain = Arc::new(Notebook::default());
+        let speakers = Arc::new(PretendSpeakers::default());
+        let mocks = Mocks {
+            reply: says("Tea"),
+            times: 1,
+        };
+        let api = Api::start(Options {
+            cloud_voices: google.clone(),
+            secrets: keychain.clone(),
+            speakers: speakers.clone(),
+            ..options(Arc::new(MemoryStore::default()), Arc::new(mocks))
+        });
+        let api = api.await;
+        speakers.told(); // the volume
+        WithGoogle {
+            api,
+            google,
+            keychain,
+            speakers,
+        }
+    }
+
+    async fn add_gemini(&self) -> ProviderView {
+        let added = self.api.post("/api/providers", gemini("test-SECRET-1"));
+        let added = added.await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+        added.json().await.unwrap()
+    }
+
+    fn opened(&self) -> usize {
+        self.google.opened.load(Ordering::Relaxed)
+    }
+}
+
+fn gemini(key: &str) -> Value {
+    json!({ "kind": "gemini", "label": "My Gemini", "address": null, "key": key })
+}
+
+fn kore() -> Value {
+    json!({ "voice": "gemini/Kore" })
+}
+
+/// Without a key nothing can be sent, and the voices on this computer are not needed.
+#[tokio::test]
+async fn voi_02_google_speaks_with_the_key_of_the_saved_gemini() {
+    let desk = WithGoogle::start().await;
+    assert!(!voices(&desk.api).await.has_google_key);
+    let refused = problem(desk.api.post(SAMPLE, kore()).await, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::NoVoices);
+    assert!(refused.message.contains("Add it in Settings"));
+
+    desk.add_gemini().await;
+    let now = voices(&desk.api).await;
+    assert_eq!((now.has_google_key, now.are_here), (true, false));
+    assert_eq!(desk.opened(), 0, "the key is read only for a voice");
+    for _ in 0..2 {
+        desk.api.done(SAMPLE, kore()).await;
+        let sound = PretendVoices::sound(Voice::GeminiKore);
+        assert_eq!(desk.speakers.told(), [Told::Try(sound)]);
+    }
+    assert_eq!(desk.opened(), 1);
+}
+
+/// A key that the user has replaced or deleted must not be used any more.
+#[tokio::test]
+async fn sec_01_a_changed_or_deleted_key_counts_at_once() {
+    let desk = WithGoogle::start().await;
+    let provider = desk.add_gemini().await;
+    desk.api.done(SAMPLE, kore()).await;
+    let path = format!("/api/providers/{}", provider.id);
+    let change = desk.api.request(Method::PATCH, &path);
+    let changed = change.json(&gemini("test-SECRET-2")).send().await.unwrap();
+    assert_eq!(changed.status(), StatusCode::OK);
+    desk.api.done(SAMPLE, kore()).await;
+    assert_eq!(desk.opened(), 2, "with the new key");
+
+    let deleted = desk
+        .api
+        .request(Method::DELETE, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let refused = problem(desk.api.post(SAMPLE, kore()).await, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::NoVoices);
+    assert_eq!(desk.google.voices.said.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn voi_07_a_locked_keychain_is_told() {
+    let desk = WithGoogle::start().await;
+    desk.add_gemini().await;
+    desk.keychain.broken.store(true, Ordering::Relaxed);
+    let refused = problem(desk.api.post(SAMPLE, kore()).await, StatusCode::CONFLICT).await;
+    assert_eq!(refused.reason, Reason::VoiceFailed);
+    assert_eq!(refused.message, "The key for Google Gemini cannot be read.");
+    desk.keychain.broken.store(false, Ordering::Relaxed);
+    desk.api.done(SAMPLE, kore()).await;
+}
+
+/// Everything that a conversation with one voice of Google shows the page.
+async fn talk_with_kore(desk: &WithGoogle) -> (AgentId, Vec<Update>) {
+    let mut new = new_session(&["Sam", "Riya"]);
+    new["agents"][0]["voice"] = json!("gemini/Kore");
+    new["settings"]["voices"] = json!(true);
+    new["settings"]["turn_limit"] = json!(2);
+    let session = desk.api.create(new).await;
+    let mut stream = desk.api.watch(session.id, 0).await;
+    let start = path(session.id, "/start");
+    desk.api.done(&start, json!(null)).await;
+    let mut updates = Vec::new();
+    while let Some(update) = stream.next().await {
+        updates.push(update);
+    }
+    (session.agents[0].id, updates)
+}
+
+#[tokio::test]
+async fn run_09_a_conversation_shows_what_google_costs() {
+    let desk = WithGoogle::start().await;
+    desk.add_gemini().await;
+    let (sam, updates) = talk_with_kore(&desk).await;
+    let paid = updates.iter().filter_map(|update| match update {
+        Update::Event { event } => match &event.payload {
+            EventPayload::UsageRecorded {
+                agent,
+                model,
+                cost_micros,
+                ..
+            } if model == "pretend-voice" => Some((*agent, *cost_micros)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(paid.collect::<Vec<_>>(), [(Some(sam), Some(5))]);
+    let heard = updates
+        .iter()
+        .filter(|update| matches!(update, Update::Sentence { .. }));
+    assert_eq!(heard.count(), 1, "the voice of Riya is not downloaded");
+}
+
+/// The page can say why, and nobody else speaks instead.
+#[tokio::test]
+async fn voi_07_without_a_key_the_page_is_told_why_it_is_only_text() {
+    let desk = WithGoogle::start().await;
+    let (sam, updates) = talk_with_kore(&desk).await;
+    let failed = updates.iter().filter_map(|update| match update {
+        Update::VoiceFailed { agent, why, .. } => Some((*agent, why.as_str())),
+        _ => None,
+    });
+    let why = "Google's voices need the key of Google Gemini. Add it in Settings.";
+    assert_eq!(failed.collect::<Vec<_>>(), [(sam, why)]);
+    assert!(
+        !updates
+            .iter()
+            .any(|one| matches!(one, Update::Sentence { .. }))
+    );
 }

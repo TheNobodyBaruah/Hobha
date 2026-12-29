@@ -6,6 +6,7 @@ import type { SessionView } from './generated/SessionView'
 import type { AgentId } from './generated/AgentId'
 import type { AgentView } from './generated/AgentView'
 import type { EndReason } from './generated/EndReason'
+import type { Voice } from './generated/Voice'
 import type { Setting } from './generated/Setting'
 
 /** `7:05`, or `1:07:05` after an hour. */
@@ -118,10 +119,13 @@ export function costSoFar(tokens: number, micros: number, unknown: string[], lim
   return (small ? 'less than $0.01' : `about ${amount}`) + end
 }
 
+/** Whatever such a voice says is sent to Google (VOI-02). Without a choice, an agent has a voice on this computer. */
+export const isFromGoogle = (voice: Voice | null): boolean => voice?.startsWith('gemini/') ?? false
+
 /** What was not read aloud, or nothing. The words themselves are in the text above. */
-export function aside({ unspoken, voiceFailed }: { unspoken: string[]; voiceFailed: boolean }): string {
+export function aside({ unspoken, voiceFailed }: { unspoken: string[]; voiceFailed: string }): string {
   const words = unspoken.length ? `The voice left out: ${unspoken.join(', ')}` : ''
-  return [voiceFailed ? 'The voice did not work here, so this is only text.' : '', words].filter(Boolean).join(' ')
+  return [voiceFailed && `${voiceFailed} So this is only text.`, words].filter(Boolean).join(' ')
 }
 
 export function settingChanged(setting: Setting, name: (agent: AgentId) => string): string {

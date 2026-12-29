@@ -17,5 +17,5 @@ pub use notebook::Notebook;
 pub use pretend_mcp::{PretendMcp, be_an_mcp_server, mcp_tool};
 pub use pretend_model::PretendModel;
 pub use pretend_sandbox::PretendSandbox;
-pub use pretend_voices::PretendVoices;
+pub use pretend_voices::{PretendCloud, PretendVoices};
 pub use test_clock::TestClock;

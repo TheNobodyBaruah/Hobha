@@ -1,9 +1,11 @@
 //! The speech trait, with local and cloud voices.
 //!
-//! So far there are ten voices that run on this computer (VOI-01, VOI-02). They speak English only (VOI-12).
+//! Ten voices run on this computer (VOI-01), and thirty at Google (VOI-02). They speak English only (VOI-12).
 
 mod engine;
 mod files;
+mod gemini;
+mod loudness;
 mod pieces;
 mod process;
 mod text;
@@ -15,11 +17,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hobha_domain::{Speed, Voice};
+use hobha_llm::Usage;
 use hobha_onnx::DownloadError;
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
+pub use gemini::{CloudVoices, Gemini, Google};
 pub use hobha_onnx::{ModelFile, Source};
 pub use pieces::{Piece, Pieces};
 pub use process::{VOICES, answer};
@@ -39,6 +43,14 @@ pub struct Speech {
     pub sound: Vec<f32>,
     /// Words that were left out, because the voices cannot read their script.
     pub unspoken: Vec<String>,
+    /// What a service has to be paid for it. `None` for a voice on this computer.
+    pub spent: Option<Spent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spent {
+    pub model: &'static str,
+    pub usage: Usage,
 }
 
 /// In words for the user, and with the technical reason for whoever helps them.
@@ -47,6 +59,8 @@ pub struct Speech {
 pub struct VoiceProblem {
     pub message: &'static str,
     pub details: String,
+    /// Could the same text work at once, if it is tried again?
+    pub try_again: bool,
 }
 
 /// Something that can read a text aloud, on this computer or elsewhere (VOI-02).
@@ -143,6 +157,7 @@ impl SpeechSynth for Kokoro {
             .map_err(|details: String| VoiceProblem {
                 message: "The voices could not be used.",
                 details,
+                try_again: true, // after a crash, its process is started anew only for the next text
             })
     }
 }
@@ -177,7 +192,11 @@ fn not_here(error: DownloadError) -> VoiceProblem {
             why,
         ),
     };
-    VoiceProblem { message, details }
+    VoiceProblem {
+        message,
+        details,
+        try_again: false,
+    }
 }
 
 /// Speaks in this process, for trying it by hand. The app uses [`Kokoro`].

@@ -49,13 +49,15 @@ const own = { description: '', from: { is: 'hobha' }, sends_out: false, dangerou
 const reading = { ...own, name: 'read_document' }
 const voices = (more: Partial<VoicesView> = {}): VoicesView => ({
   are_here: true,
+  has_google_key: false,
   size: 97_587_013,
   so_far: null,
   problem: null,
   voices: [
-    { voice: 'kokoro/am_puck', name: 'Puck', about: 'American man', usual_for: 'emberling' },
-    { voice: 'kokoro/af_heart', name: 'Heart', about: 'American woman', usual_for: 'dewdrop' },
-    { voice: 'kokoro/bf_emma', name: 'Emma', about: 'British woman', usual_for: 'sproutkin' },
+    { voice: 'kokoro/am_puck', name: 'Puck', about: 'American man', is_local: true, usual_for: 'emberling' },
+    { voice: 'kokoro/af_heart', name: 'Heart', about: 'American woman', is_local: true, usual_for: 'dewdrop' },
+    { voice: 'kokoro/bf_emma', name: 'Emma', about: 'British woman', is_local: true, usual_for: 'sproutkin' },
+    { voice: 'gemini/Kore', name: 'Kore', about: 'firm', is_local: false, usual_for: null },
   ],
   ...more,
 })
@@ -69,7 +71,7 @@ const settings = {
   user_takes_part: true, time_limit: null, turn_limit: null, cost_limit_micros: null, last_speaker_seconds: 60, floor_policy: 'round_robin', waiting_counts: true,
   thinking_off_all: false, voices: false, muted: [], shots: { enabled: false, user_may_fire: false, rounds_without_shots: 2, max_shots: null },
 }
-const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {} })
+const person = (id: string, name: string, avatar: string) => ({ id, name, avatar, role: 'speaker', state: 'active', grants: {}, voice: 'kokoro/am_puck' })
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
   settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
@@ -504,6 +506,59 @@ test('voi-01 an agent has the voice of its creature until the user chooses anoth
   await vi.waitFor(() => expect(times('POST /api/sessions')).toBe(1))
   const agents = asked.find((one) => one.what === 'POST /api/sessions')!.body.agents
   expect(agents.map((agent: { voice: unknown }) => agent.voice)).toEqual(['kokoro/af_heart', null])
+})
+
+test('voi-02 a voice from Google says where the words go before it is used', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false })
+  open()
+  await see('To hear it, download the voices in Settings.')
+  expect(shown()).not.toContain('is sent to Google')
+  choose('Voice', 'gemini/Kore')
+  await see('What this agent says aloud is sent to Google, also if its model runs on this computer.')
+  await see('To hear it, add Google Gemini with your key in Settings.')
+  expect(shown().split('download the voices'), 'only for the other agent').toHaveLength(2)
+  expect(document.querySelector('[aria-label^="Listen to"]')).toBeNull()
+  const groups = [...document.querySelectorAll('optgroup')].map((one) => [one.label, one.children.length])
+  expect(groups.slice(0, 2)).toEqual([['On this computer', 3], ['Google Gemini', 1]])
+})
+
+test('voi-02 with a key a voice from Google can be heard without the download', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false, has_google_key: true })
+  answers['POST /api/voices/sample'] = () => new Response(null, { status: 204 })
+  open()
+  await see('To hear it, download the voices in Settings.')
+  choose('Voice', 'gemini/Kore')
+  press('Listen to Kore')
+  await vi.waitFor(() => expect(sent('POST /api/voices/sample')).toEqual([{ voice: 'gemini/Kore' }]))
+})
+
+test('sec-08 a new conversation says whose words are sent to Google', async () => {
+  answers['GET /api/voices'] = () => voices({ are_here: false })
+  await fillIn()
+  choose('Voice', 'gemini/Kore')
+  expect(shown(), 'the voices are off').not.toContain('With voices on')
+  box('Agents speak aloud').click()
+  await see('these agents will only write: Agent 1. Add Google Gemini in Settings.')
+  await see('what these agents say is sent to Google, also if their model runs on this computer: Agent 1.')
+  await see('so agents without a voice from Google will only write.')
+  await see('To send nothing, turn the voices off.')
+  choose('Voice', 'kokoro/am_puck')
+  expect(shown()).not.toContain('With voices on')
+})
+
+test('sec-08 it also says so when the voices are turned on later', async () => {
+  answers['GET /api/voices'] = () => voices({ has_google_key: true })
+  const agents = [{ ...person('a1', 'Sam', 'dewdrop'), voice: 'gemini/Kore' }, person('a2', 'Riya', 'emberling')]
+  talking(session({ agents }))
+  await see('Tea?')
+  press('Change…')
+  await see('Agents speak aloud, from the next turn on')
+  expect(shown()).not.toContain('With voices on')
+  box('Agents speak aloud').click()
+  await see('also if their model runs on this computer: Sam.')
+  expect(shown()).not.toContain('need a key')
+  box('Sam').click()
+  await vi.waitFor(() => expect(shown()).not.toContain('With voices on'))
 })
 
 test('voi-02 without the voices the list is there, and says where to get them', async () => {
@@ -2903,13 +2958,13 @@ test('voi-07 the chat says when a voice did not work', async () => {
   const { send } = talking(session({ settings: { ...settings, voices: true } }))
   await see('Tea?')
   send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
-  send({ type: 'voice_failed', agent: 'a1', turn: 2 })
+  send({ type: 'voice_failed', agent: 'a1', turn: 2, why: 'The limit of your Google key for voices is reached.' })
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea.' })
-  await see('The voice did not work here, so this is only text.')
+  await see('The limit of your Google key for voices is reached. So this is only text.')
   send(said(3, agent('a1'), 'Tea.'))
   send(event(4, 'TurnStarted', { agent: 'a2', tools: [] }))
   await see('Riya is thinking…')
-  expect(shown().split('The voice did not work here').length).toBe(2)
+  expect(shown().split('The limit of your Google key').length).toBe(2)
 })
 
 test('voi-01 voi-06 voices, single agents and the speed can be changed while it runs', async () => {

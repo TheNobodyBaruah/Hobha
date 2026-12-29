@@ -2,9 +2,13 @@
 import type { VoiceView } from "./VoiceView";
 
 /**
- * The voices on this computer.
+ * The voices on this computer, and those of Google.
  */
-export type VoicesView = { are_here: boolean, 
+export type VoicesView = { 
+/**
+ * Are those of this computer downloaded?
+ */
+are_here: boolean, 
 /**
  * How many bytes the download has.
  */
@@ -18,6 +22,10 @@ so_far: number | null,
  */
 problem: string | null, 
 /**
- * All of them, also before they are here. There is one for each creature.
+ * Is there a saved key that Google's voices can use?
+ */
+has_google_key: boolean, 
+/**
+ * All of them, also those that cannot speak yet. First one for each creature, then those of Google.
  */
 voices: Array<VoiceView>, };

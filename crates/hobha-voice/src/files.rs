@@ -6,9 +6,9 @@ use hobha_onnx::{ModelFile, Source};
 pub(crate) const MODEL: &str = "model_quantized.onnx";
 pub(crate) const SIGNS: &str = "tokenizer.json";
 
-/// Its file on this computer, and what it is checked against.
-fn file(voice: Voice) -> (&'static str, &'static str) {
-    match voice {
+/// Its file on this computer, and what it is checked against. `None` for a voice that does not run here.
+fn file(voice: Voice) -> Option<(&'static str, &'static str)> {
+    Some(match voice {
         Voice::Heart => (
             "af_heart.bin",
             "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
@@ -49,11 +49,16 @@ fn file(voice: Voice) -> (&'static str, &'static str) {
             "am_puck.bin",
             "fcf73c989033e9233e0b98713eca600c8c74dcc1614b37009d5450ff4a2274a0",
         ),
-    }
+        _ => return None,
+    })
 }
 
-pub(crate) fn name(voice: Voice) -> &'static str {
-    file(voice).0
+pub(crate) fn name(voice: Voice) -> Option<&'static str> {
+    Some(file(voice)?.0)
+}
+
+pub(crate) fn not_here(voice: Voice) -> String {
+    format!("{} does not run on this computer", voice.name())
 }
 
 /// The address names one fixed state of the files, so they do not change there.
@@ -73,14 +78,16 @@ pub(crate) fn usual() -> Source {
             sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
         },
     ];
-    files.extend(Voice::ALL.map(|voice| {
-        let (name, sha256) = file(voice);
-        ModelFile {
-            name,
-            address: format!("{FROM}/voices/{name}"),
-            size: 522_240,
-            sha256,
-        }
-    }));
+    files.extend(
+        Voice::LOCAL
+            .into_iter()
+            .filter_map(file)
+            .map(|(name, sha256)| ModelFile {
+                name,
+                address: format!("{FROM}/voices/{name}"),
+                size: 522_240,
+                sha256,
+            }),
+    );
     Source(files)
 }

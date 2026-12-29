@@ -18,5 +18,5 @@
   >
     {#each order as speed (speed)}<option value={speed}>{SPEEDS[speed]}</option>{/each}
   </select>
-  <span class="soft">Everywhere in Hobha, from the next sentence on.</span>
+  <span class="soft">Everywhere in Hobha, from the next sentence on. Voices from Google follow it only roughly.</span>
 </label>

@@ -67,7 +67,12 @@ pub enum Live {
         unspoken: Vec<String>,
     },
     /// The voice does not work, so the rest of this turn is only written (VOI-07).
-    VoiceFailed { agent: AgentId, turn: Seq },
+    VoiceFailed {
+        agent: AgentId,
+        turn: Seq,
+        /// For the user.
+        why: String,
+    },
     /// The same as `Text` for the agent's thinking. Only for the user (THK-03).
     Thought {
         agent: AgentId,
