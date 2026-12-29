@@ -4,6 +4,9 @@ Exit code 2 sends Claude back to fix the problem. The same failure is only sent 
 Claude can still stop to ask the owner something; the owner then sees a warning instead.
 """
 
+# The Python that comes with macOS is 3.9, which cannot read `str | None` without this.
+from __future__ import annotations
+
 import hashlib
 import json
 import os

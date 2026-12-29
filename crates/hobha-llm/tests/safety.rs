@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use common::*;
 use hobha_llm::*;
+use serde_json::json;
 use tokio::net::TcpListener;
 
 fn connect(service: Service, address: &str) -> Result<Provider, ProviderError> {
@@ -106,6 +107,42 @@ async fn sec_01_a_key_repeated_by_the_service_is_hidden() {
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains("secret"), "{service:?}: {shown}");
         }
+    }
+}
+
+/// OpenRouter packs the answer of whoever runs the model into its own, with the user's numbers at both.
+#[tokio::test]
+async fn sec_01_an_error_is_shown_in_words_and_without_account_numbers() {
+    let raw = json!({ "status": 404, "title": "Not Found",
+        "detail": "Function 'made-up-function': Not found for account 'made-up-account'" });
+    let nested = json!({ "error": { "message": "Provider returned error", "code": 404,
+        "metadata": { "raw": raw.to_string(), "provider_name": "Nvidia", "is_byok": false } },
+        "user_id": "made-up-user" });
+    let with_key =
+        json!({ "error": { "message": format!("bad key {KEY}") }, "user_id": "made-up-user" });
+    let cases = [
+        (
+            nested.to_string(),
+            "Provider returned error (Nvidia: Function 'made-up-function': Not found)",
+        ),
+        (raw.to_string(), "Function 'made-up-function': Not found"),
+        (
+            json!({ "error": "no such model" }).to_string(),
+            "no such model",
+        ),
+        (with_key.to_string(), "bad key [key]"),
+        // Nothing is lost if Hobha does not understand it.
+        ("404 page not found".into(), "404 page not found"),
+        (r#"{"odd":1}"#.into(), r#"{"odd":1}"#),
+    ];
+    for (body, expected) in cases {
+        let (items, _) = talk(
+            Service::OpenRouter,
+            error("404 Not Found", "", &body),
+            request("m"),
+        )
+        .await;
+        assert_eq!(items, [Err(ProviderError::NotFound(expected.into()))]);
     }
 }
 

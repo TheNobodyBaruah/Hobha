@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: First run on the owner's Mac
+
+- **An error from a provider is shown in its own words, and not as JSON** (SEC-01). OpenRouter's answers name the user's
+  account, and NVIDIA's do too, which must not be seen on a stream. If Hobha finds no words in an answer, it shows all of
+  it as before. Conversations that are already saved keep the old text.
+- **The Stop hook did nothing on macOS.** Python 3.9, which comes with it, could not read the file, and Claude Code takes
+  that for a success. Now it can.
+- **The tests with a pretended Docker start their script once before they measure time.** macOS checks a new program at
+  its first start. That took 0.16 to 0.4 seconds of the 0.6 that two tests allow, so they failed now and then.
+- **The window, the keychain and the 3D room work on macOS.** The speed of the room is not measured there.
+
 ## 2026-12-29: Cloud voices from Google Gemini (M7.4)
 
 **What the owner decided**

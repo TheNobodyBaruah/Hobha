@@ -30,11 +30,27 @@ you are changing. When you report, show the output of the checks that prove the 
 
 ## Things the code does not show
 
-- Shell commands run in a sandbox where each command has its own `localhost`. A test that connects to
-  a database or server started by another command fails there even when the code is right.
+- Shell commands run in a sandbox. In WSL each command has its own `localhost`, so a test that connects
+  to a database or server started by another command fails there even when the code is right.
 - `git` runs outside that sandbox, but only as its own command. Joined to another program with `&&` or
   a pipe it runs inside, where `git add -A` fails on placeholder files.
 - `ui/src/generated/` is written by `ts-rs`. Change the Rust type and regenerate.
 - A migration that has been committed is never edited. Add a new one.
-- The owner's computer runs Windows with WSL. Builds here are Linux builds, so they do not prove
-  anything about the main targets, Windows and macOS.
+- The owner works on Windows with WSL, and on a Mac with an Apple chip. Builds in WSL are Linux builds,
+  so they do not prove anything about the main targets, Windows and macOS. Builds on the Mac prove
+  nothing about Windows.
+- Start Claude in this folder and not in the one above it. Otherwise these settings and hooks are not used.
+
+## On the Mac
+
+There is no Docker. Hobha's own Postgres is in `target/postgres`, and `cargo clean` deletes it.
+`HOBHA_POSTGRES_DIR` has to say where it is; `.claude/settings.local.json` sets it for Claude.
+
+    uv run --no-project --python 3.13 python scripts/get_postgres.py target    # make it again
+    npm --prefix ui run build                                                  # after a change to the page
+    HOBHA_POSTGRES_DIR="$PWD/target/postgres" cargo run --locked -p hobha-desktop
+
+The tests that need a database:
+
+    HOBHA_POSTGRES_DIR="$PWD/target/postgres" cargo run -p hobha-store --example with_postgres -- \
+      cargo test --workspace --exclude hobha-sandbox --lib --bins --tests -- --ignored
