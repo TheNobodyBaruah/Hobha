@@ -2,6 +2,21 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: The next turn is prepared, part 2 (M7.3)
+
+**What the owner decided** (VOI-04)
+
+- **It is always on when voices are on.** There is no switch for it. A prepared reply that is used costs nothing extra.
+- **A thrown-away reply is made again only when its turn comes,** so at most one reply in each turn is wasted. After a
+  message or a shot of the user, the silence is as long as before.
+- **A complete reply survives a pause** if nothing has changed when the conversation goes on. One that is not complete when
+  the pause begins is thrown away.
+- **If preparing fails, nobody is told,** and the model is asked in the normal way when its turn comes.
+- **It also happens with a limit for costs.** A request that is cancelled halfway often reports no cost, so the limit can
+  be passed a little without Hobha knowing.
+- **About half a second of silence between two speakers,** because the next voice could begin after 0.3 seconds, and that
+  may sound rushed.
+
 ## 2026-12-29: Agents speak in conversations, part 1 (M7.3)
 
 **What the owner decided**
