@@ -2402,13 +2402,10 @@ dependencies = [
  "async-trait",
  "axum",
  "fastembed",
- "futures",
  "hobha-context",
- "ort",
- "reqwest",
+ "hobha-onnx",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tokio",
 ]
 
@@ -2472,6 +2469,20 @@ dependencies = [
  "cpal",
  "hobha-domain",
  "uuid",
+]
+
+[[package]]
+name = "hobha-onnx"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "ort",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]

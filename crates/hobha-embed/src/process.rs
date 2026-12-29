@@ -1,15 +1,11 @@
-//! The model in a separate process. ONNX Runtime does not give all its memory back when a model is closed: after
-//! six times, more than a gigabyte was lost. When a process ends, all of it is free again. And if the model
-//! crashes, Hobha goes on.
-//!
-//! The two sides talk in lines of JSON: one question, one answer.
+//! The search model in a process of its own.
 
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::io::{self, BufRead};
+use std::path::{Path, PathBuf};
 
 use hobha_context::{Embedder, ModelProblem};
+use hobha_onnx::{Helper, say};
 use serde::{Deserialize, Serialize};
 
 use crate::{broken, open_here};
@@ -27,62 +23,32 @@ enum Question {
 /// open, and has no numbers.
 type Answer = Result<Vec<Vec<f32>>, String>;
 
-pub(crate) struct Helper {
-    process: Child,
-    questions: ChildStdin,
-    answers: BufReader<ChildStdout>,
-}
+pub(crate) struct Remote(Helper);
 
-impl Helper {
+impl Remote {
     pub(crate) fn start(
-        program: &PathBuf,
-        runtime: &PathBuf,
-        home: &PathBuf,
-    ) -> Result<Helper, ModelProblem> {
-        let mut command = Command::new(program);
-        command
-            .arg(SEARCH_MODEL)
-            .args([runtime, home])
-            // Some builds of ONNX Runtime report to Microsoft. Hobha does not use those. If one ever comes in by
-            // mistake, this turns it off.
-            .env("ORT_DISABLE_TELEMETRY", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no black window
-        let mut process = command.spawn().map_err(broken)?;
-        let (Some(questions), Some(answers)) = (process.stdin.take(), process.stdout.take()) else {
-            return Err(broken("no connection to the helper"));
-        };
-        let mut helper = Helper {
-            process,
-            questions,
-            answers: BufReader::new(answers),
-        };
-        helper.answer()?;
-        Ok(helper)
+        program: &Path,
+        runtime: &Path,
+        home: &Path,
+    ) -> Result<Remote, ModelProblem> {
+        let helper = Helper::start(program, SEARCH_MODEL, runtime, home);
+        let mut remote = Remote(helper.map_err(broken)?);
+        remote.answer()?;
+        Ok(remote)
     }
 
     fn ask(&mut self, question: &Question) -> Result<Vec<Vec<f32>>, ModelProblem> {
-        let mut line = serde_json::to_vec(question).map_err(broken)?;
-        line.push(b'\n');
-        self.questions.write_all(&line).map_err(broken)?;
+        self.0.ask(question).map_err(broken)?;
         self.answer()
     }
 
     fn answer(&mut self) -> Result<Vec<Vec<f32>>, ModelProblem> {
-        let mut line = String::new();
-        self.answers.read_line(&mut line).map_err(broken)?;
-        if line.is_empty() {
-            return Err(broken("the helper has ended"));
-        }
-        let answer: Answer = serde_json::from_str(&line).map_err(broken)?;
+        let answer: Answer = self.0.answer().map_err(broken)?;
         answer.map_err(broken)
     }
 }
 
-impl Embedder for Helper {
+impl Embedder for Remote {
     fn passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, ModelProblem> {
         self.ask(&Question::Passages(texts.to_vec()))
     }
@@ -93,22 +59,11 @@ impl Embedder for Helper {
     }
 }
 
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait(); // or Linux and macOS would keep a trace of it
-    }
-}
-
-/// The other side of [`Helper`]. `given` are the arguments after [`SEARCH_MODEL`]. It ends when nobody can ask
+/// The other side of [`Remote`]. `given` are the arguments after [`SEARCH_MODEL`]. It ends when nobody can ask
 /// any more, so it never stays behind.
 pub fn answer(given: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mut answers = io::stdout().lock();
-    let mut say = |answer: Answer| {
-        serde_json::to_writer(&mut answers, &answer)?;
-        answers.write_all(b"\n")?;
-        answers.flush()
-    };
+    let mut say = |answer: Answer| say(&mut answers, &answer);
     let folders: Vec<PathBuf> = given.map(PathBuf::from).collect();
     let [runtime, home] = folders.as_slice() else {
         return say(Err("two folders are missing".into()));

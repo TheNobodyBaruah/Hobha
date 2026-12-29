@@ -19,6 +19,7 @@ hobha-ingest = { path = "crates/hobha-ingest" }
 hobha-llm = { path = "crates/hobha-llm" }
 hobha-mcp = { path = "crates/hobha-mcp" }
 hobha-media = { path = "crates/hobha-media" }
+hobha-onnx = { path = "crates/hobha-onnx" }
 hobha-orchestrator = { path = "crates/hobha-orchestrator" }
 hobha-sandbox = { path = "crates/hobha-sandbox" }
 hobha-server = { path = "crates/hobha-server" }
@@ -41,8 +42,8 @@ dotenvy = "0.15.7"
 ego-tree = "0.11.0"
 encoding_rs = "0.8.44"
 # Without its own downloads: Hobha asks the user first, and checks what it gets. Where ONNX Runtime comes from
-# depends on the system, see `crates/hobha-embed/Cargo.toml`.
-fastembed = { version = "8.1.2", default-features = false, features = ["fancy-regex"] }
+# depends on the system, see `crates/hobha-onnx/Cargo.toml`.
+fastembed = { version = "8.1.2", default-features = false, features = ["fancy-regex", "onnx"] }
 # Only for tests.
 flate2 = "1"
 futures = "0.3.34"
@@ -51,7 +52,7 @@ keyring = "4.2.0"
 # The same version as in pdf-extract. Only tests use it, to write PDF files.
 lopdf = { version = "0.42", default-features = false }
 # The version that fastembed needs.
-ort = { version = "=2.0.0-rc.15", default-features = false }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-24", "std"] }
 pdf-extract = "0.12.1"
 quick-xml = "0.43.0"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
