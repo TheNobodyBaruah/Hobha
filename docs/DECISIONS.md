@@ -2,6 +2,29 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-29: Agents speak in conversations, part 1 (M7.3)
+
+**What the owner decided**
+
+- **Agents never talk over each other and never cut each other off,** and there is no option for it. So the mode "Talk over
+  each other" (RUN-03, M9.1) is dropped. It was planned for Phase 9, and nothing of it was built. The database has an unused
+  column `overlap` and events have an unused field `replying_to`. Both stay, because saved conversations have them.
+  M9.1 would also have let agents with one key share its rate limit. That is still RUN-11, and needs a place in Phase 9.
+- **Every reply gets read to its end.** Only what the user does ends one early, and at once: Stop, a shot at the speaker, and
+  "Skip". The clock cuts off no voice: the 60 seconds of Q4 only limit a model that is still writing.
+- **A sentence that has begun is kept whole,** marked "cut off", because the user could already read it. Later ones are
+  dropped. This changes VOI-09, which kept only what was heard.
+- **If the connection to a model breaks after something was heard,** that stays, marked "cut off".
+- **If Hobha closes or crashes during a speech,** the conversation is paused and the turn is made again. This was the open
+  question of M7.0.
+- **"Skip"** shows the rest at once as text. It counts as said, so the others know it.
+- **A private talk stays text while a conversation speaks,** so nobody hears two at once.
+- **"Voices on" is off at first,** also in a private talk, and can be changed at any time, from the next turn on.
+- **An agent that is muted only writes.** "Mute" for everything keeps the pace, without sound.
+- **One speed for the whole app:** 0.8, 1, 1.2 or 1.5 times.
+- **Settings also gets the volume and "Mute",** and the ten voices are made equally loud.
+- **Two pull requests.** This one, which the owner listens to before merging. Then preparing the next turn (VOI-04), alone.
+
 ## 2026-12-29: Local voices (M7.2)
 
 **What the owner decided:** the plan of this milestone, with one voice for each creature, and that agents begin to speak
