@@ -575,7 +575,9 @@ async fn voi_06_whoever_is_muted_meanwhile_only_writes_what_was_prepared() {
 #[tokio::test(start_paused = true)]
 async fn voi_01_preparing_does_not_let_another_conversation_speak() {
     let began = Instant::now();
-    let table = started(aloud(2), vec![vec![MockReply::says(LONG)], vec![]]).await;
+    // The first sentence of the next one is ready only after the switch was pressed.
+    let scripts = vec![vec![MockReply::says(LONG)], vec![after_thinking(ALSO_LONG)]];
+    let table = started(aloud(2), scripts).await;
     pass(seconds(3)).await;
     *table.heard.free_since.lock().unwrap() = None; // before the start, everybody may speak
     table.talk.change(Setting::Voices(false)).await.unwrap();
