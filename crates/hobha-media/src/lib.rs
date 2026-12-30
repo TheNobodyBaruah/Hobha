@@ -1,7 +1,8 @@
 //! Audio mixing, window capture, ffmpeg and YouTube.
 //!
 //! So far only the sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds of a shot,
-//! `speech` fits voices to the mixer, and [`Player`] plays them on this computer. Recording (Phase 8) will take the sound from the same mixer.
+//! `speech` fits voices to the mixer, and [`Player`] plays them on this computer. A [`Tape`] is what a recording hears of
+//! the same sounds (REC-01).
 
 mod device;
 mod effects;
@@ -9,6 +10,10 @@ mod feed;
 mod mixer;
 mod player;
 mod speech;
+mod tape;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use hobha_domain::{Avatar, SessionId};
 
@@ -16,6 +21,12 @@ pub use effects::{Side, scene, side_of, user_side};
 pub use mixer::{Frame, Mixer, Of, RATE};
 pub use player::Player;
 pub use speech::VOICE_RATE;
+pub use tape::Tape;
+
+/// If somebody panicked while they had it, a few numbers may be wrong. That is no reason to go silent for good.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Who fires in the scene of a shot (ELM-07, ELM-14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +83,10 @@ pub trait Speakers: Send + Sync {
     fn silence(&self, session: SessionId);
 
     fn set(&self, loudness: Loudness);
+
+    /// Records what is heard of this conversation from `started` on, whatever the volume, "Mute" and the sound device do.
+    /// The sound comes `delay` later than it was, because the picture does so too.
+    fn record(&self, session: SessionId, started: Instant, delay: Duration) -> Tape;
 }
 
 /// For tests, and for Hobha without its window.
@@ -90,4 +105,8 @@ impl Speakers for Silent {
     fn silence(&self, _: SessionId) {}
 
     fn set(&self, _: Loudness) {}
+
+    fn record(&self, session: SessionId, started: Instant, delay: Duration) -> Tape {
+        Mixer::default().record(session, started, delay)
+    }
 }

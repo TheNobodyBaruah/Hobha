@@ -1,10 +1,11 @@
 //! Brings the sound of the mixer into the form that a device wants.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use cpal::{FromSample, Sample};
 
+use crate::lock;
 use crate::mixer::{Frame, Mixer, RATE};
 
 /// How many frames are taken from the mixer at once, about 5 milliseconds.
@@ -62,8 +63,7 @@ impl Feed {
     fn take(&mut self) -> Frame {
         if self.used == TOGETHER {
             // Whoever else has the mixer only changes a few numbers in it, so this wait is very short.
-            let mut mixer = self.mixer.lock().unwrap_or_else(PoisonError::into_inner);
-            mixer.fill(&mut self.ready, Instant::now());
+            lock(&self.mixer).fill(&mut self.ready, Instant::now());
             self.used = 0;
         }
         self.used += 1;

@@ -1,8 +1,12 @@
 //! Adds up everything that is heard now. It only calculates, so it can be tested without a sound device.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hobha_domain::SessionId;
+
+use crate::lock;
+use crate::tape::{Tape, ToTape};
 
 /// How many frames make one second.
 pub const RATE: usize = 48_000;
@@ -12,7 +16,7 @@ pub type Frame = [f32; 2];
 
 /// Everything gets louder or softer over this many seconds. A sudden change would make a click.
 const FADE: f32 = 0.015;
-const FADE_STEP: f32 = 1.0 / (FADE * RATE as f32);
+pub(crate) const FADE_STEP: f32 = 1.0 / (FADE * RATE as f32);
 /// From here on the limit begins to work.
 const SOFT_FROM: f32 = 0.8;
 
@@ -32,7 +36,8 @@ struct Clip {
     ticket: u64,
     of: Of,
     began: Instant,
-    frames: Option<Vec<Frame>>,
+    /// Shared with the recordings, which may still need them when nobody hears them any more.
+    frames: Option<Arc<Vec<Frame>>>,
     /// The frame that comes next. `None` until it is heard on the device that is open now.
     next: Option<usize>,
     /// From 0 to 1. It rises at the beginning, and falls once the sound is to stop.
@@ -43,7 +48,7 @@ struct Clip {
 impl Clip {
     /// Is there anything left to hear at this time?
     fn has_more(&self, now: Instant) -> bool {
-        let lasts = |frames: &Vec<Frame>| Duration::from_secs_f64(length(frames.len()));
+        let lasts = |frames: &Arc<Vec<Frame>>| Duration::from_secs_f64(length(frames.len()));
         let is_over = |frames| now.saturating_duration_since(self.began) >= lasts(frames);
         !self.stops && !self.frames.as_ref().is_some_and(is_over)
     }
@@ -60,6 +65,8 @@ pub struct Mixer {
     /// How loud everything is now, and how loud it will be in a moment.
     gain: f32,
     wanted: f32,
+    /// Those who record. They are told of each sound, and then follow a clock of their own.
+    tapes: Vec<ToTape>,
 }
 
 impl Default for Mixer {
@@ -69,6 +76,7 @@ impl Default for Mixer {
             tickets: 0,
             gain: 1.0,
             wanted: 1.0,
+            tapes: Vec::new(),
         }
     }
 }
@@ -92,24 +100,50 @@ impl Mixer {
 
     /// Does nothing if the sound was silenced meanwhile.
     pub fn deliver(&mut self, ticket: u64, frames: Vec<Frame>) {
-        if let Some(clip) = self.clips.iter_mut().find(|clip| clip.ticket == ticket) {
-            clip.frames = Some(frames);
-        }
+        self.give(ticket, frames, None);
     }
 
     /// The same for a sound that has not begun yet, and begins now. Nothing of a voice may be missing at its beginning.
     /// Says whether it begins, or was silenced meanwhile.
     pub fn begin(&mut self, ticket: u64, frames: Vec<Frame>, now: Instant) -> bool {
+        self.give(ticket, frames, Some(now))
+    }
+
+    fn give(&mut self, ticket: u64, frames: Vec<Frame>, begins: Option<Instant>) -> bool {
         let Some(clip) = self.clips.iter_mut().find(|clip| clip.ticket == ticket) else {
             return false;
         };
-        clip.began = now;
-        clip.frames = Some(frames);
+        clip.began = begins.unwrap_or(clip.began);
+        let frames = clip.frames.insert(Arc::new(frames));
+        // A recording that has ended is forgotten here.
+        self.tapes.retain(|tape| {
+            let tape = tape.upgrade();
+            if let Some(tape) = &tape {
+                lock(tape).add(clip.of, clip.began, frames);
+            }
+            tape.is_some()
+        });
         true
     }
 
+    /// Records this conversation from `started` on. What is heard of it at that moment is in it as well. See [`Tape`].
+    #[must_use]
+    pub fn record(&mut self, session: SessionId, started: Instant, delay: Duration) -> Tape {
+        let tape = Tape::new(session, started, delay);
+        for clip in self.clips.iter().filter(|clip| !clip.stops) {
+            if let Some(frames) = &clip.frames {
+                lock(tape.kept()).add(clip.of, clip.began, frames);
+            }
+        }
+        self.tapes.push(Arc::downgrade(tape.kept()));
+        tape
+    }
+
     /// Everything that `which` says yes to ends now, with a very short fade.
-    pub fn silence(&mut self, which: impl Fn(Of) -> bool) {
+    pub fn silence(&mut self, which: impl Fn(Of) -> bool, now: Instant) {
+        for tape in self.tapes.iter().filter_map(ToTape::upgrade) {
+            lock(&tape).silence(&which, now);
+        }
         for clip in &mut self.clips {
             clip.stops |= which(clip.of);
         }
@@ -181,7 +215,7 @@ impl Mixer {
 }
 
 /// Never louder than 1. What is soft stays as it is, and only the loudest moments are pressed together.
-fn limited(one: f32) -> f32 {
+pub(crate) fn limited(one: f32) -> f32 {
     let size = one.abs();
     if size <= SOFT_FROM {
         return one;
@@ -265,11 +299,11 @@ mod tests {
         plays(&mut mixer, one, 0.5, now);
         plays(&mut mixer, other, 0.25, now);
         let mut heard = next(&mut mixer, 1000, now);
-        mixer.silence(|of| of == one);
+        mixer.silence(|of| of == one, now);
         heard.extend(next(&mut mixer, FADED, now));
         assert_eq!(heard.last(), Some(&[0.25, -0.25]));
         assert!(largest_step(&heard) < 0.002);
-        mixer.silence(|_| true);
+        mixer.silence(|_| true, now);
         assert!(!mixer.is_busy(now));
         assert_eq!(next(&mut mixer, FADED, now).last(), Some(&[0.0; 2]));
         mixer.tidy(now);
@@ -282,7 +316,7 @@ mod tests {
         let (mut mixer, one) = (Mixer::default(), session());
         let ticket = mixer.announce(one, now);
         assert!(mixer.is_busy(now));
-        mixer.silence(|of| of == one);
+        mixer.silence(|of| of == one, now);
         mixer.deliver(ticket, vec![[0.5; 2]; RATE]);
         assert!(!mixer.is_busy(now));
         assert_eq!(next(&mut mixer, 100, now), [[0.0; 2]; 100]);
