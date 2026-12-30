@@ -25,6 +25,7 @@ becomes an MP4 at the next start. The file has the date and the topic in its nam
 - The reason of a refused tool, the words of a voice service that failed, and any other fault are not in the video either. There it only says that something
   did not work. "Show more" and "Change…" say what, and cover the video.
 - The first words of a tool ("Sam uses “Read files”") stay visible, without what was asked for.
+- The lines with the sources under a message stay as they are, so the names of the user's files can be seen in the video. The owner decided this.
 
 **Other decisions**
 
