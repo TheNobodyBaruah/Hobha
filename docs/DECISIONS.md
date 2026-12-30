@@ -2,6 +2,32 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: The sound of a recording (M8.1, first step)
+
+**How it works** (`crates/hobha-media/src/tape.rs`)
+
+- **A recording has a place of its own in the sounds,** and is not a second listener of the mixer. The mixer remembers for each
+  sound how far the device is, so a second one asking would have disturbed what the user hears. A `Tape` only gets told
+  which sound begins or is silenced, and when. It calculates the rest from the time.
+- **It takes the sounds before the volume and "Mute",** and needs no sound device (REC-01). A test compares six cases, such as muted,
+  no device, and headphones that are pulled out. All six recordings are exactly the same.
+- **The recorder's clock drives it.** It asks for everything up to now, and never gets what has not happened yet. So sound and
+  picture cannot drift apart, and a recorder that was held up misses nothing.
+- **It hears only one conversation.** Private talks can speak while it is paused, and "Listen" in Settings too. Neither is
+  recorded (REC-06, LIV-06).
+- **The sound can wait for the picture.** How long is a number that the recorder gives, about 90 ms on Windows and 40 on the Mac.
+- **With "Sound effects" off, the recording has none either.** That switch says what belongs to a scene, and not how loud it is.
+
+**Tried on the owner's Windows PC,** with real voices and `qwen3.5:4b`: 48 seconds with everything muted and a shot of the user,
+and 41 seconds through the real sound device. All 14 sentences are in the recordings, within 0.02 ms of
+the moment at which the conversation said that they began. The shot and the Stop are in it, and there is no sound where nobody
+spoke. The recorder never needed more than 2.2 ms for one reading.
+
+**Not measured:** whether 90 ms is still right with real voices. That needs the picture, so it belongs to the capture step.
+
+**A fault in the tests, not in Hobha:** to see whether a test notices it, Claude let a recording read the future. Then a loop
+in the tests never ended and took all memory, and Linux ended Claude Code three times. The loop has an end now.
+
 ## 2026-12-30: What the owner decided about recording (for M8.1)
 
 The owner agreed to all of this before anything was built. The PRD has it in Q5, Q7, REC-01, REC-02, REC-06, LIV-06 and section 13.
