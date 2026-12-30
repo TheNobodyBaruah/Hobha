@@ -17,14 +17,19 @@ record() { # NAME SCENARIO SECONDS
 }
 second() { # NAME
   echo "== $1"
-  target/release/s3-capture "$work/$1" pinray-second "$encoder" "$tools/ffmpeg" second 0 || failed=1
+  target/release/s3-capture "$work/$1" pinray-second "$encoder" "$tools/ffmpeg" "${2:-second}" 0 || failed=1
   cat "$work/$1/trace.txt"
   tail -n 5 "$work/$1/ffmpeg.log"
   python3 analyse2.py "$work/$1" "$tools" || failed=1
 }
 if [ "$(uname)" = Darwin ]; then
-  second changed
-  S3_USUAL_OCCLUSION=1 second usual
+  # Stage Manager, as on the owner's Mac.
+  defaults write com.apple.WindowManager GloballyEnabled -bool true
+  killall WindowManager Dock || true
+  sleep 5
+  defaults read com.apple.WindowManager
+  S3_STRIP_RAW=1 second raw strip
+  second kept strip
   exit $failed
 fi
 if [ "$(uname)" = Linux ]; then

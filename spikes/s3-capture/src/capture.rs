@@ -149,6 +149,16 @@ fn while_visible(window: isize, shared: &Arc<Shared>) -> Result<(), String> {
                 black_since = None;
                 last_picture = Instant::now();
                 good += 1;
+                if good % 60 == 0 && std::env::var_os("S3_STRIP_RAW").is_some() {
+                    let alpha = |x: usize, y: usize| bgra[(y * width + x) * 4 + 3];
+                    let row = (0..8)
+                        .map(|n| alpha(width * n / 8, height / 2))
+                        .collect::<Vec<_>>();
+                    crate::trace(&format!(
+                        "picture {good}: {width}x{height}, alpha in the middle row {row:?}, corner {}",
+                        alpha(0, 0)
+                    ));
+                }
                 if good == 1 {
                     crate::trace(&format!(
                         "first good picture {width}x{height}, {} ms after this session began",

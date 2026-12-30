@@ -127,6 +127,11 @@ for i, step in enumerate(steps):
         for n, late in enumerate([0.1, 0.3, 0.6]):
             ffmpeg("-y", "-ss", str(begins + late), "-i", mp4, "-frames:v", "1", "-vf", "scale=960:-1", str(out / f"step{i:02}-{n}.png"))
 
+if "covered" not in spans:  # the scenario "strip" has no marks, it only looks
+    edges = ffmpeg("-i", mp4, "-map", "0:v", "-vf", "fps=2,scale=48:27:flags=area,format=gray", "-f", "rawvideo", "pipe:1")
+    dark = [round(100 * sum(v < 6 for v in edges[i:i + 1296]) / 1296) for i in range(0, len(edges) - 1295, 1296)]
+    print("how much of the picture is black, in percent, twice a second:", dark)
+    sys.exit()
 print("marks:")
 for name in ["covered", "another Space"]:
     a, b, _, draws = spans[name]

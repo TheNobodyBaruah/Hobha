@@ -12,6 +12,8 @@
 
 mod capture;
 mod record;
+#[cfg(target_os = "macos")]
+mod seen;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -160,6 +162,32 @@ fn second_test(app: &AppHandle, window: &WebviewWindow, start: Instant) -> Vec<V
     steps
 }
 
+/// Stage Manager on a Mac: what happens when the window is minimised, and when another app comes to the front?
+fn strip_test(window: &WebviewWindow, start: Instant) -> Vec<Value> {
+    let mut steps = Vec::new();
+    let mut step = |name: &str, seconds: u64| {
+        steps.push(json!({ "name": name, "at": start.elapsed().as_secs_f64() }));
+        trace(&format!("step: {name}"));
+        thread::sleep(Duration::from_secs(seconds));
+    };
+    let app = |arguments: &[&str]| {
+        let done = process::Command::new("open").args(arguments).status();
+        trace(&format!("open {arguments:?}: {done:?}"));
+    };
+    step("normal", 8);
+    app(&["-a", "TextEdit"]);
+    step("another app", 10);
+    window.set_focus().unwrap();
+    step("clicked again", 8);
+    window.minimize().unwrap();
+    step("minimised", 10);
+    window.unminimize().unwrap();
+    step("unminimised", 5);
+    window.set_focus().unwrap();
+    step("and focused", 6);
+    steps
+}
+
 /// WebKit stops a page that it believes to be covered. This asks it not to look. Apple does not document it, so the web
 /// view is asked first whether it knows it.
 #[cfg(target_os = "macos")]
@@ -211,16 +239,44 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         }
     });
     let (for_minimised, watched) = (shared.clone(), window.clone());
+    let id = window_id(window);
     thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        let mut last_line = String::new();
         while !for_minimised.stop.load(Ordering::Relaxed) {
-            let now = watched.is_minimized().unwrap_or(false);
+            #[allow(unused_mut)]
+            let mut now = watched.is_minimized().unwrap_or(false);
+            #[cfg(target_os = "macos")]
+            if let Some((rect, on_screen)) = u32::try_from(id).ok().and_then(seen::shown) {
+                let scale = watched.scale_factor().unwrap_or(1.0);
+                let own = watched
+                    .outer_size()
+                    .unwrap_or_default()
+                    .to_logical::<f64>(scale);
+                let line = format!(
+                    "the Mac shows {:.0}x{:.0} at {:.0},{:.0}, on the screen: {on_screen}; the window says {:.0}x{:.0}, minimised {now}",
+                    rect.size.width,
+                    rect.size.height,
+                    rect.origin.x,
+                    rect.origin.y,
+                    own.width,
+                    own.height
+                );
+                if line != last_line {
+                    trace(&line);
+                    last_line = line;
+                }
+                if env::var_os("S3_STRIP_RAW").is_none() {
+                    now |=
+                        rect.size.width < own.width * 0.95 || rect.size.height < own.height * 0.95;
+                }
+            }
             if for_minimised.minimised.swap(now, Ordering::Relaxed) != now {
                 trace(&format!("the window says: minimised = {now}"));
             }
             thread::sleep(Duration::from_millis(15));
         }
     });
-    let id = window_id(window);
     trace(&format!(
         "found the window id; window {:?}, screen {:?}",
         window.inner_size().unwrap(),
@@ -247,6 +303,8 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         edge_cases(app, window, start)
     } else if scenario == "second" {
         second_test(app, window, start)
+    } else if scenario == "strip" {
+        strip_test(window, start)
     } else {
         let end = Duration::from_secs(seconds.parse().unwrap());
         while start.elapsed() < end && !shared.stop.load(Ordering::Relaxed) {
@@ -277,7 +335,9 @@ fn main() {
     let out = std::path::absolute(args.first().expect("an output folder")).unwrap();
     fs::create_dir_all(&out).unwrap();
     let edge = args.get(4).is_some_and(|scenario| scenario == "edge");
-    let second = args.get(4).is_some_and(|scenario| scenario == "second");
+    let second = args
+        .get(4)
+        .is_some_and(|scenario| scenario == "second" || scenario == "strip");
 
     let _ = TRACE.set((out.join("trace.txt"), Instant::now()));
     let trouble = out.join("trouble.txt");
