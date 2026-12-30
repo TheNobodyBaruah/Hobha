@@ -21,7 +21,7 @@ import { BEATS, SCENE, type Shot } from './stage/scene'
 import type { Kept } from './stage/view'
 import { advance, happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { grantChanged, inputWords, withoutTools, type Call } from './tools'
-import { ENDINGS, addressed, amount, aside, authorName, settingChanged, type ThoughtKind } from './words'
+import { ENDINGS, addressed, amount, aside, authorName, costSoFar, settingChanged, type ThoughtKind } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
@@ -36,6 +36,8 @@ export interface Line {
   aside?: string
   /** What can be opened below a small line, such as a summary (CTX-03). */
   more: string
+  /** What stands there in a recording instead of `text`, which can name costs or an account (LIV-06). */
+  aired?: string
   /** For a small line about a tool that an agent uses. `text` is then what the agent said on the way. */
   call: Call | null
 }
@@ -137,6 +139,10 @@ export class Talk {
   /** What the user is typing, and to whom. */
   typed = $state('')
   to = $state<AgentId | null>(null)
+  /** What else the user has opened on this screen. Each of them is covered in a recording (LIV-06). */
+  shows = $state({ change: false, thoughts: false, dialog: false })
+  /** The lines of the chat whose details are open, by their number. */
+  details = $state<number[]>([])
   /** Everything from before the window opened it is here. */
   complete = $state(false)
   /** Shows a conversation that has ended once more, from its events. */
@@ -232,6 +238,25 @@ export class Talk {
   isOut(agent: { id: AgentId; state: AgentState }): boolean {
     return agent.state !== 'active' && agent.id !== this.scene?.shooter && agent.id !== this.scene?.target
   }
+
+  /** Why this screen may not be seen in a recording now, in words that go on after "Covered". Empty if it may (LIV-06). */
+  secret(withThoughts: boolean): string {
+    if (this.question) return 'until you have answered the question'
+    if (this.shows.change) return 'while “Change…” is open'
+    if (this.shows.thoughts && !withThoughts) return 'while “Agent thoughts” is open'
+    if (this.shows.dialog) return 'while you save a file'
+    if (this.details.length > 0) return 'while “Show more” is open'
+    return ''
+  }
+
+  /** What it has cost so far, in words (UI-03). */
+  get spent(): string {
+    const unknown = this.withoutPrice.map((agent) => (agent ? this.name({ agent }) : 'The summary'))
+    return costSoFar(this.tokens, this.cost, unknown, this.session?.settings.cost_limit_micros ?? null)
+  }
+
+  /** Asks for the newest view, for what no event tells, such as a finished video. */
+  refresh = (): Promise<void> => this.#lookAgain()
 
   /** Somebody is speaking aloud, and the rest can be skipped (VOI-06). */
   get isHeard(): boolean {
@@ -605,8 +630,8 @@ export class Talk {
   }
 
   #happened(event: Event) {
-    const note = (text: string, more = '') =>
-      this.lines.push({ seq: event.seq, author: null, text, to: null, cutOff: false, sources: [], more, call: null })
+    const note = (text: string, more = '', aired?: string) =>
+      this.lines.push({ seq: event.seq, author: null, text, aired, to: null, cutOff: false, sources: [], more, call: null })
     // The user can say or change something while the summary is being written.
     if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning', 'GrantChanged', 'ToldTheRest'].includes(event.kind)) this.summing = false
     switch (event.kind) {
@@ -693,7 +718,8 @@ export class Talk {
         this.#endTurn()
         const { agent, reason } = event.payload
         if (typeof reason === 'object' && reason) {
-          note(`${this.name({ agent })} could not answer: ${reason.failed}`)
+          const whose = this.name({ agent })
+          note(`${whose} could not answer: ${reason.failed}`, '', `${whose} could not answer.`)
           this.stuck = this.partner !== null
         }
         return
@@ -711,7 +737,8 @@ export class Talk {
         return
       case 'MessagesLeftOut': {
         const { agent, why } = event.payload
-        note(`${this.name({ agent })} goes on without the oldest messages, because there is no summary: ${why}`)
+        const what = `${this.name({ agent })} goes on without the oldest messages, because there is no summary`
+        note(`${what}: ${why}`, '', `${what}.`)
         return
       }
       case 'ShotFired': {
@@ -762,7 +789,11 @@ export class Talk {
         return
       case 'SettingChanged':
         if (event.payload.name === 'time_limit') this.#announcedEnd = null
-        note(settingChanged(event.payload, (agent) => this.name({ agent })))
+        note(
+          settingChanged(event.payload, (agent) => this.name({ agent })),
+          '',
+          event.payload.name === 'cost_limit_micros' ? 'The cost limit was changed.' : undefined,
+        )
         return
       case 'UsageRecorded': {
         const { agent, input_tokens, output_tokens, cost_micros } = event.payload

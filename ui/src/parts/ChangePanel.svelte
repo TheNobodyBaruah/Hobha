@@ -25,9 +25,11 @@
     talk: Talk
     choices: Choices
     settings: Settings
+    /** Then the bar above does not show what it costs. The video is covered while this is open. */
+    recorded: boolean
     onclose: () => void
   }
-  let { api, talk, choices, settings, onclose }: Props = $props()
+  let { api, talk, choices, settings, recorded, onclose }: Props = $props()
 
   // The form starts with what is true now. Later changes must not overwrite what the user fills in.
   // svelte-ignore state_referenced_locally
@@ -219,6 +221,7 @@
       {#if voicesOn}<VoiceSpeed {choices} />{/if}
     </fieldset>
   </div>
+  {#if recorded}<p>So far: {talk.tokens.toLocaleString()} tokens, {talk.spent}.</p>{/if}
   {#if !talk.partner}<LimitFields bind:limits hint={soFar} />{/if}
   {#if tools.length > 0}
     <fieldset aria-label="Tools">

@@ -844,7 +844,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
 | `PUT /api/sessions/{id}/model` | Another model for an after-talk |
-| `POST /api/recordings/start` · `/stop` | Recording |
+| `GET /api/recordings` · `POST /api/recordings/start` · `/stop` · `/discard` · `/cover` · `/uncover` | Recording, and what may be seen in it |
 | `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |
 
 The event stream uses server-sent events read with `fetch`, not the browser's `EventSource`, which cannot send the `Authorization` header.

@@ -18,6 +18,16 @@ export function clock(milliseconds: number, up = false): string {
   return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`
 }
 
+export const NO_RECORDING = 'Hobha can record only on Windows and on a Mac for now.'
+
+/** What the app says when it could not open something. It sends an `OpenProblem`. */
+export const opening = (error: unknown, otherwise: string): string =>
+  (error as { message?: string } | null)?.message ?? otherwise
+
+/** A day and a time, as the user's computer writes them. */
+export const moment = (time: string): string =>
+  new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
 /** Without the unit. */
 export const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(0)
 

@@ -6,6 +6,7 @@ import type { AppChoices } from './generated/AppChoices'
 import type { ApprovedTool } from './generated/ApprovedTool'
 import type { ConfirmRequest } from './generated/ConfirmRequest'
 import type { Connection } from './generated/Connection'
+import type { Covered } from './generated/Covered'
 import type { DocumentView } from './generated/DocumentView'
 import type { GrantMode } from './generated/GrantMode'
 import type { HttpToolRequest } from './generated/HttpToolRequest'
@@ -22,6 +23,8 @@ import type { PromptPreview } from './generated/PromptPreview'
 import type { ProviderRequest } from './generated/ProviderRequest'
 import type { ProviderView } from './generated/ProviderView'
 import type { Reason } from './generated/Reason'
+import type { RecordRequest } from './generated/RecordRequest'
+import type { RecorderView } from './generated/RecorderView'
 import type { SavedAgent } from './generated/SavedAgent'
 import type { SavedAgentRequest } from './generated/SavedAgentRequest'
 import type { SayRequest } from './generated/SayRequest'
@@ -38,6 +41,7 @@ import type { SkipRequest } from './generated/SkipRequest'
 import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
+import type { UncoverRequest } from './generated/UncoverRequest'
 import type { Update } from './generated/Update'
 import type { Voice } from './generated/Voice'
 import type { VoicesView } from './generated/VoicesView'
@@ -139,11 +143,27 @@ export class Api {
   tryVoice = (voice: Voice): Promise<void> =>
     this.#ask('POST', '/api/voices/sample', { voice } satisfies SampleRequest)
 
+  recorder = (): Promise<RecorderView> => this.#ask('GET', '/api/recordings')
+  /** Begins a recording, covered. The answer comes when it runs, which can take some seconds. */
+  record = (session: string): Promise<RecorderView> =>
+    this.#ask('POST', '/api/recordings/start', { session } satisfies RecordRequest)
+  /** The answer comes when the file is complete. */
+  stopRecording = (): Promise<RecorderView> => this.#ask('POST', '/api/recordings/stop')
+  /** The same for a conversation that could not begin. Its video is thrown away. */
+  discardRecording = (): Promise<RecorderView> => this.#ask('POST', '/api/recordings/discard')
+  /** After the answer, nothing of the window gets into the video (LIV-06). */
+  cover = (): Promise<Covered> => this.#ask('POST', '/api/recordings/cover')
+  /** `ticket` is from the last `cover`. */
+  uncover = (ticket: number): Promise<void> =>
+    this.#ask('POST', '/api/recordings/uncover', { ticket } satisfies UncoverRequest)
+
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)
   create = (setup: NewSessionRequest): Promise<SessionView> => this.#ask('POST', '/api/sessions', setup)
   session = (id: string): Promise<SessionView> => this.#ask('GET', `/api/sessions/${id}`)
-  deleteSession = (id: string): Promise<void> => this.#ask('DELETE', `/api/sessions/${id}`)
+  /** `videos`: also those of it that are on the disk (HIST-08). */
+  deleteSession = (id: string, videos = false): Promise<void> =>
+    this.#ask('DELETE', `/api/sessions/${id}${videos ? '?recordings=true' : ''}`)
   /** The private talk with one agent of an ended conversation. There is one with each agent (AFT-01). */
   aftertalk = (id: string, agent: AgentId): Promise<SessionView> =>
     this.#ask('POST', `/api/sessions/${id}/aftertalks`, { agent } satisfies AftertalkRequest)

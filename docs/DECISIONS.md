@@ -2,6 +2,47 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
+
+**The owner agreed** to these seven points: tokens are hidden while recording, as the cost is, also from the user. "Change…" shows both, and
+covers the video. "Agent thoughts" cover it too, unless a box is ticked, which is off for each new recording. A question about a tool covers it until
+the answer. The button is in the top bar, and the red sign on every screen. A recording ends 5 seconds after its conversation. If Hobha is closed, it
+becomes an MP4 at the next start. The file has the date and the topic in its name.
+
+**How nothing else gets into the video** (`air.svelte.ts`)
+
+- **The page does not draw anything else as long as the video can see it.** A click on Settings changes nothing on the screen until the app has
+  said that the video is covered. A place in the page that somebody forgets is therefore not shown, instead of being recorded.
+- **Every cover gives a new number, and only the newest one can open the video again.** So a request that comes late, or a page that was
+  loaded again, cannot open it.
+- **If covering fails,** the conversation stays on the screen. The sign says why, and "Stop recording" still works.
+
+**Covered or worded differently, although the seven points do not name it.** "If Hobha is not sure, it covers" (LIV-06):
+
+- "Show more" of a tool and "Read the summary" cover the video while they are open. So does the dialog for saving a file, because a Mac draws it as a
+  part of the window.
+- What a provider says about a fault can name an account, and the line about a new cost limit names money. While recording, both are said without that.
+- The first words of a tool ("Sam uses “Read files”") stay visible, without what was asked for.
+
+**Other decisions**
+
+- **One task owns a recording** and is the only one that ends it, whoever asks for that: the user, the end of the conversation, a full disk, or closing.
+- "Record from the beginning" starts the recording first. If that fails, the conversation does not start. If the conversation cannot start, its empty
+  video is thrown away. This can only happen to a draft: `discard` keeps the video of anything that has begun.
+- **The page never hears where a video is, except as text in Settings.** Four new commands open a video, show it in its folder, tell the folder and let
+  the user choose one. They take only the number of a recording, or nothing (SEC-07).
+- Deleting a conversation keeps its videos, unless a box is ticked. Such a video then belongs to no conversation, and only the folder shows it.
+- `objc2` is a new direct dependency, on a Mac only. Tauri has the same version already. It asks for the number of the window and sets the private
+  switch for a covered window.
+
+**A fault of the recorder, found by a test that failed now and then:** if the recorder was behind when it was stopped, the last thing on the screen was
+missing in the video. It holds a new picture back until its sound is due, and stopped just before that. Now the very last picture shows what it holds
+back. The length stays as it was. Before, the test failed in some runs, also with the code of the last step. After, 16 runs in a row passed.
+
+**The two tests that fail on GitHub's Mac** (still open since the last entry) now say when everything really happened. The sound is right there. The pictures
+are 0.01 to 0.11 s late, because that computer is too slow and the recorder then repeats the old picture. **Only there, a test allows 0.2 s instead of
+0.08 s, and only for late pictures.** A picture that is too early fails everywhere. This does not show how a real Mac does: the owner's trial has to.
+
 ## 2026-12-30: Why the picture stood still after a change of size (M8.1, REC-01)
 
 **The cause: Hobha opened a new capture session for every size,** and that can take seconds when the processors are busy. Until the

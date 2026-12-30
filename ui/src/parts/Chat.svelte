@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import type { Air } from '../air.svelte'
   import type { AgentId } from '../generated/AgentId'
   import type { Author } from '../generated/Author'
   import { Follow } from '../follow.svelte'
@@ -20,9 +21,11 @@
   import { aside } from '../words'
   import Creature from './Creature.svelte'
   import Question from './Question.svelte'
+  import Videos from './Videos.svelte'
 
   interface Props {
     talk: Talk
+    air: Air
     /** The agent that was clicked, here or on the stage (UI-05). */
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
@@ -33,12 +36,20 @@
     /** Opens the place where a private talk gets another model (AFT-07). */
     onmodel: () => void
   }
-  let { talk, focus, onfocus, reading, onaftertalk, onmodel }: Props = $props()
+  let { talk, air, focus, onfocus, reading, onaftertalk, onmodel }: Props = $props()
 
   let list = $state<HTMLElement>()
   const follow = new Follow()
 
   const session = $derived(talk.session)
+  /** Then the words of a provider and what it costs stay out of the chat (LIV-06). */
+  const recorded = $derived(air.session === talk.id)
+  /** The browser opens the details before anybody is asked. So in a recording, they are empty until the video is covered. */
+  const opens = (seq: number) => ({ currentTarget }: { currentTarget: HTMLDetailsElement }) => {
+    const others = talk.details.filter((other) => other !== seq)
+    talk.details = currentTarget.open ? [...others, seq] : others
+  }
+  const readable = (seq: number) => !recorded || (talk.details.includes(seq) && !air.open)
   const open = $derived(
     !reading && !talk.replay && (session?.status === 'running' || session?.status === 'paused' || !!talk.partner),
   )
@@ -124,15 +135,17 @@
   </li>
 {/snippet}
 
-{#snippet tool(call: Call, said: string)}
+{#snippet tool(seq: number, call: Call, said: string)}
   <li class="small soft">
     {#if said}<p>{talk.name({ agent: call.agent })}: “{said}”</p>{/if}
     {talk.name({ agent: call.agent })} uses “{toolName(call.tool)}”. {callState(call)}
     {#if call.input || call.output}
-      <details>
+      <details ontoggle={opens(seq)}>
         <summary>Show more</summary>
-        {#if call.input}<p>{call.input}</p>{/if}
-        {#if call.output && call.is !== 'refused'}<p class="output">{call.output}</p>{/if}
+        {#if readable(seq)}
+          {#if call.input}<p>{call.input}</p>{/if}
+          {#if call.output && call.is !== 'refused'}<p class="output">{call.output}</p>{/if}
+        {/if}
       </details>
     {/if}
   </li>
@@ -145,11 +158,16 @@
         {#if line.author}
           {@render message(line.author, line.text, line)}
         {:else if line.call}
-          {@render tool(line.call, line.text)}
+          {@render tool(line.seq, line.call, line.text)}
         {:else}
           <li class="small soft">
-            {line.text}
-            {#if line.more}<details><summary>Read the summary</summary><p>{line.more}</p></details>{/if}
+            {recorded ? (line.aired ?? line.text) : line.text}
+            {#if line.more}
+              <details ontoggle={opens(line.seq)}>
+                <summary>Read the summary</summary>
+                {#if readable(line.seq)}<p>{line.more}</p>{/if}
+              </details>
+            {/if}
           </li>
         {/if}
       {:else}
@@ -161,7 +179,7 @@
         {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
         {@render message({ agent }, missed ? `… ${text}` : text, {
           aside: aside(talk.turn),
-          state: trouble || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
+          state: (trouble && recorded ? 'trying again…' : trouble) || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
         })}
       {/if}
       {#each talk.later as { text, to }, n (n)}
@@ -172,7 +190,7 @@
   {#if !follow.atEnd}<button class="newest" onclick={() => follow.toEnd()}>Newest messages ↓</button>{/if}
 
   <div class="below">
-    {#if open && talk.question}
+    {#if open && talk.question && !air.open}
       {#key talk.question.call}<Question {talk} question={talk.question} />{/key}
     {/if}
     {#if picks}
@@ -205,6 +223,7 @@
       <p class="soft">This is a replay. No model is asked, and nothing is changed.</p>
     {:else if session && talk.over}
       <p class="soft">This conversation is over, and can only be read.</p>
+      <Videos videos={session.recordings} />
       {#if onaftertalk}
         <div class="row" role="group" aria-label="Private talks">
           <span class="soft">Talk in private with</span>

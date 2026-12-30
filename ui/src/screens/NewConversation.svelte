@@ -1,5 +1,6 @@
 <!-- Setting up a conversation (PRD section 7.1). -->
 <script lang="ts">
+  import type { Air } from '../air.svelte'
   import { explain, Refusal, type Api } from '../api'
   import { FEW_FOR_SHOTS, MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, toRequest } from '../draft'
   import type { Draft, Template } from '../draft'
@@ -15,17 +16,18 @@
   import LimitFields from '../parts/LimitFields.svelte'
   import ToolGrid from '../parts/ToolGrid.svelte'
   import { grantsToKeep } from '../tools'
-  import { isFromGoogle } from '../words'
+  import { isFromGoogle, NO_RECORDING } from '../words'
 
   interface Props {
     api: Api
+    air: Air
     draft: Draft
     /** The topic of the conversation that is running now. Only one can (HIST-05). */
     running: string | null
     onstarted: (id: string) => void
     onsettings: () => void
   }
-  let { api, draft = $bindable(), running, onstarted, onsettings }: Props = $props()
+  let { api, air, draft = $bindable(), running, onstarted, onsettings }: Props = $props()
 
   let providers = $state<ProviderView[] | null>(null)
   let saved = $state<SavedAgent[]>([])
@@ -113,7 +115,15 @@
         draft.saved = { id: (await api.create(setup)).id, request }
       }
       const { id } = draft.saved
-      await api.control(id, 'start')
+      // First, so that nothing of the beginning is missing. If it does not work, the user can decide what to do.
+      const records = draft.record && !!air.now?.is_possible
+      if (records) await air.record(id)
+      try {
+        await api.control(id, 'start')
+      } catch (error) {
+        if (records) await air.discard()
+        throw error
+      }
       draft.saved = null
       onstarted(id)
     })
@@ -258,6 +268,21 @@
     </fieldset>
   </section>
 
+  {#if air.now}
+    <section class="card">
+      <fieldset>
+        <legend>Recording</legend>
+        <label>
+          <input type="checkbox" bind:checked={draft.record} disabled={!air.now.is_possible} />
+          Record from the beginning. This makes a video of the conversation.
+        </label>
+        <p class="soft">
+          {air.now.is_possible ? 'You can also begin and end it at any time. Settings say where the videos go.' : NO_RECORDING}
+        </p>
+      </fieldset>
+    </section>
+  {/if}
+
   <section class="card">
     <LimitFields bind:limits={draft} />
   </section>
@@ -330,7 +355,7 @@
     <p class="note">“{running}” is still running. Pause it or stop it before you start another conversation.</p>
   {/if}
   <div class="row">
-    <button class="main" disabled={busy || running !== null} onclick={start}>Start</button>
+    <button class="main" disabled={busy || running !== null} onclick={start}>{air.starting ? 'Getting the recording ready…' : 'Start'}</button>
     <button disabled={busy} onclick={preview}>Show what each agent is told</button>
   </div>
 </div>
