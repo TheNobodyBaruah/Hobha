@@ -34,7 +34,8 @@ pub use ffmpeg::Ffmpeg;
 pub use mixer::{Frame, Mixer, Of, RATE};
 pub use player::Player;
 pub use recorder::{
-    FreeSpace, PICTURE_DELAY, RecordProblem, Recorded, Recorder, Recording, Why, disk, time_left,
+    FreeSpace, PICTURE_DELAY, RecordProblem, RecordWindow, Recorded, Recorder, Recording, Running,
+    Why, disk, time_left,
 };
 pub use seen::{Picture, Seen};
 pub use speech::VOICE_RATE;

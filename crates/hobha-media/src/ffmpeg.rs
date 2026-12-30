@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -50,6 +51,8 @@ pub struct Ffmpeg {
     program: PathBuf,
     /// The encoder that works on this computer. Tried once.
     encoder: Mutex<Option<Encoder>>,
+    /// Nothing is converted any more.
+    given_up: Arc<AtomicBool>,
 }
 
 /// The last things that ffmpeg said, for whoever looks for a fault.
@@ -112,6 +115,7 @@ impl Ffmpeg {
         Ffmpeg {
             program: program.with_extension(std::env::consts::EXE_EXTENSION),
             encoder: Mutex::default(),
+            given_up: Arc::default(),
         }
     }
 
@@ -219,6 +223,9 @@ impl Ffmpeg {
     /// Makes an MP4 of a finished or broken-off recording, beside it, and deletes the old file only if the new one is
     /// whole (REC-02). Nothing is encoded again, so it is fast and loses nothing.
     pub fn convert(&self, recording: &Path) -> Result<PathBuf, String> {
+        if self.given_up.load(Ordering::Relaxed) {
+            return Err("Hobha is closing".into());
+        }
         if fs::metadata(recording).map_or(0, |data| data.len()) == 0 {
             return Err("there is nothing in the recording".into());
         }
@@ -235,6 +242,11 @@ impl Ffmpeg {
             eprintln!("A recording was converted, but the old file stays: {error}");
         }
         finished
+    }
+
+    /// Ends a conversion that runs, and lets no other one begin. The recordings stay as they are.
+    pub fn give_up(&self) {
+        self.given_up.store(true, Ordering::Relaxed);
     }
 
     fn convert_into(&self, recording: &Path, part: &Path) -> Result<(), String> {
@@ -277,10 +289,11 @@ impl Ffmpeg {
         let child = Arc::new(Mutex::new(child));
         let news = Arc::new(Mutex::new(Instant::now()));
         let (watched, heard) = (child.clone(), news.clone());
+        let given_up = self.given_up.clone();
         thread::spawn(move || {
             // Ends with the program, at the latest.
             while matches!(lock(&watched).try_wait(), Ok(None)) {
-                if lock(&heard).elapsed() > QUIET {
+                if lock(&heard).elapsed() > QUIET || given_up.load(Ordering::Relaxed) {
                     let _ = lock(&watched).kill();
                 }
                 thread::sleep(Duration::from_millis(100));

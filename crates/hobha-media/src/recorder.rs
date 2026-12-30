@@ -129,11 +129,56 @@ pub fn disk() -> FreeSpace {
     Arc::new(|folder| fs4::available_space(folder))
 }
 
-/// A recording that runs. It stops when this is dropped.
+/// Records the window of the app. The app uses [`Recorder`]. Tests can pretend, without a window and without ffmpeg.
+pub trait RecordWindow: Send + Sync {
+    /// Can it work on this system at all?
+    fn is_possible(&self) -> bool;
+
+    /// See [`Recorder::start`].
+    fn start(
+        &self,
+        session: SessionId,
+        folder: &Path,
+        name: &str,
+    ) -> Result<Arc<dyn Running>, RecordProblem>;
+
+    /// See [`Ffmpeg::convert`].
+    fn convert(&self, recording: &Path) -> Result<PathBuf, String>;
+
+    /// Hobha is closing. A conversion that runs ends at once and leaves the recording as it was.
+    fn give_up(&self);
+}
+
+/// A recording that runs. `cover` and `uncover` never wait for anything, also while somebody waits for `stop`.
+pub trait Running: Send + Sync {
+    /// Something else than the conversation will be on the screen. When this returns, it cannot get into the video.
+    fn cover(&self);
+
+    /// The conversation is on the screen now, and nothing else.
+    fn uncover(&self);
+
+    /// Why no new picture comes, if that is so. The recording goes on with the last one.
+    fn problem(&self) -> Option<CaptureProblem>;
+
+    fn file(&self) -> &Path;
+
+    /// How long it can still go on before the disk is too full. Nothing if nobody knows.
+    fn time_left(&self) -> Option<Duration>;
+
+    /// It can end by itself, for example if the disk is full. Then `stop` says why, without waiting.
+    fn is_over(&self) -> bool;
+
+    /// Ends it, and waits until the file is complete. That takes a moment, so not on a thread that has other work. Only
+    /// the first one who calls this is told what came out of it.
+    fn stop(&self) -> Recorded;
+}
+
+/// Records with ffmpeg. It stops when this is dropped.
 pub struct Recording {
     shared: Arc<Shared>,
     file: PathBuf,
-    worker: Option<JoinHandle<Recorded>>,
+    free_space: FreeSpace,
+    worker: Mutex<Option<JoinHandle<Recorded>>>,
 }
 
 /// What the threads of one recording have in common.
@@ -219,7 +264,8 @@ impl Recorder {
         let recording = Recording {
             shared,
             file,
-            worker: worker.ok(),
+            free_space: self.free_space.clone(),
+            worker: Mutex::new(worker.ok()),
         };
         if begun.recv_timeout(AWAKE).is_ok() {
             return Ok(recording);
@@ -236,39 +282,62 @@ impl Recorder {
     }
 }
 
-impl Recording {
-    /// Something else than the conversation will be on the screen. When this returns, it cannot get into the video.
-    pub fn cover(&self) {
+impl RecordWindow for Recorder {
+    fn is_possible(&self) -> bool {
+        cfg!(any(windows, target_os = "macos"))
+    }
+
+    fn start(
+        &self,
+        session: SessionId,
+        folder: &Path,
+        name: &str,
+    ) -> Result<Arc<dyn Running>, RecordProblem> {
+        Ok(Arc::new(Recorder::start(self, session, folder, name)?))
+    }
+
+    fn convert(&self, recording: &Path) -> Result<PathBuf, String> {
+        self.ffmpeg.convert(recording)
+    }
+
+    fn give_up(&self) {
+        self.ffmpeg.give_up();
+    }
+}
+
+impl Running for Recording {
+    fn cover(&self) {
         self.shared.seen.cover();
     }
 
-    /// The conversation is on the screen now, and nothing else.
-    pub fn uncover(&self) {
+    fn uncover(&self) {
         self.shared.seen.uncover(Instant::now());
     }
 
-    /// Why no new picture comes, if that is so. The recording goes on with the last one.
-    #[must_use]
-    pub fn problem(&self) -> Option<CaptureProblem> {
+    fn problem(&self) -> Option<CaptureProblem> {
         self.shared.seen.problem()
     }
 
-    #[must_use]
-    pub fn file(&self) -> &Path {
+    fn file(&self) -> &Path {
         &self.file
     }
 
-    /// It can end by itself, for example if the disk is full. Then `stop` says why, without waiting.
-    #[must_use]
-    pub fn is_over(&self) -> bool {
-        self.worker.as_ref().is_none_or(JoinHandle::is_finished)
+    fn time_left(&self) -> Option<Duration> {
+        let free = (self.free_space)(self.file.parent()?).ok()?;
+        Some(time_left(free, size(&self.file)))
     }
 
-    /// Ends it, and waits until the file is complete. That takes a moment, so not on a thread that has other work.
-    #[must_use]
-    pub fn stop(mut self) -> Recorded {
+    fn is_over(&self) -> bool {
+        lock(&self.worker)
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
+    }
+
+    fn stop(&self) -> Recorded {
         self.shared.stop(Why::Asked);
-        let recorded = self.worker.take().and_then(|worker| worker.join().ok());
+        // Taken out first, so that nobody else waits for the lock while this waits for the thread.
+        let worker = lock(&self.worker).take();
+        let recorded = worker.and_then(|worker| worker.join().ok());
         recorded.unwrap_or_else(|| Recorded {
             file: self.file.clone(),
             length: Duration::ZERO,
@@ -453,8 +522,11 @@ fn write_pictures(shared: &Shared, mut pipe: ChildStdin, mut frame: Vec<u8>, sta
         } else if next.is_none() {
             next = visible;
         }
-        // While it is behind, it repeats the old picture. Otherwise the new one would be seen before it is heard.
-        if let Some(new) = next.take_if(|new| new.at <= due + time_of(1)) {
+        // While it is behind, it repeats the old picture. Otherwise the new one would be seen before it is heard. Only the
+        // very last picture shows what is there by then, or what was on the screen at the end would be missing.
+        let until = due + time_of(1);
+        let is_last = stopped.is_some_and(|stopped| until >= stopped);
+        if let Some(new) = next.take_if(|new| is_last || new.at <= until) {
             let same = |old: &Came| Arc::ptr_eq(&old.picture, &new.picture);
             if !shows.as_ref().is_some_and(same)
                 && let Err(reason) = fitter.fit(&new.picture, &mut frame)

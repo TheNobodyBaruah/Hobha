@@ -209,36 +209,41 @@ fn is_shrunk(listed: Option<(f64, f64)>, size: Size) -> Shown {
     }
 }
 
-/// The window of the app.
-pub struct AppWindow {
+/// The window of the app. It is not there yet when Hobha starts, see [`AppWindow::opened`].
+///
+/// Nothing here may ask the window itself: the app does that on its main thread, which waits for the recording when Hobha
+/// is closed.
+#[derive(Default)]
+pub struct AppWindow(Arc<Mutex<Option<Place>>>);
+
+/// What is known about the window.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+struct Place {
     /// The number that the system has for it.
     id: isize,
-    /// Nothing here may ask the window itself: the app does that on its main thread, which waits for the recording
-    /// when Hobha is closed.
-    size: Arc<Mutex<Size>>,
+    size: Size,
 }
 
 impl AppWindow {
     /// `id` is the window handle on Windows, and the window number on a Mac. The size is the one with the title bar, and
     /// `scale` is the window's own scale factor.
-    #[must_use]
-    pub fn new(id: isize, pixels: (u32, u32), scale: f64) -> AppWindow {
-        AppWindow {
-            id,
-            size: Arc::new(Mutex::new(Size { pixels, scale })),
-        }
+    pub fn opened(&self, id: isize, pixels: (u32, u32), scale: f64) {
+        let size = Size { pixels, scale };
+        *lock(&self.0) = Some(Place { id, size });
     }
 
     /// The window has a new size, or is on a screen with another scale. On Windows, a minimised one has no size.
     pub fn resized(&self, pixels: (u32, u32), scale: f64) {
-        *lock(&self.size) = Size { pixels, scale };
+        if let Some(place) = &mut *lock(&self.0) {
+            place.size = Size { pixels, scale };
+        }
     }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl WindowCapture for AppWindow {
     fn watch(&self, _: Arc<Seen>) -> Result<Watching, CaptureProblem> {
-        let _ = (self.id, &self.size);
         Err(CaptureProblem::Unsupported)
     }
 }
@@ -246,9 +251,16 @@ impl WindowCapture for AppWindow {
 #[cfg(any(windows, target_os = "macos"))]
 impl WindowCapture for AppWindow {
     fn watch(&self, seen: Arc<Seen>) -> Result<Watching, CaptureProblem> {
-        let (id, size) = (self.id, self.size.clone());
+        let place = self.0.clone();
+        let no_window = || CaptureProblem::Failed("there is no window yet".into());
+        let Place { id, .. } = lock(&place).ok_or_else(no_window)?;
         Watching::start(move |stop| {
-            let shown = || system::shown(id, *lock(&size));
+            // It never goes back to nothing.
+            let gone = Size {
+                pixels: (0, 0),
+                scale: 1.0,
+            };
+            let shown = || system::shown(id, lock(&place).map_or(gone, |place| place.size));
             look(|| system::Pinray::open(id), &shown, &seen, stop);
         })
     }
