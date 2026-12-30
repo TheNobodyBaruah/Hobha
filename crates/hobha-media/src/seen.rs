@@ -32,17 +32,18 @@ impl Picture {
     }
 
     /// Is there nothing where the window should be? A Mac draws a window that it is putting away small and tilted, in a
-    /// picture of the usual size. Only the round corners of a window are empty, so this looks at the middle of
-    /// each side.
+    /// picture of the usual size. The round corners of a window are empty, and its outermost pixels can be too. So this
+    /// looks at the middle of each side, a little further in.
     pub(crate) fn has_holes(&self) -> bool {
         let (width, height) = (self.width as usize, self.height as usize);
         let empty = |x: usize, y: usize| self.bgra.get((y * width + x) * 4 + 3) == Some(&0);
-        let (right, below) = (width.saturating_sub(1), height.saturating_sub(1));
+        let (x, y) = (width / 30, height / 30);
+        let (right, below) = (width.saturating_sub(x + 1), height.saturating_sub(y + 1));
         let sides = [
-            (0, below / 2),
-            (right, below / 2),
-            (right / 2, 0),
-            (right / 2, below),
+            (x, height / 2),
+            (right, height / 2),
+            (width / 2, y),
+            (width / 2, below),
         ];
         sides.into_iter().any(|(x, y)| empty(x, y))
     }
@@ -228,11 +229,15 @@ mod tests {
         };
         assert!(!picture.has_holes());
         let mut clear = |x: usize, y: usize| picture.bgra[(y * 100 + x) * 4 + 3] = 0;
-        for (x, y) in [(0, 0), (99, 0), (0, 79), (99, 79)] {
-            clear(x, y); // the round corners
+        // The round corners, and the outermost pixels, which are lost when a size is rounded.
+        for (x, y) in (0..100).flat_map(|x| [(x, 0), (x, 79)]) {
+            clear(x, y);
+        }
+        for (x, y) in (0..80).flat_map(|y| [(0, y), (99, y)]) {
+            clear(x, y);
         }
         assert!(!picture.has_holes());
-        for (x, y) in [(0, 39), (99, 39), (49, 0), (49, 79)] {
+        for (x, y) in [(3, 40), (96, 40), (50, 2), (50, 77)] {
             let mut shrunk = picture.clone();
             shrunk.bgra[(y * 100 + x) * 4 + 3] = 0;
             assert!(shrunk.has_holes(), "at {x}, {y}");

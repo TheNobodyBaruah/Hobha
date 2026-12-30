@@ -156,14 +156,23 @@ fn while_here(
     Ok(())
 }
 
+/// The size of the window with its title bar, as the app was told last.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Size {
+    pixels: (u32, u32),
+    /// How many pixels a point has in each direction. A Mac counts in points: 2 of them on a Retina screen.
+    scale: f64,
+}
+
 /// Compares the size a Mac shows with the one the window has. While its edge is pulled, one of them can be a little late.
 #[cfg(any(test, target_os = "macos"))]
-fn is_shrunk(listed: Option<(f64, f64)>, size: (u32, u32)) -> Shown {
-    let own = f64::from(size.0) * f64::from(size.1);
-    if listed.is_some_and(|(width, height)| width * height < own / 2.0) {
+fn is_shrunk(listed: Option<(f64, f64)>, size: Size) -> Shown {
+    let (width, height) = size.pixels;
+    let own = f64::from(width) * f64::from(height) / (size.scale * size.scale);
+    if listed.is_some_and(|(wide, high)| wide * high < own / 2.0) {
         Shown::Away
     } else {
-        Shown::Here(size.0, size.1)
+        Shown::Here(width, height)
     }
 }
 
@@ -171,25 +180,25 @@ fn is_shrunk(listed: Option<(f64, f64)>, size: (u32, u32)) -> Shown {
 pub struct AppWindow {
     /// The number that the system has for it.
     id: isize,
-    /// Its size with the title bar, as the app was told last: in pixels on Windows, in points on a Mac. Nothing here may ask the window itself: the app does that on its
-    /// main thread, which waits for the recording when Hobha is closed.
-    size: Arc<Mutex<(u32, u32)>>,
+    /// Nothing here may ask the window itself: the app does that on its main thread, which waits for the recording
+    /// when Hobha is closed.
+    size: Arc<Mutex<Size>>,
 }
 
 impl AppWindow {
-    /// `id` is the window handle on Windows, and the window number on a Mac. The size is the one with the title bar: in
-    /// pixels on Windows, and in points on a Mac.
+    /// `id` is the window handle on Windows, and the window number on a Mac. The size is the one with the title bar, and
+    /// `scale` is the window's own scale factor.
     #[must_use]
-    pub fn new(id: isize, size: (u32, u32)) -> AppWindow {
+    pub fn new(id: isize, pixels: (u32, u32), scale: f64) -> AppWindow {
         AppWindow {
             id,
-            size: Arc::new(Mutex::new(size)),
+            size: Arc::new(Mutex::new(Size { pixels, scale })),
         }
     }
 
-    /// The window has a new size. On Windows, a minimised one has none.
-    pub fn resized(&self, size: (u32, u32)) {
-        *lock(&self.size) = size;
+    /// The window has a new size, or is on a screen with another scale. On Windows, a minimised one has no size.
+    pub fn resized(&self, pixels: (u32, u32), scale: f64) {
+        *lock(&self.size) = Size { pixels, scale };
     }
 }
 
@@ -225,7 +234,7 @@ mod system {
 
     /// A window in the Dock is noticed by its pictures, which are black or empty.
     #[cfg(target_os = "macos")]
-    pub fn shown(id: isize, size: (u32, u32)) -> Shown {
+    pub fn shown(id: isize, size: Size) -> Shown {
         is_shrunk(crate::mac::size_in_list(id), size)
     }
 
@@ -282,7 +291,8 @@ mod system {
     }
 
     #[cfg(windows)]
-    pub fn shown(_: isize, (width, height): (u32, u32)) -> Shown {
+    pub fn shown(_: isize, size: Size) -> Shown {
+        let (width, height) = size.pixels;
         if width == 0 || height == 0 {
             Shown::Away
         } else {
@@ -360,13 +370,21 @@ mod tests {
 
     #[test]
     fn rec_06_the_strip_of_stage_manager_counts_as_away() {
-        // As GitHub's Mac and the owner's said it.
-        assert_eq!(is_shrunk(Some((75.0, 109.0)), (864, 677)), Shown::Away);
-        assert_eq!(is_shrunk(Some((137.0, 151.0)), (1249, 800)), Shown::Away);
+        let size = |pixels, scale| Size { pixels, scale };
+        // As GitHub's Mac said it, where a point is a pixel.
+        let github = size((864, 677), 1.0);
+        assert_eq!(is_shrunk(Some((75.0, 109.0)), github), Shown::Away);
         let here = Shown::Here(864, 677);
-        assert_eq!(is_shrunk(Some((864.0, 677.0)), (864, 677)), here);
-        assert_eq!(is_shrunk(Some((850.0, 660.0)), (864, 677)), here);
-        assert_eq!(is_shrunk(None, (864, 677)), here);
+        assert_eq!(is_shrunk(Some((864.0, 677.0)), github), here);
+        assert_eq!(is_shrunk(Some((850.0, 660.0)), github), here);
+        assert_eq!(is_shrunk(None, github), here);
+        // And the owner's Mac, with four pixels in each point.
+        let retina = size((2498, 1600), 2.0);
+        assert_eq!(is_shrunk(Some((137.0, 151.0)), retina), Shown::Away);
+        assert_eq!(
+            is_shrunk(Some((1249.0, 800.0)), retina),
+            Shown::Here(2498, 1600)
+        );
     }
 
     #[test]

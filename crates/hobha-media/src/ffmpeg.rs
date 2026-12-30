@@ -243,8 +243,8 @@ impl Ffmpeg {
                 .arg("-i")
                 .arg(recording)
                 .args(["-map", "0", "-c", "copy"])
-                // Its table of contents goes to the front, so that it can be played while it is loaded.
-                .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
+                // Without "+faststart": ffmpeg would write the whole file a second time, and say nothing meanwhile.
+                .args(["-f", "mp4", "-y"])
                 .arg(part);
         })?;
         // Read it once from the beginning to the end. Both must be equally long.

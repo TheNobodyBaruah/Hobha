@@ -43,7 +43,12 @@ Newest first. Each entry says what was decided and why.
 - `fast_image_resize`: fits a picture into 1080p in time and without eating thin letters. `fs4`: how much space is left.
 - `objc2-core-foundation` and `objc2-core-graphics`, which `pinray` and `tauri` use already: for the Mac's list of windows.
 
-**Not tried yet:** a real window on Windows with this recorder, 90 ms with real voices, and more than 5 seconds.
+**Found by a review:** `+faststart` is left out of the MP4. With 4.7 GB, ffmpeg said nothing for 8 seconds, and after 30 Hobha takes it for
+hung, so a long recording could never have been converted. And a Mac counts a window in points, but the app is told pixels: on
+the owner's Retina screen, the window would always have counted as put away.
+
+**Not tried yet:** a real window on Windows with this recorder, 90 ms with real voices, and more than 5 seconds. The code for the Mac
+(`mac.rs`, `window.rs`) was only compiled so far, never run there.
 
 ## 2026-12-30: The sound of a recording (M8.1, first step)
 
