@@ -415,6 +415,14 @@ mod tests {
         let sessions = run(&seen, vec![first], |_| HERE, ms(900));
         assert_eq!((sessions, now(&seen)), (1, Some(50)));
 
+        // A window that goes into the Dock: first it looks strange for a moment, and then it is black.
+        let seen = open_long_ago();
+        let mut dock: Vec<_> = (0..300).map(|_| Ok(picture(50))).collect();
+        dock.extend((0..40).map(|_| Ok(picture(99))));
+        dock.extend((0..600).map(|_| Ok(picture(0))));
+        run(&seen, vec![dock], |_| HERE, ms(1200));
+        assert_eq!(now(&seen), Some(50));
+
         let black = (0..600).map(|_| Ok(picture(0))).collect();
         let sessions = run(
             &seen,

@@ -2,6 +2,49 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: The picture and the file of a recording (M8.1, second step)
+
+**The second test on the owner's Mac** (macOS 26.7.3, M4) and three runs on GitHub's Mac
+
+- **Covered and on another Space: solved.** With `_setWindowOcclusionDetectionEnabled: false` the page drew 60 times a second and 95
+  to 99% of the pictures were new. Without it, both were 0. The switch is private: Apple can take it away, so Hobha asks for it first.
+- **Stage Manager** is on there, and turned out to be the harder case. A window that is minimised, **or left for another app,** becomes a
+  small, tilted picture at the side. The app is told neither "minimised" nor a new size, and the video was 99% black. The Mac's list
+  of windows knows the small size (75x109 instead of 864x677), so Hobha asks it. Then it counts as minimised (REC-06).
+- **Minimised into the Dock** was only tried on GitHub's Mac, where the picture came back after less than a second.
+- **The permission:** macOS answers "denied" at once, before the user has decided, and asked a second time during the first recording.
+- macOS puts a small grey sign for "is being recorded" into the title bar. It is in the video.
+- `pinray` stays. The idea of a new session after 1.5 s without a picture is dropped: a page that stands still sends none either.
+
+**What may be seen** (`seen.rs`, LIV-06)
+
+- A recording begins covered. It is seen only after the page has said that the conversation is on the screen, and 400 ms later, because
+  pictures come late. Covering works at once. So a mistake shows too little, and never too much.
+- When the window is put away, the picture from 300 ms before stays, because the last ones show how it shrinks.
+
+**The file** (`recorder.rs`, `ffmpeg.rs`)
+
+- **Everything follows one clock,** which starts when the encoder really runs. The one of a graphics card needs up to a second to
+  wake up. Until then half a second is covered and silent.
+- **A picture never comes before its sound.** If the computer is behind, the old picture is repeated. Before that rule, the picture was up
+  to 0.3 s early on the owner's PC with seven recordings at once.
+- **ffmpeg fetches the sound from an address with a secret part,** so no other program on the computer can take it.
+- **The MKV is written every second.** Without that, a killed ffmpeg cost more than 5 seconds of a calm picture.
+- **The MP4 is read once from beginning to end** before the MKV is deleted. Nothing is ever overwritten.
+- **It stops while there is still space** to convert it, and 1 GB more, because a full disk would stop the database too.
+- **Encoders are tried with real pictures,** those of graphics cards first. On the owner's PC it is `h264_amf`.
+
+**New parts**
+
+- `ffmpeg` 9.1, the month-end build of 2026-11-30 under the LGPL (version 3 or later), with a checksum, by `scripts/get_ffmpeg.py`. The
+  project has moved to `FFmpeg-Builds/FFmpeg-Builds`. Its Linux build is only for tests, and has `libopenh264`.
+- `pinray` `=0.2.9`, on Windows and the Mac only. On Linux it needs PipeWire, which not every system has. **So Hobha cannot record on
+  Linux yet,** and says so.
+- `fast_image_resize`: fits a picture into 1080p in time and without eating thin letters. `fs4`: how much space is left.
+- `objc2-core-foundation` and `objc2-core-graphics`, which `pinray` and `tauri` use already: for the Mac's list of windows.
+
+**Not tried yet:** a real window on Windows with this recorder, 90 ms with real voices, and more than 5 seconds.
+
 ## 2026-12-30: The sound of a recording (M8.1, first step)
 
 **How it works** (`crates/hobha-media/src/tape.rs`)

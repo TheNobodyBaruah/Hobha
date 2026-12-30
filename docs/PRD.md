@@ -493,12 +493,12 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 
 ### 7.12 Recording
 
-- REC-01 (P0) A Record button captures the Hobha window, without the mouse pointer, with voices and effects from Hobha's own mixer. No microphone and no sound from other apps. The volume and "Mute" for everything do not change the recording, and the app says so: it always has the voices at their normal loudness. An agent that is muted alone only writes, also there (owner's decision).
+- REC-01 (P0) A Record button captures the Hobha window, without the mouse pointer, with voices and effects from Hobha's own mixer. Windows and macOS only for now; on Linux the button says that it cannot. No microphone and no sound from other apps. The volume and "Mute" for everything do not change the recording, and the app says so: it always has the voices at their normal loudness. An agent that is muted alone only writes, also there (owner's decision).
 - REC-02 (P0) Saved as MP4, 1080p at 30 frames per second by default. Write to MKV while recording and convert at the end, so a crash does not destroy the file. After a crash, the next start converts what is there. The files go into the folder `Hobha` in the user's videos, or into another one that the user chose (owner's decision).
 - REC-03 (P1) Recordings are linked from the conversation in the Library.
 - REC-04 (P0) A clear on-screen sign while recording. Handle the operating system's screen-recording permission with a short explanation.
 - REC-05 (P1) Check free disk space before starting and stop cleanly when it runs low.
-- REC-06 (P0) A recording belongs to one conversation, and only that one is seen and heard in it (LIV-06). It ends a few seconds after the conversation and goes on during a pause. While the window is minimised, the sound goes on and the last picture stays. Private talks are not recorded. The setup has a box "Record from the beginning" (owner's decision).
+- REC-06 (P0) A recording belongs to one conversation, and only that one is seen and heard in it (LIV-06). It ends a few seconds after the conversation and goes on during a pause. While the window is minimised, the sound goes on and the last picture stays. The same happens on a Mac with Stage Manager, as soon as another app is in front. Private talks are not recorded. The setup has a box "Record from the beginning" (owner's decision).
 
 ### 7.13 YouTube Live
 

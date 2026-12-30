@@ -127,9 +127,7 @@ impl Seen {
 
     /// Something else will be on the screen. When this returns, nothing that comes from now on is recorded.
     pub fn cover(&self) {
-        let mut inside = lock(&self.0);
-        inside.open = None;
-        inside.older = [None, None];
+        lock(&self.0).open = None;
     }
 
     /// The recorded conversation is on the screen since `at`.

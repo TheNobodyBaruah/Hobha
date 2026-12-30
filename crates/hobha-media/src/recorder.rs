@@ -456,11 +456,11 @@ fn write_pictures(shared: &Shared, mut pipe: ChildStdin, mut frame: Vec<u8>, sta
         // While it is behind, it repeats the old picture. Otherwise the new one would be seen before it is heard.
         if let Some(new) = next.take_if(|new| new.at <= due + time_of(1)) {
             let same = |old: &Came| Arc::ptr_eq(&old.picture, &new.picture);
-            if !shows.as_ref().is_some_and(same) {
-                if let Err(reason) = fitter.fit(&new.picture, &mut frame) {
-                    eprintln!("A picture could not be recorded: {reason}");
-                    cover(&mut frame);
-                }
+            if !shows.as_ref().is_some_and(same)
+                && let Err(reason) = fitter.fit(&new.picture, &mut frame)
+            {
+                eprintln!("A picture could not be recorded: {reason}");
+                cover(&mut frame);
             }
             shows = Some(new);
         }

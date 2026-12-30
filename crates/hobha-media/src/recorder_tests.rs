@@ -245,21 +245,7 @@ fn rec_02_a_recording_becomes_an_mp4_with_picture_and_sound_together() {
         (sounded - length).abs() < 0.06,
         "{sounded} s of sound for {length} s"
     );
-    let flashes: Vec<f64> = (1..colours.len())
-        .filter(|&n| near(colours[n], WHITE) && !near(colours[n - 1], WHITE))
-        .map(|n| n as f64 / f64::from(FPS))
-        .collect();
-    let mut beeps = Vec::new();
-    let mut quiet = RATE;
-    for (n, value) in sound.iter().enumerate() {
-        quiet += 1;
-        if value.abs() > 0.1 {
-            if quiet > RATE / 4 {
-                beeps.push(n as f64 / RATE as f64);
-            }
-            quiet = 0;
-        }
-    }
+    let (flashes, beeps) = flashes_and_beeps(&colours, &sound);
     assert_eq!(
         (flashes.len(), beeps.len()),
         (3, 3),
@@ -271,6 +257,61 @@ fn rec_02_a_recording_becomes_an_mp4_with_picture_and_sound_together() {
         let apart = beep - PICTURE_DELAY.as_secs_f64() - flash;
         assert!(apart.abs() < 0.08, "{apart} s apart");
     }
+}
+
+/// The moments at which it turns white, and those at which it beeps, in seconds.
+fn flashes_and_beeps(colours: &[[u8; 3]], sound: &[f32]) -> (Vec<f64>, Vec<f64>) {
+    let flashes = (1..colours.len())
+        .filter(|&n| near(colours[n], WHITE) && !near(colours[n - 1], WHITE))
+        .map(|n| n as f64 / f64::from(FPS))
+        .collect();
+    let (mut beeps, mut quiet) = (Vec::new(), RATE);
+    for (n, value) in sound.iter().enumerate() {
+        quiet += 1;
+        if value.abs() > 0.1 {
+            if quiet > RATE / 4 {
+                beeps.push(n as f64 / RATE as f64);
+            }
+            quiet = 0;
+        }
+    }
+    (flashes, beeps)
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn rec_01_a_picture_is_never_seen_before_its_sound_when_the_computer_is_behind() {
+    let trial = Trial::new(Pretended::new(GREEN));
+    let recording = trial.start();
+    recording.uncover();
+    thread::sleep(ms(1000));
+    let id = lock(&recording.shared.child).id().to_string();
+    let tell = |signal: &str| {
+        let told = Command::new("kill").args([signal, &id]).status();
+        assert!(told.unwrap().success());
+    };
+    tell("-STOP");
+    thread::sleep(ms(700));
+    trial.window.turns(WHITE);
+    trial.sounds.beep(trial.session);
+    thread::sleep(ms(300));
+    tell("-CONT");
+    // It is still behind when somebody stops it.
+    let recorded = recording.stop();
+    let length = recorded.length.as_secs_f64();
+    assert!((2.4..2.8).contains(&length), "{length} s");
+    let colours = trial.colours(&recorded.file, None);
+    let sound = trial.sound(&recorded.file);
+    let (flashes, beeps) = flashes_and_beeps(&colours, &sound);
+    assert_eq!(
+        (flashes.len(), beeps.len()),
+        (1, 1),
+        "{flashes:?} {beeps:?}"
+    );
+    let early = beeps[0] - PICTURE_DELAY.as_secs_f64() - flashes[0];
+    // It can be late, by the rest of the time in which nothing moved, but not early.
+    assert!((-0.4..0.1).contains(&early), "{early} s too early");
 }
 
 #[test]
