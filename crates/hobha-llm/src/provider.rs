@@ -14,7 +14,7 @@ use tokio::time::timeout;
 
 use crate::prices;
 use crate::reader::{
-    End, Reader, asked_wait, is_too_long, keep, needs_all, no_credit, take, with_kept,
+    End, Reader, asked_wait, is_too_long, keep, needs_all, no_credit, take, with_kept, words_of,
 };
 use crate::service::Format;
 use crate::sizes::{self, Window};
@@ -298,9 +298,11 @@ impl Provider {
         self.service == Service::OpenAi && message.contains("summar")
     }
 
-    /// Makes text from the provider safe to show: without the key, and not too long.
+    /// Makes text from the provider safe to show: only its words, without the key, and not too long. This comes last,
+    /// because Hobha looks for some answers in the whole text.
     pub(crate) fn readable(&self, error: ProviderError) -> ProviderError {
         let tidy = |text: String| -> String {
+            let text = words_of(&text).unwrap_or(text);
             let text = match &self.key {
                 Some(key) => key.hide_in(&text),
                 None => text,

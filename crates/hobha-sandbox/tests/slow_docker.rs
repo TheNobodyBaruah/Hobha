@@ -53,6 +53,16 @@ fn docker_in(folder: &Path, script: &str) -> String {
     let mut shell = Command::new("sh");
     let shell = shell.args(["-c", write, "sh", script]).arg(&docker);
     assert!(shell.status().unwrap().success());
+    // macOS checks a new program when it first starts, which can take half a second. The tests count the time, so this
+    // happens before them.
+    assert!(
+        Command::new(&docker)
+            .arg("info")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
     docker.to_str().unwrap().to_owned()
 }
 
