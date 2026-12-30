@@ -45,6 +45,24 @@ back. The length stays as it was. Before, the test failed in some runs, also wit
 are 0.01 to 0.11 s late, because that computer is too slow and the recorder then repeats the old picture. **Only there, a test allows 0.2 s instead of
 0.08 s, and only for late pictures.** A picture that is too early fails everywhere. This does not show how a real Mac does: the owner's trial has to.
 
+**The trial in the real window on the owner's Windows PC** (ten voices, 3D room, a pretended model; a program looked at every picture). The second one
+recorded a whole conversation, 9 minutes and 14 seconds or 16,617 pictures:
+
+- Private things were on the screen 28 times, among them forty quick changes between Settings and the conversation. **All 1,334 pictures from these
+  times are covered.** The video opened again within 0.5 s. So that the check itself is checked, a pink strip was shown for 1.5 s without a cover: it
+  was found there, and nowhere else.
+- When the model failed, the video says only "Hugo could not answer."
+- 96 to 100% of the pictures were new in every step with an open video and a visible window. While the window is minimised, the last picture stays
+  and the voices go on. While Hobha waits for the answer to a question about a tool, nobody speaks, so the video is silent.
+- The delay between page and video stayed within 21 ms (40 were allowed). Picture and sound have the same length.
+- The recording ended 5 s after the conversation and was an MP4 a moment later. A second one was cut off by closing Hobha, and was an MP4 0.7 s
+  after the next start.
+
+The first trial ended after 5 minutes, because its pretended model failed only once and Hobha asks again after a prepared reply has failed. It also missed the
+mark for the delay (about 60 ms). It read the time from the clock that Windows keeps correcting. With the steady clock the drift was gone.
+
+**Not tried:** a Mac, and the failure of a voice service in the real window (only in the page's tests).
+
 ## 2026-12-30: Why the picture stood still after a change of size (M8.1, REC-01)
 
 **The cause: Hobha opened a new capture session for every size,** and that can take seconds when the processors are busy. Until the
