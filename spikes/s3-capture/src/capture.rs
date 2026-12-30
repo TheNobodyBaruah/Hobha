@@ -118,6 +118,7 @@ fn while_visible(window: isize, shared: &Arc<Shared>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     session.start().map_err(|e| e.to_string())?;
     let (mut good, mut black_since) = (0_u64, None);
+    let mut last_picture = Instant::now();
     let mut failed = None;
     while !shared.stop.load(Ordering::Relaxed)
         && !shared.minimised.load(Ordering::Relaxed)
@@ -146,6 +147,7 @@ fn while_visible(window: isize, shared: &Arc<Shared>) -> Result<(), String> {
                     continue;
                 }
                 black_since = None;
+                last_picture = Instant::now();
                 good += 1;
                 if good == 1 {
                     crate::trace(&format!(
@@ -163,7 +165,13 @@ fn while_visible(window: isize, shared: &Arc<Shared>) -> Result<(), String> {
                 failed = Some("the capture ended".into());
                 break;
             }
-            Ok(_) | Err(PinrayError::Timeout(_)) => {} // a still window sends nothing
+            // The page of this test always moves, so there should be pictures. On another Space of a Mac there were none.
+            Ok(_) | Err(PinrayError::Timeout(_)) => {
+                if last_picture.elapsed() > Duration::from_millis(1500) {
+                    crate::trace("no picture for 1.5 s, so a new session begins");
+                    break;
+                }
+            }
             Err(error) => {
                 failed = Some(error.to_string());
                 break;

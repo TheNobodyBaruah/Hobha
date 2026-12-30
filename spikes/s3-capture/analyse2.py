@@ -44,7 +44,7 @@ result = json.loads((out / "result.json").read_text())
 steps = result.pop("steps")
 print({k: round(v, 2) if isinstance(v, float) else v for k, v in result.items()})
 for line in (out / "trace.txt").read_text().splitlines():
-    if re.search("occlusion|minimised =|good picture|restarted|window id", line):
+    if re.search("occlusion|minimised =|good picture|no picture|restarted|window id", line):
         print("  trace", line)
 
 mkv, mp4 = str(out / "recording.mkv"), str(out / "recording.mp4")
