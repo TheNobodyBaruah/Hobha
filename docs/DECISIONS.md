@@ -2,6 +2,32 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: The recording test on the owner's Mac (spike S3)
+
+`pinray` 0.2.9 records Hobha's window on a Mac, but not while the window is covered or minimised. MacBook Air M4, macOS 26.7.3,
+the program of the branch `m0.4-spike-capture` without changes, each recording once. The marks were written down first.
+
+| | Result | Mark |
+|---|---|---|
+| New pictures, full screen, 30 s | 99.4% | 98% |
+| Picture behind sound | 18 to 51 ms, about 40 | 100 ms |
+| The page while recording, full screen | 60 per second | 30 |
+| The covering window in the recording | never | never |
+| **New pictures while covered** | **none in 6 s, so this one was missed** | some |
+| Window larger and smaller | right, with a new session each time | no mark |
+| **Minimised, and 4 s after it came back** | **black until the end, without an error** | no mark |
+
+- **Covered: the page itself stops.** Tauri's `background_throttling` was off, but Apple describes that setting as one for a web
+  view that is in no window. So it is probably the wrong one. WebKit notices that a window is covered, and then counts the page as hidden.
+  WebKit's report 331092 says that `_setWindowOcclusionDetectionEnabled:` prevents that. Apple does not document it. **Not tried.**
+- **Black: `pinray` delivered black pictures as new ones,** at least 23 of about 235. Its source does not look at the status that
+  macOS gives with each picture. What the recorder could do itself: keep the last picture while the window is minimised, and begin a
+  new session when it is back. **Not tried.**
+- **`pinray` stays for now,** because both may be solved around it. The capture step of M8.1 waits for a second test on the Mac.
+- **The sound has to wait about 40 ms on that Mac,** and not 80 to 90 as on Windows. So it is measured on each system.
+- The mouse pointer is in the recording. `pinray` can leave it out.
+- **Not tested:** the first question for the permission, the window's title bar, longer recordings, and whether the result repeats.
+
 ## 2026-12-29: First run on the owner's Mac
 
 - **An error from a provider is shown in its own words, and not as JSON** (SEC-01). OpenRouter's answers name the user's
