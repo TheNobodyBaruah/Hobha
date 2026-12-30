@@ -3180,6 +3180,55 @@ test('liv-06 the words of a provider stay out of the video', async () => {
   await see('account 4711 has no money')
 })
 
+test('liv-06 a refused tool, a failed voice and a fault are named in the video, but not why', async () => {
+  const { film, send } = await recording()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['read_document'] }))
+  send(asks(3, { search: 'tea' }))
+  send(gets(4, 3, 'secret-file.txt is not allowed.', { refused: true }))
+  send({ type: 'voice_failed', agent: 'a1', turn: 2, why: 'The limit of your secret-key is reached.' })
+  await see('Refused.')
+  await see('The voice did not work. So this is only text.')
+  answers['POST /api/sessions/s1/messages'] = () => refuse('failed', 'The secret-model has no price.')
+  type('Your message', 'Hello')
+  press('Send')
+  await see('Something did not work.')
+  expect(document.body.innerHTML).not.toContain('secret-')
+  // Both are told where the video is covered.
+  const details = document.querySelector<HTMLDetailsElement>('li.small details')!
+  details.open = true
+  await see('secret-file.txt is not allowed.')
+  expect(film.covered).toBe(true)
+  details.open = false
+  await isSeen(film)
+  press('Change…')
+  await see('The secret-model has no price.')
+  expect(film.covered).toBe(true)
+  press('Change…')
+  await isSeen(film)
+  send(said(5, { agent: 'a1' }, 'Tea is fine.'))
+  await see('Tea is fine.')
+  expect(document.body.innerHTML).not.toContain('secret-')
+  press('Stop recording')
+  await see('The limit of your secret-key is reached.')
+})
+
+test('liv-06 the dialog for a file does not open while the video cannot be covered', async () => {
+  const { send, now } = await recording()
+  vi.mocked(exportConversation).mockClear()
+  // It is recorded for 5 more seconds.
+  now({ status: 'ended', end_reason: 'user_stopped' })
+  send(event(2, 'SessionEnding', { reason: 'user_stopped', by: null }))
+  send(event(3, 'SessionEnded', {}))
+  await see('can only be read')
+  answers['POST /api/recordings/cover'] = () => refuse('cannot_record', 'It does not answer.')
+  press('Export')
+  await vi.waitFor(() => expect(times('POST /api/recordings/cover')).toBeGreaterThan(3), 4000)
+  expect(exportConversation).not.toHaveBeenCalled()
+  // Without a recording there is nothing to cover.
+  press('Stop recording')
+  await vi.waitFor(() => expect(exportConversation).toHaveBeenCalledTimes(1), 3000)
+})
+
 test('liv-06 thoughts are in the video only if the user says so, and each recording asks anew', async () => {
   const { film } = await recording()
   press('Agent thoughts')

@@ -124,17 +124,16 @@ export class Air {
     this.now = view
   }
 
-  /** Something else than the conversation wants to be drawn. After this, it can. */
+  /** Something else than the conversation wants to be drawn. After this, it can. It never ends without that. */
   cover(): Promise<void> {
-    const wish = ++this.#wish
+    this.#wish += 1
     return this.#next(async () => {
       while (this.open) {
         try {
           await this.#ask()
         } catch (error) {
           this.problem = `The video could not be covered, so nothing else is shown now. ${explain(error)}`
-          await pause(AGAIN)
-          if (wish !== this.#wish) return
+          await pause(AGAIN) // and again, also if there is a newer wish: whoever waits here relies on it
         }
       }
     })

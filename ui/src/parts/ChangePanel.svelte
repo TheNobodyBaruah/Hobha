@@ -221,7 +221,10 @@
       {#if voicesOn}<VoiceSpeed {choices} />{/if}
     </fieldset>
   </div>
-  {#if recorded}<p>So far: {talk.tokens.toLocaleString()} tokens, {talk.spent}.</p>{/if}
+  {#if recorded}
+    <p>So far: {talk.tokens.toLocaleString()} tokens, {talk.spent}.</p>
+    {#if talk.problem}<p class="problem">{talk.problem}</p>{/if}
+  {/if}
   {#if !talk.partner}<LimitFields bind:limits hint={soFar} />{/if}
   {#if tools.length > 0}
     <fieldset aria-label="Tools">

@@ -123,7 +123,8 @@ export interface Call {
   output: string
 }
 
-export function callState({ is, by, output }: Call): string {
+/** While it is recorded, the reason of a refusal is only under "Show more". It can name a file or a place (LIV-06). */
+export function callState({ is, by, output }: Call, recorded: boolean): string {
   switch (is) {
     case 'running':
       return by === 'user' ? 'You allowed it. Working…' : 'Working…'
@@ -136,7 +137,7 @@ export function callState({ is, by, output }: Call): string {
     case 'refused':
       if (by === 'user') return 'You refused it.'
       if (by === 'no_answer') return 'Refused, because you did not answer in time.'
-      return `Refused: ${output}`
+      return recorded ? 'Refused.' : `Refused: ${output}`
     case 'stopped':
       return 'Stopped.'
   }

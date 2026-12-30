@@ -22,6 +22,8 @@ becomes an MP4 at the next start. The file has the date and the topic in its nam
 - "Show more" of a tool and "Read the summary" cover the video while they are open. So does the dialog for saving a file, because a Mac draws it as a
   part of the window.
 - What a provider says about a fault can name an account, and the line about a new cost limit names money. While recording, both are said without that.
+- The reason of a refused tool, the words of a voice service that failed, and any other fault are not in the video either. There it only says that something
+  did not work. "Show more" and "Change…" say what, and cover the video.
 - The first words of a tool ("Sam uses “Read files”") stay visible, without what was asked for.
 
 **Other decisions**

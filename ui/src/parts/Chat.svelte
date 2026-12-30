@@ -18,7 +18,7 @@
   import type { Source } from '../generated/Source'
   import type { Talk } from '../talk.svelte'
   import { callState, toolName, type Call } from '../tools'
-  import { aside } from '../words'
+  import { aside, NOT_IN_VIDEO, type Unsaid } from '../words'
   import Creature from './Creature.svelte'
   import Question from './Question.svelte'
   import Videos from './Videos.svelte'
@@ -96,7 +96,8 @@
   }
 </script>
 
-{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; aside?: string; state?: string })}
+{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; aside?: Unsaid; state?: string })}
+  {const unsaid = $derived(more.aside ? aside(more.aside, recorded) : '')}
   {const agent = $derived(agentOf(author))}
   <!-- Its avatar is a button that does the same, for the keyboard. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -118,7 +119,7 @@
           {/each}
         </ul>
       {/if}
-      {#if more.aside}<span class="soft">{more.aside}</span>{/if}
+      {#if unsaid}<span class="soft">{unsaid}</span>{/if}
       {#if more.cutOff}<span class="soft">cut off</span>{/if}
       {#if more.state}<span class="soft">{more.state}</span>{/if}
     </div>
@@ -138,13 +139,13 @@
 {#snippet tool(seq: number, call: Call, said: string)}
   <li class="small soft">
     {#if said}<p>{talk.name({ agent: call.agent })}: “{said}”</p>{/if}
-    {talk.name({ agent: call.agent })} uses “{toolName(call.tool)}”. {callState(call)}
+    {talk.name({ agent: call.agent })} uses “{toolName(call.tool)}”. {callState(call, recorded)}
     {#if call.input || call.output}
       <details ontoggle={opens(seq)}>
         <summary>Show more</summary>
         {#if readable(seq)}
           {#if call.input}<p>{call.input}</p>{/if}
-          {#if call.output && call.is !== 'refused'}<p class="output">{call.output}</p>{/if}
+          {#if call.output && (recorded || call.is !== 'refused')}<p class="output">{call.output}</p>{/if}
         {/if}
       </details>
     {/if}
@@ -178,7 +179,7 @@
       {#if talk.turn}
         {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
         {@render message({ agent }, missed ? `… ${text}` : text, {
-          aside: aside(talk.turn),
+          aside: talk.turn,
           state: (trouble && recorded ? 'trying again…' : trouble) || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
         })}
       {/if}
@@ -212,7 +213,7 @@
         <button class="push" disabled={talk.telling} onclick={() => talk.letReadOn()}>Let it read what happened next</button>
       </div>
     {/if}
-    {#if talk.problem}<p class="problem" role="alert">{talk.problem}</p>{/if}
+    {#if talk.problem}<p class="problem" role="alert">{recorded ? NOT_IN_VIDEO : talk.problem}</p>{/if}
     {#if talk.partner && talk.stuck}
       <div class="row">
         <span class="soft">Another model can go on with this talk. Choose one, and then write again.</span>

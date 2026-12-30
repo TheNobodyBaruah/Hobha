@@ -21,7 +21,7 @@ import { BEATS, SCENE, type Shot } from './stage/scene'
 import type { Kept } from './stage/view'
 import { advance, happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
 import { grantChanged, inputWords, withoutTools, type Call } from './tools'
-import { ENDINGS, addressed, amount, aside, authorName, costSoFar, settingChanged, type ThoughtKind } from './words'
+import { ENDINGS, addressed, amount, authorName, costSoFar, settingChanged, type ThoughtKind, type Unsaid } from './words'
 
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
@@ -33,7 +33,7 @@ export interface Line {
   /** The places in files that it names (CTX-05). */
   sources: Source[]
   /** What the voice could not say (VOI-07, VOI-12). It is not saved, so it is there only for what was heard just now. */
-  aside?: string
+  aside?: Unsaid
   /** What can be opened below a small line, such as a summary (CTX-03). */
   more: string
   /** What stands there in a recording instead of `text`, which can name costs or an account (LIV-06). */
@@ -661,7 +661,7 @@ export class Talk {
       }
       case 'MessageCommitted': {
         const { author, text, to, cut_off, sources } = event.payload
-        const left = author !== 'user' && this.turn ? aside(this.turn) : ''
+        const left = author !== 'user' && this.turn ? { unspoken: this.turn.unspoken, voiceFailed: this.turn.voiceFailed } : undefined
         if (author === 'user') this.#saidAlready(text)
         else {
           this.stuck = false

@@ -13,6 +13,7 @@
   import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
+  import { NOT_IN_VIDEO } from '../words'
 
   interface Props {
     api: Api
@@ -89,7 +90,7 @@
     <button aria-pressed={half === 'stage'} onclick={() => (half = 'stage')}>Stage</button>
   </div>
   <!-- The chat shows it as well, but a narrow window may hide the chat. -->
-  {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{talk.problem}</p>{/if}
+  {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{air.session === talk.id ? NOT_IN_VIDEO : talk.problem}</p>{/if}
   {#if half === 'stage' && canChange && !reading && talk.question && !air.open}
     <div class="hidden-chat">
       {#key talk.question.call}<Question {talk} question={talk.question} />{/key}
