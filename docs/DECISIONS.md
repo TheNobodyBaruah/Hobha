@@ -47,8 +47,20 @@ Newest first. Each entry says what was decided and why.
 hung, so a long recording could never have been converted. And a Mac counts a window in points, but the app is told pixels: on
 the owner's Retina screen, the window would always have counted as put away.
 
-**Not tried yet:** a real window on Windows with this recorder, 90 ms with real voices, and more than 5 seconds. The code for the Mac
-(`mac.rs`, `window.rs`) was only compiled so far, never run there.
+**First trial in a real window on the owner's PC** (91 seconds, three agents with real voices, `h264_amf`, marks written down before)
+
+- **Reached:** no picture of the app in front of it. Minimised, the last picture stayed, and a new one came 0.8 s after it was back.
+  "Settings" was covered in every picture. 95.8% new pictures in the calm part (mark 95). The sound is in it and does not clip.
+- **Missed: covered by another app,** 88.5% new pictures instead of 90. Most are missing in the first two seconds, while that app started.
+- **Missed: after the window was made larger, the picture stood still for about 3 seconds.** The other two changes of size cost
+  about half a second and one second. The cause is not known yet.
+- **Missed: the delay of the picture is not steady enough.** In calm parts it was between 78 and 145 ms (mark: at most 40 ms apart). The
+  sound waits 90. Nobody has judged yet whether that can be seen.
+
+**The cost is not seen in a recording** (owner's decision, LIV-06). A video is easily shared. It is not built yet.
+
+**Not tried yet:** ten voices, a long recording, and ffmpeg killed in the real window. The code for the Mac (`mac.rs`, `window.rs`) was
+only compiled so far, never run there.
 
 ## 2026-12-30: The sound of a recording (M8.1, first step)
 
