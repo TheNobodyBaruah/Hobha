@@ -8,8 +8,9 @@ use hobha_domain::{
 };
 use hobha_store::{
     AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, McpServer, Meaning,
-    MessagePiece, NewDocument, NewSession, Outline, Piece, PrivateTalk, SavedAgent, SavedItems,
-    SavedProvider, Search, SearchIn, StoreError, ToolFrom, ToolRow, Unread,
+    MessagePiece, NewDocument, NewSession, Outline, Piece, PrivateTalk, Recordings, SavedAgent,
+    SavedItems, SavedProvider, SavedRecording, Search, SearchIn, StoreError, ToolFrom, ToolRow,
+    Unread,
 };
 use uuid::Uuid;
 
@@ -30,6 +31,7 @@ pub struct MemoryStore {
     documents: Mutex<Vec<SavedDocument>>,
     /// Pieces of messages. In `piece`, the title is empty.
     messages: Mutex<Vec<(SessionId, Seq, SavedPiece)>>,
+    recordings: Mutex<Vec<SavedRecording>>,
 }
 
 #[derive(Debug)]
@@ -239,7 +241,13 @@ impl EventStore for MemoryStore {
             setup.id == id || setup.parent.is_some_and(|parent| parent.session == id)
         };
         let gone = saved.extract_if(|_, other| goes(&other.setup));
-        let used: Vec<Uuid> = gone.flat_map(|(_, gone)| gone.setup.documents).collect();
+        let gone: Vec<NewSession> = gone.map(|(_, gone)| gone.setup).collect();
+        for recording in &mut *self.recordings.lock().unwrap() {
+            if gone.iter().any(|gone| recording.session == Some(gone.id)) {
+                recording.session = None; // the video stays
+            }
+        }
+        let used: Vec<Uuid> = gone.into_iter().flat_map(|gone| gone.documents).collect();
         documents.retain(|document| !used.contains(&document.id) || is_used(&saved, document.id));
         Ok(())
     }
@@ -405,6 +413,52 @@ impl AddedTools for MemoryStore {
         tools.remove(place.ok_or(StoreError::NotFound)?);
         self.tools.lock().unwrap().remove(name);
         self.deleted_tools.lock().unwrap().insert(name.into());
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Recordings for MemoryStore {
+    async fn add_recording(&self, new: &SavedRecording) -> Result<(), StoreError> {
+        let mut recordings = self.recordings.lock().unwrap();
+        recordings.push(new.clone());
+        recordings.sort_by_key(|one| (one.started_at, one.id));
+        Ok(())
+    }
+
+    async fn recording(&self, id: Uuid) -> Result<SavedRecording, StoreError> {
+        let recordings = self.recordings.lock().unwrap();
+        let found = recordings.iter().find(|one| one.id == id);
+        found.cloned().ok_or(StoreError::NotFound)
+    }
+
+    async fn recordings_of(&self, session: SessionId) -> Result<Vec<SavedRecording>, StoreError> {
+        let recordings = self.recordings.lock().unwrap();
+        let of = |one: &&SavedRecording| one.session == Some(session);
+        Ok(recordings.iter().filter(of).cloned().collect())
+    }
+
+    async fn unfinished_recordings(&self) -> Result<Vec<SavedRecording>, StoreError> {
+        let recordings = self.recordings.lock().unwrap();
+        let unfinished = recordings.iter().filter(|one| one.is_unfinished());
+        Ok(unfinished.cloned().collect())
+    }
+
+    async fn change_recording(&self, changed: &SavedRecording) -> Result<(), StoreError> {
+        let mut recordings = self.recordings.lock().unwrap();
+        let found = recordings.iter_mut().find(|one| one.id == changed.id);
+        let found = found.ok_or(StoreError::NotFound)?;
+        *found = SavedRecording {
+            session: found.session,
+            ..changed.clone()
+        };
+        Ok(())
+    }
+
+    async fn forget_recording(&self, id: Uuid) -> Result<(), StoreError> {
+        let mut recordings = self.recordings.lock().unwrap();
+        let place = recordings.iter().position(|one| one.id == id);
+        recordings.remove(place.ok_or(StoreError::NotFound)?);
         Ok(())
     }
 }

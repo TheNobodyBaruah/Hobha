@@ -498,8 +498,83 @@ pub struct SessionView {
     pub documents: u32,
     /// How many files there are that agents wrote.
     pub files_written: u32,
+    /// Its videos, oldest first (REC-03).
+    pub recordings: Vec<RecordingView>,
     /// The newest event this includes.
     pub last_seq: Seq,
+}
+
+/// A video of a conversation. The page never hears where it is: it names it, and the app opens it (SEC-07).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RecordingView {
+    pub id: Uuid,
+    pub started_at: DateTime<Utc>,
+    /// In thousandths of a second. Nothing if it is not known yet.
+    pub length_ms: Option<i64>,
+    pub bytes: Option<u64>,
+    pub state: VideoState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoState {
+    /// It is being recorded, or made into an MP4.
+    Unfinished,
+    Ready,
+    /// It is not where Hobha has saved it. The user has moved or deleted it.
+    Missing,
+}
+
+/// What the recorder does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RecorderView {
+    /// Not on Linux yet (REC-01).
+    pub is_possible: bool,
+    pub running: Option<RunningView>,
+    /// How many videos are being made into an MP4.
+    pub finishing: u32,
+    /// The last one that ended since Hobha was started.
+    pub last: Option<LastRecording>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct RunningView {
+    pub id: Uuid,
+    pub session: SessionId,
+    /// How long it is so far, in thousandths of a second.
+    pub length_ms: u64,
+    /// For how long there is still space on the disk (REC-05). Nothing if nobody knows.
+    pub seconds_left: Option<u64>,
+    /// Why there are no new pictures, for people to read. The sound goes on.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LastRecording {
+    pub id: Uuid,
+    pub session: SessionId,
+    /// Why it ended by itself, or is no MP4, for people to read.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RecordRequest {
+    pub session: SessionId,
+}
+
+/// The recording is covered now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Covered {
+    /// It opens the recording again, but only as long as nobody has covered it anew.
+    pub ticket: u64,
+}
+
+/// Only the recorded conversation is on the screen now, and nothing else (LIV-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UncoverRequest {
+    pub ticket: u64,
 }
 
 /// The conversation that an after-talk follows.
@@ -550,6 +625,7 @@ impl SessionView {
         progress: Progress,
         aftertalk: Option<AftertalkView>,
         files_written: u32,
+        recordings: Vec<RecordingView>,
         now: DateTime<Utc>,
     ) -> SessionView {
         let agents = setup.agents.into_iter().map(|agent| AgentView {
@@ -585,6 +661,7 @@ impl SessionView {
             created_at: setup.at,
             documents: u32::try_from(setup.documents.len()).unwrap_or(u32::MAX),
             files_written,
+            recordings,
             last_seq: session.last_seq,
         }
     }

@@ -2,6 +2,7 @@
 import type { AftertalkView } from "./AftertalkView";
 import type { AgentView } from "./AgentView";
 import type { EndReason } from "./EndReason";
+import type { RecordingView } from "./RecordingView";
 import type { Seq } from "./Seq";
 import type { SessionId } from "./SessionId";
 import type { SessionKind } from "./SessionKind";
@@ -41,6 +42,10 @@ documents: number,
  * How many files there are that agents wrote.
  */
 files_written: number, 
+/**
+ * Its videos, oldest first (REC-03).
+ */
+recordings: Array<RecordingView>, 
 /**
  * The newest event this includes.
  */

@@ -2490,6 +2490,7 @@ name = "hobha-desktop"
 version = "0.1.0"
 dependencies = [
  "hobha-app",
+ "objc2",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -2704,6 +2705,7 @@ dependencies = [
  "hobha-context",
  "hobha-domain",
  "hobha-llm",
+ "hobha-media",
  "hobha-orchestrator",
  "hobha-sandbox",
  "hobha-store",

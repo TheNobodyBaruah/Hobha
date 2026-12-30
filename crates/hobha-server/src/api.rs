@@ -42,7 +42,7 @@ use crate::wire::{
     NewSessionRequest, PickRequest, PrivateTalkView, PromptPreview, SayRequest, SessionView,
     ShotRequest, SkipRequest, Update,
 };
-use crate::{http_tools, mcp};
+use crate::{http_tools, mcp, studio};
 
 pub type App = State<Arc<Rooms>>;
 pub type Done = Result<StatusCode, Problem>;
@@ -68,6 +68,12 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/search-model", get(read_model).post(get_model))
         .route("/api/voices", get(read_voices).post(get_voices))
         .route("/api/voices/sample", post(try_voice))
+        .route("/api/recordings", get(studio::read))
+        .route("/api/recordings/start", post(studio::start))
+        .route("/api/recordings/stop", post(studio::stop))
+        .route("/api/recordings/discard", post(studio::discard))
+        .route("/api/recordings/cover", post(studio::cover))
+        .route("/api/recordings/uncover", post(studio::uncover))
         .route("/api/tools", get(list_tools))
         .route("/api/sandbox", get(read_sandbox))
         .route("/api/sandbox/image", post(get_image))
@@ -310,8 +316,22 @@ async fn open_session(State(rooms): App, Id(id): Id) -> Result<Json<SessionView>
     Ok(Json(view(&rooms, id).await?))
 }
 
-async fn delete_session(State(rooms): App, Id(id): Id) -> Done {
-    rooms.delete(id).await?;
+#[derive(Deserialize)]
+struct WhatElse {
+    /// The videos too (HIST-08).
+    #[serde(default)]
+    recordings: bool,
+}
+
+async fn delete_session(
+    State(rooms): App,
+    Id(id): Id,
+    also: Result<Query<WhatElse>, QueryRejection>,
+) -> Done {
+    let Ok(Query(also)) = also else {
+        return Err(Problem::invalid());
+    };
+    rooms.delete(id, also.recordings).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -335,8 +355,9 @@ pub async fn read(rooms: &Rooms, id: SessionId) -> Result<(SessionView, Vec<Even
         None => None,
     };
     let files = rooms.workspaces.count(id).await;
+    let recordings = rooms.studio.videos_of(id).await?;
     let now = rooms.clock().now();
-    let view = SessionView::new(setup, &session, progress, aftertalk, files, now);
+    let view = SessionView::new(setup, &session, progress, aftertalk, files, recordings, now);
     Ok((view, events))
 }
 

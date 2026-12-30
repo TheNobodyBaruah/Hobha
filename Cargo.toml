@@ -62,6 +62,7 @@ loqui-g2p = "=0.4.0"
 # The same version as in pdf-extract. Only tests use it, to write PDF files.
 lopdf = { version = "0.42", default-features = false }
 # Asks a Mac how large it really shows the window. The versions that pinray and tauri use.
+objc2 = "0.6.5"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 # The version that fastembed needs.

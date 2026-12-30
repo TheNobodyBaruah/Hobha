@@ -9,6 +9,7 @@ use hobha_domain::*;
 use hobha_store::*;
 use hobha_testkit::MemoryStore;
 use tokio::sync::Barrier;
+use uuid::Uuid;
 
 /// Makes two tests from one check.
 macro_rules! on_both_stores {
@@ -56,6 +57,8 @@ on_both_stores! {
     aft_01_an_aftertalk_needs_an_agent_of_its_conversation
     aft_05_hist_02_private_talks_are_listed_and_found
     hist_05_aftertalks_run_beside_a_conversation
+    rec_03_a_conversation_knows_its_recordings
+    hist_08_a_recording_outlives_its_conversation
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
@@ -71,8 +74,8 @@ on_both_stores! {
     tool_08_added_tools_never_take_the_name_of_another
 }
 
-trait Both: EventStore + SavedItems + Documents + AddedTools {}
-impl<T: EventStore + SavedItems + Documents + AddedTools> Both for T {}
+trait Both: EventStore + SavedItems + Documents + AddedTools + Recordings {}
+impl<T: EventStore + SavedItems + Documents + AddedTools + Recordings> Both for T {}
 type Store = Arc<dyn Both>;
 
 async fn hist_01_events_come_back_exactly_as_saved(store: Store) {
@@ -410,6 +413,7 @@ async fn the_users_choices_are_kept(store: Store) {
             muted: true,
             sound_effects: false,
             voice_speed: Speed::Fastest,
+            recordings: Some(r"D:\Videos".into()),
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);
@@ -762,6 +766,71 @@ fn saved_agent(name: &str, provider: Option<uuid::Uuid>) -> SavedAgent {
         voice: Some(Voice::Emma),
         grants: Grants::from([("web_search".into(), GrantMode::Ask)]),
     }
+}
+
+fn recorded(session: SessionId, file: &str, at: i64) -> SavedRecording {
+    SavedRecording {
+        id: Uuid::new_v4(),
+        session: Some(session),
+        file: file.into(),
+        started_at: time(at),
+        ended_at: None,
+        bytes: None,
+    }
+}
+
+async fn rec_03_a_conversation_knows_its_recordings(store: Store) {
+    let (one, other) = (draft(2), draft(2));
+    store.create(&one).await.unwrap();
+    store.create(&other).await.unwrap();
+    let second = recorded(one.id, r"C:\Videos\Hobha\100% cars.mkv", 20);
+    let first = recorded(one.id, "/home/x/Videos/Hobha/cars.mp4", 10);
+    for new in [&second, &first] {
+        store.add_recording(new).await.unwrap();
+    }
+    assert_eq!(
+        store.recordings_of(one.id).await.unwrap(),
+        [first, second.clone()]
+    );
+    assert_eq!(store.recordings_of(other.id).await.unwrap(), []);
+    // REC-02: after a crash, only what is still an MKV has to be converted.
+    assert_eq!(
+        store.unfinished_recordings().await.unwrap(),
+        std::slice::from_ref(&second)
+    );
+    let done = SavedRecording {
+        file: r"C:\Videos\Hobha\100% cars.mp4".into(),
+        ended_at: Some(time(90)),
+        bytes: Some(5_000_000_000),
+        ..second
+    };
+    store.change_recording(&done).await.unwrap();
+    assert_eq!(store.recording(done.id).await.unwrap(), done);
+    assert_eq!(store.unfinished_recordings().await.unwrap(), []);
+
+    store.forget_recording(done.id).await.unwrap();
+    assert_eq!(store.recordings_of(one.id).await.unwrap().len(), 1);
+    for gone in [
+        store.recording(done.id).await.map(drop),
+        store.change_recording(&done).await,
+        store.forget_recording(done.id).await,
+    ] {
+        assert!(matches!(gone, Err(StoreError::NotFound)));
+    }
+}
+
+/// The user's videos are kept unless a box is ticked, and that is not for the store to decide.
+async fn hist_08_a_recording_outlives_its_conversation(store: Store) {
+    let talk = draft(2);
+    store.create(&talk).await.unwrap();
+    let video = recorded(talk.id, "cars.mkv", 10);
+    store.add_recording(&video).await.unwrap();
+    store.delete(talk.id).await.unwrap();
+    // It was still being converted when that happened. The conversation must not come back into the table.
+    store.change_recording(&video).await.unwrap();
+    let left = store.recording(video.id).await.unwrap();
+    assert_eq!((left.session, left.file), (None, video.file));
+    assert_eq!(store.unfinished_recordings().await.unwrap().len(), 1);
 }
 
 async fn prd_8_saved_providers_can_be_changed_and_deleted(store: Store) {

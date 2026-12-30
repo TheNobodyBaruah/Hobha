@@ -19,6 +19,7 @@ mod rooms;
 mod saved;
 mod sound;
 mod stream;
+mod studio;
 mod tools;
 mod voices;
 mod web;
@@ -26,23 +27,24 @@ mod wire;
 mod workspaces;
 
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use hobha_context::SearchModel;
 use hobha_domain::SessionId;
 use hobha_ingest::ReadFile;
-use hobha_media::Speakers;
+use hobha_media::{RecordWindow, Speakers};
 use hobha_orchestrator::{Clock, Connect, recover};
 use hobha_sandbox::Sandbox;
-use hobha_store::{AddedTools, Documents, EventStore, SavedItems, Secrets, StoreError};
+use hobha_store::{AddedTools, Documents, EventStore, Recordings, SavedItems, Secrets, StoreError};
 use hobha_tools::GetPage;
 use hobha_voice::{CloudVoices, LocalVoices};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 pub use export::Exported;
 pub use guard::Token;
@@ -50,13 +52,15 @@ pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
     AftertalkRequest, AftertalkView, AgentView, AppChoices, ApprovalRequest, ApprovedTool,
-    ConfirmRequest, DocumentView, FoundMessage, FoundPiece, GrantRequest, HttpToolRequest,
-    HttpToolView, Knows, LibraryEntry, LibraryPage, LinkRequest, McpServerRequest, McpServerView,
-    McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest,
-    NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, SampleRequest,
+    ConfirmRequest, Covered, DocumentView, FoundMessage, FoundPiece, GrantRequest, HttpToolRequest,
+    HttpToolView, Knows, LastRecording, LibraryEntry, LibraryPage, LinkRequest, McpServerRequest,
+    McpServerView, McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest,
+    NewSessionRequest, NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest,
+    ProviderView, RecordRequest, RecorderView, RecordingView, RunningView, SampleRequest,
     SandboxState, SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest,
     SearchView, SessionView, ShotRequest, SkipRequest, ThinkingSupport, ThinkingView, ToolSource,
-    ToolView, Update, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
+    ToolView, UncoverRequest, Update, VideoState, VoiceView, VoicesView, WebSearchRequest,
+    WebSearchView,
 };
 
 use guard::Guard;
@@ -88,6 +92,12 @@ pub struct Options {
     pub cloud_voices: Arc<dyn CloudVoices>,
     /// Where everything is heard.
     pub speakers: Arc<dyn Speakers>,
+    /// Records the window.
+    pub recorder: Arc<dyn RecordWindow>,
+    /// Which videos there are.
+    pub recordings: Arc<dyn Recordings>,
+    /// Where the videos go, if the user has not chosen another folder (REC-02).
+    pub videos: PathBuf,
     /// Where the files go that agents write, with a folder for each conversation.
     pub workspaces: PathBuf,
     /// The app window's own origin, such as `tauri://localhost`. Pages from anywhere else are refused.
@@ -132,6 +142,9 @@ impl Server {
         rooms.voices.set(settings.voice_speed);
         tokio::spawn(rooms.library.clone().read_along(is_closing.clone()));
         tokio::spawn(rooms.clone().open_timed());
+        // Read before anybody can begin a new one, which is an MKV as well.
+        let unfinished = rooms.recordings_left().await?;
+        tokio::spawn(rooms.clone().finish_recordings(unfinished));
         // So that the first look at the grid does not have to wait for it.
         let commands = rooms.commands.clone();
         tokio::spawn(async move { commands.look_if_needed().await });
@@ -170,6 +183,25 @@ impl Server {
     pub async fn folder(&self, id: SessionId) -> Option<PathBuf> {
         let workspaces = &self.rooms.workspaces;
         (workspaces.count(id).await > 0).then(|| workspaces.folder(id))
+    }
+
+    /// The page begins anew, so whatever it said before about what is on the screen does not count any more (LIV-06).
+    pub fn page_opens(&self) {
+        self.rooms.studio.cover();
+    }
+
+    /// Where this video is. Not in the local API, because the page never handles files (SEC-07).
+    pub async fn video(&self, id: Uuid) -> Result<PathBuf, Problem> {
+        self.rooms.studio.video(id).await
+    }
+
+    /// Where new videos go (REC-02).
+    pub async fn videos_folder(&self) -> Result<PathBuf, Problem> {
+        self.rooms.videos_folder().await
+    }
+
+    pub async fn choose_videos_folder(&self, folder: &Path) -> Result<(), Problem> {
+        self.rooms.choose_videos_folder(folder).await
     }
 
     /// Ends every event stream, and returns once each open conversation has been saved as paused.

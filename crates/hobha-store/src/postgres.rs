@@ -3,6 +3,7 @@
 mod added;
 mod audit;
 mod documents;
+mod recordings;
 
 use std::collections::HashMap;
 use std::io::ErrorKind;

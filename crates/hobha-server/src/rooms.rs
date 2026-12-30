@@ -21,6 +21,7 @@ use crate::commands::Commands;
 use crate::documents::Library;
 use crate::problem::{Problem, Reason};
 use crate::sound::Heard;
+use crate::studio::Studio;
 use crate::tools::BuiltIn;
 use crate::voices::Voices;
 use crate::workspaces::Workspaces;
@@ -43,6 +44,7 @@ pub struct Rooms {
     /// The same for all conversations, because only one of them speaks at a time.
     pub heard: Arc<Heard>,
     pub voices: Arc<Voices>,
+    pub studio: Studio,
     /// Held while the settings, a provider or a key change, because that takes several steps.
     pub changing: tokio::sync::Mutex<()>,
     clock: Arc<dyn Clock>,
@@ -99,6 +101,7 @@ impl Rooms {
             heard: Arc::new(Heard::new(options.speakers.clone())),
             speakers: options.speakers,
             voices: Arc::new(voices),
+            studio: Studio::new(options.recorder, options.recordings, options.videos),
             library,
             workspaces,
             changing: tokio::sync::Mutex::default(),
@@ -178,8 +181,12 @@ impl Rooms {
         self.closing.clone()
     }
 
-    /// Closes every conversation, and waits until each pause is saved.
+    /// Closes every conversation, and waits until each pause is saved. So does a recording, at the same time.
     pub async fn close(&self) {
+        tokio::join!(self.close_talks(), self.studio.close());
+    }
+
+    async fn close_talks(&self) {
         let rooms: Vec<Arc<Room>> = self.rooms.lock().unwrap().values().cloned().collect();
         for room in rooms {
             if let Some(talk) = room.talk.lock().await.take() {
@@ -206,8 +213,8 @@ impl Rooms {
     }
 
     /// Deletes a conversation that is not running, with its after-talks (HIST-08). Whoever watches one of them sees
-    /// the end of the stream.
-    pub async fn delete(&self, id: SessionId) -> Result<(), Problem> {
+    /// the end of the stream. Its videos stay on the disk, unless the user wants them gone too.
+    pub async fn delete(&self, id: SessionId, with_videos: bool) -> Result<(), Problem> {
         let parent = self.store.setup(id).await?.parent; // so that no room is made for an unknown one
         // An after-talk must not be opened again while it is being deleted. A conversation is always locked before its
         // after-talks, so two requests can never wait for each other.
@@ -224,6 +231,7 @@ impl Rooms {
         if session.kind == SessionKind::Conversation && UNFINISHED.contains(&session.status) {
             return Err(StoreError::StillRunning.into());
         }
+        self.studio.may_delete(id, with_videos).await?;
         let aftertalks = self.store.aftertalks(id).await?;
         let mut ids: Vec<SessionId> = aftertalks.into_iter().map(|(_, id)| id).collect();
         let rooms: Vec<Arc<Room>> = ids.iter().map(|id| self.room(*id)).collect();
@@ -244,6 +252,9 @@ impl Rooms {
         let mut files = Vec::new();
         for id in &ids {
             files.push(self.workspaces.set_aside(*id).await?);
+        }
+        if with_videos {
+            self.studio.delete_videos(id).await?;
         }
         self.store.delete(id).await?;
         for files in files {
@@ -306,7 +317,9 @@ mod tests {
     use hobha_ingest::Reader;
     use hobha_orchestrator::{Providers, SystemClock};
     use hobha_store::{NewAgent, NewSession};
-    use hobha_testkit::{MemoryStore, Notebook, PretendCloud, PretendModel, PretendVoices};
+    use hobha_testkit::{
+        MemoryStore, Notebook, PretendCloud, PretendModel, PretendRecorder, PretendVoices,
+    };
 
     use super::*;
 
@@ -391,6 +404,9 @@ mod tests {
             voices: Arc::new(PretendVoices::default()),
             cloud_voices: Arc::new(PretendCloud::default()),
             speakers: Arc::new(hobha_media::Silent),
+            recorder: Arc::new(PretendRecorder::default()),
+            recordings: Arc::new(MemoryStore::default()),
+            videos: "there-is-no-such-folder".into(),
             workspaces: "there-is-no-such-folder".into(),
             allowed_origins: Vec::new(),
         };

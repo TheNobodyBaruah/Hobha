@@ -11,20 +11,22 @@ use std::time::Duration;
 use hobha_domain::SessionId;
 use hobha_embed::{LocalModel, SEARCH_MODEL};
 use hobha_ingest::{READ_DOCUMENT, Reader};
-use hobha_media::Speakers;
+use hobha_media::{Ffmpeg, Recorder, Speakers, disk};
 use hobha_orchestrator::SystemClock;
 use hobha_sandbox::Container;
-use hobha_server::{Options, SavedModels, Server, StartError};
+use hobha_server::{Options, Problem, SavedModels, Server, StartError};
 use hobha_store::{ManagedError, ManagedPostgres, PgStore, PostgresHome, Secrets, StoreError};
 use hobha_tools::Web;
 use hobha_voice::{Google, Kokoro, VOICES};
 use tokio::sync::{Mutex, watch};
 use tokio::time::{Instant, sleep, timeout};
+use uuid::Uuid;
 
 pub use hobha_domain::SessionId as ConversationId;
-pub use hobha_media::{Player, Silent};
+pub use hobha_media::{AppWindow, Player, Silent};
 pub use hobha_server::Exported;
 pub use secrets::Keychain;
+pub use uuid::Uuid as RecordingId;
 
 /// How long to wait for a Hobha that was closed a moment ago and is still saving.
 const CLOSING_LIMIT: Duration = Duration::from_secs(30);
@@ -54,6 +56,17 @@ pub struct Setup {
     /// Where the files go that agents write.
     pub workspaces: PathBuf,
     pub speakers: Arc<dyn Speakers>,
+    pub recording: Recording,
+}
+
+/// What a recording needs (REC-01).
+pub struct Recording {
+    /// It may still open later.
+    pub window: Arc<AppWindow>,
+    /// The folder with ffmpeg.
+    pub ffmpeg: PathBuf,
+    /// Where the videos go, unless the user chooses another folder.
+    pub videos: PathBuf,
 }
 
 /// What works in processes of its own, see [`was_helper`]: reading files, the search model and the voices.
@@ -136,6 +149,15 @@ impl From<Failure> for OpenProblem {
     }
 }
 
+impl From<Problem> for OpenProblem {
+    fn from(problem: Problem) -> OpenProblem {
+        OpenProblem {
+            message: problem.message,
+            details: None,
+        }
+    }
+}
+
 impl Failure {
     fn details(&self) -> Option<String> {
         match self {
@@ -186,10 +208,14 @@ impl App {
             *state = State::Open(Box::new(self.open().await?));
         }
         match &*state {
-            State::Open(open) => Ok(Connection {
-                address: open.server.address().to_owned(),
-                token: open.server.token().expose().to_owned(),
-            }),
+            State::Open(open) => {
+                // Nobody knows yet what this page will show (LIV-06).
+                open.server.page_opens();
+                Ok(Connection {
+                    address: open.server.address().to_owned(),
+                    token: open.server.token().expose().to_owned(),
+                })
+            }
             State::Closed | State::Closing => Err(Failure::Closing),
         }
     }
@@ -198,10 +224,7 @@ impl App {
     /// waits while the user decides where to put it.
     pub async fn export(&self, id: SessionId) -> Result<Exported, OpenProblem> {
         match &*self.state.lock().await {
-            State::Open(open) => open.server.export(id).await.map_err(|problem| OpenProblem {
-                message: problem.message,
-                details: None,
-            }),
+            State::Open(open) => Ok(open.server.export(id).await?),
             State::Closed | State::Closing => Err(Failure::Closing.into()),
         }
     }
@@ -213,6 +236,29 @@ impl App {
                 message: "There are no files in this conversation.".into(),
                 details: None,
             }),
+            State::Closed | State::Closing => Err(Failure::Closing.into()),
+        }
+    }
+
+    /// Where a video is, for the user to look at (REC-03).
+    pub async fn video(&self, id: Uuid) -> Result<PathBuf, OpenProblem> {
+        match &*self.state.lock().await {
+            State::Open(open) => Ok(open.server.video(id).await?),
+            State::Closed | State::Closing => Err(Failure::Closing.into()),
+        }
+    }
+
+    /// Where new videos go (REC-02).
+    pub async fn videos_folder(&self) -> Result<PathBuf, OpenProblem> {
+        match &*self.state.lock().await {
+            State::Open(open) => Ok(open.server.videos_folder().await?),
+            State::Closed | State::Closing => Err(Failure::Closing.into()),
+        }
+    }
+
+    pub async fn choose_videos_folder(&self, folder: &Path) -> Result<(), OpenProblem> {
+        match &*self.state.lock().await {
+            State::Open(open) => Ok(open.server.choose_videos_folder(folder).await?),
             State::Closed | State::Closing => Err(Failure::Closing.into()),
         }
     }
@@ -262,7 +308,7 @@ impl App {
                 return Err(Failure::Store(error));
             }
         };
-        let helpers = &self.setup.helpers;
+        let (helpers, recording) = (&self.setup.helpers, &self.setup.recording);
         let options = Options {
             store: store.clone(),
             clock: Arc::new(SystemClock),
@@ -290,6 +336,14 @@ impl App {
             web: Arc::new(Web::new().expect("the parts for secure connections are built in")),
             sandbox: Arc::new(Container::default()),
             speakers: self.setup.speakers.clone(),
+            recorder: Arc::new(Recorder {
+                ffmpeg: Arc::new(Ffmpeg::new(&recording.ffmpeg)),
+                window: recording.window.clone(),
+                speakers: self.setup.speakers.clone(),
+                free_space: disk(),
+            }),
+            recordings: store.clone(),
+            videos: recording.videos.clone(),
             workspaces: self.setup.workspaces.clone(),
             allowed_origins: self.setup.allowed_origins.clone(),
         };

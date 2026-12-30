@@ -3,16 +3,18 @@
 // Without this, Windows opens a black window next to ours.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod window;
+
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use hobha_app::{
-    App, Connection, ConversationId, Database, Helpers, Keychain, OpenProblem, Player, Setup,
+    App, AppWindow, Connection, ConversationId, Database, Helpers, Keychain, OpenProblem, Player,
+    Recording, RecordingId, Setup,
 };
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -83,6 +85,70 @@ async fn open_folder(
     })
 }
 
+/// Plays a video in the program that the user has for that. The page names only the recording (SEC-07).
+#[tauri::command]
+async fn open_video(
+    window: WebviewWindow,
+    app: State<'_, App>,
+    id: RecordingId,
+) -> Result<(), OpenProblem> {
+    let video = app.video(id).await?;
+    let opened = window
+        .opener()
+        .open_path(video.to_string_lossy(), None::<&str>);
+    opened.map_err(|error| OpenProblem {
+        message: "The video could not be opened.".into(),
+        details: Some(error.to_string()),
+    })
+}
+
+/// Shows a video in its folder, for whoever wants to send it to somebody.
+#[tauri::command]
+async fn show_video(
+    window: WebviewWindow,
+    app: State<'_, App>,
+    id: RecordingId,
+) -> Result<(), OpenProblem> {
+    let video = app.video(id).await?;
+    let shown = window.opener().reveal_item_in_dir(video);
+    shown.map_err(|error| OpenProblem {
+        message: "The folder could not be opened.".into(),
+        details: Some(error.to_string()),
+    })
+}
+
+/// Where new videos go, for the user to read.
+#[tauri::command]
+async fn videos_folder(app: State<'_, App>) -> Result<String, OpenProblem> {
+    let folder = app.videos_folder().await?;
+    Ok(folder.to_string_lossy().into_owned())
+}
+
+/// Asks the user for another folder for new videos (REC-02). The answer is that folder, or nothing if the user changed
+/// their mind.
+#[tauri::command]
+async fn choose_videos_folder(
+    window: WebviewWindow,
+    app: State<'_, App>,
+) -> Result<Option<String>, OpenProblem> {
+    let (send, mut chosen) = tauri::async_runtime::channel(1);
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Folder for videos")
+        .pick_folder(move |place| drop(send.blocking_send(place)));
+    let Some(place) = chosen.recv().await.flatten() else {
+        return Ok(None);
+    };
+    let folder = place.into_path().map_err(|error| OpenProblem {
+        message: "This folder cannot be used.".into(),
+        details: Some(error.to_string()),
+    })?;
+    app.choose_videos_folder(&folder).await?;
+    Ok(Some(folder.to_string_lossy().into_owned()))
+}
+
 fn main() {
     // First of all, because a helper never opens a window.
     if hobha_app::was_helper() {
@@ -93,9 +159,9 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_window(app);
         }))
-        // Only for `export_conversation`. The page has no permission to use it.
+        // Only for `export_conversation` and `choose_videos_folder`. The page has no permission to use it.
         .plugin(tauri_plugin_dialog::init())
-        // Only for `open_folder`, in the same way. By itself, it would also open links in the browser.
+        // Only for `open_folder` and the videos, in the same way. By itself, it would also open links in the browser.
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -104,11 +170,17 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             connect,
             export_conversation,
-            open_folder
+            open_folder,
+            open_video,
+            show_video,
+            videos_folder,
+            choose_videos_folder
         ])
         .setup(|app| {
-            app.manage(App::new(setup(app.handle())?));
-            open_window(app.handle())?;
+            // The page can ask for `App` as soon as there is a window, so `App` comes first.
+            let recorded = Arc::new(AppWindow::default());
+            app.manage(App::new(setup(app.handle(), recorded.clone())?));
+            window::open(app.handle(), recorded)?;
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -121,7 +193,7 @@ fn main() {
     });
 }
 
-fn setup(app: &AppHandle) -> tauri::Result<Setup> {
+fn setup(app: &AppHandle, window: Arc<AppWindow>) -> tauri::Result<Setup> {
     let database = match env::var("HOBHA_DATABASE_URL") {
         Ok(address) => Database::External(address),
         Err(_) => Database::Managed {
@@ -142,6 +214,20 @@ fn setup(app: &AppHandle) -> tauri::Result<Setup> {
             search_model: app.path().app_local_data_dir()?.join("search-model"),
             voices: app.path().app_local_data_dir()?.join("voices"),
         },
+        recording: Recording {
+            window,
+            ffmpeg: beside(app, "HOBHA_FFMPEG_DIR", "ffmpeg")?,
+            videos: videos(app)?,
+        },
+    })
+}
+
+/// The folder `Hobha` in the user's videos (REC-02). Not every Linux has a folder for videos.
+fn videos(app: &AppHandle) -> tauri::Result<PathBuf> {
+    let videos = app.path().video_dir();
+    Ok(match videos {
+        Ok(videos) => videos.join("Hobha"),
+        Err(_) => app.path().app_local_data_dir()?.join("videos"),
     })
 }
 
@@ -151,22 +237,6 @@ fn beside(app: &AppHandle, variable: &str, folder: &str) -> tauri::Result<PathBu
         Some(other) => Ok(other.into()),
         None => Ok(app.path().resource_dir()?.join(folder)),
     }
-}
-
-fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::default())
-        .title("Hobha")
-        .inner_size(1280.0, 800.0)
-        .min_inner_size(800.0, 500.0)
-        // The window never shows anything but our own page (SEC-07).
-        .on_navigation(|url| {
-            url.as_str()
-                .strip_prefix(ORIGIN)
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
-    Ok(())
 }
 
 fn show_window(app: &AppHandle) {
