@@ -8,7 +8,19 @@ publish.workspace = true
 
 [dependencies]
 cpal.workspace = true
+fast_image_resize.workspace = true
+fs4.workspace = true
+getrandom.workspace = true
 hobha-domain.workspace = true
+thiserror.workspace = true
+
+# On Linux it needs PipeWire, which not every system has. There, Hobha cannot record yet.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+pinray.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
 
 [dev-dependencies]
 uuid = { workspace = true, features = ["v4"] }

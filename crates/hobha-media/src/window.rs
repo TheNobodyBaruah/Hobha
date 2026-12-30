@@ -1,0 +1,449 @@
+//! Taking pictures of the app's own window (REC-01).
+//!
+//! [`WindowCapture`] is what a recording needs. [`AppWindow`] does it with `pinray`, on Windows and on a Mac. Nothing else
+//! in Hobha knows that library.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::lock;
+use crate::seen::{Picture, Seen};
+
+/// How often a window that cannot be seen is looked at again.
+const LOOK: Duration = Duration::from_millis(15);
+/// A window whose edge is being pulled has a new size all the time. It must stay the same for so long.
+const STEADY: Duration = Duration::from_millis(120);
+/// Before trying again after a fault.
+const PAUSE: Duration = Duration::from_millis(250);
+/// After so long without a good picture, a new session may help. After a window was in the Dock, only that did.
+const BROKEN: Duration = Duration::from_millis(700);
+
+/// Why the window cannot be seen, in words for the user.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CaptureProblem {
+    #[error("Hobha is not allowed to record its window yet.")]
+    NoPermission,
+    #[error("Hobha cannot record its window on this system yet.")]
+    Unsupported,
+    #[error("Hobha could not take pictures of its window.")]
+    Failed(String),
+}
+
+/// How the window looks to the user, also if it is covered by another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// Minimised, or something like it.
+    Away,
+    /// With this size.
+    Here(u32, u32),
+}
+
+/// Takes pictures of one window.
+pub trait WindowCapture: Send + Sync {
+    /// Puts every new picture into `seen`, until the answer is dropped.
+    fn watch(&self, seen: Arc<Seen>) -> Result<Watching, CaptureProblem>;
+}
+
+/// While this lives, pictures are taken.
+pub struct Watching(Arc<AtomicBool>);
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Watching {
+    /// Gives `work` a thread of its own, and tells it when to stop.
+    pub fn start(
+        work: impl FnOnce(&AtomicBool) + Send + 'static,
+    ) -> Result<Watching, CaptureProblem> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let for_work = stop.clone();
+        thread::Builder::new()
+            .name("window pictures".into())
+            .spawn(move || work(&for_work))
+            .map_err(|error| CaptureProblem::Failed(error.to_string()))?;
+        Ok(Watching(stop))
+    }
+}
+
+/// Pictures of the window as it is now. A new size needs a new one of these.
+pub(crate) trait Session {
+    /// The next picture, or nothing if none came in this time.
+    fn next(&mut self, wait: Duration) -> Result<Option<Picture>, CaptureProblem>;
+}
+
+/// Waits until the window has kept its size for a moment. Nothing if it is away.
+fn steady(shown: &dyn Fn() -> Shown, stop: &AtomicBool) -> Option<Shown> {
+    let (mut size, mut since) = (shown(), Instant::now());
+    while !stop.load(Ordering::Relaxed) {
+        if size == Shown::Away {
+            return None;
+        }
+        if since.elapsed() >= STEADY {
+            return Some(size);
+        }
+        thread::sleep(LOOK);
+        let now = shown();
+        if now != size {
+            (size, since) = (now, Instant::now());
+        }
+    }
+    None
+}
+
+/// Takes pictures until `stop`. While the window is away or changes its size, the last good picture stays.
+pub(crate) fn look<S: Session>(
+    open: impl Fn() -> Result<S, CaptureProblem>,
+    shown: &dyn Fn() -> Shown,
+    seen: &Seen,
+    stop: &AtomicBool,
+) {
+    let mut first = true;
+    while !stop.load(Ordering::Relaxed) {
+        let here = if first {
+            Some(shown())
+        } else {
+            steady(shown, stop)
+        };
+        first = false;
+        let Some(here @ Shown::Here(..)) = here else {
+            thread::sleep(LOOK);
+            continue;
+        };
+        let ended = open().and_then(|session| while_here(session, here, shown, seen, stop));
+        if let Err(problem) = ended {
+            seen.fail(problem);
+            thread::sleep(PAUSE);
+        }
+        if shown() == Shown::Away {
+            seen.put_away(Instant::now());
+        }
+    }
+}
+
+/// One session, until the window looks different.
+fn while_here(
+    mut session: impl Session,
+    here: Shown,
+    shown: &dyn Fn() -> Shown,
+    seen: &Seen,
+    stop: &AtomicBool,
+) -> Result<(), CaptureProblem> {
+    let mut broken = None;
+    while !stop.load(Ordering::Relaxed) && shown() == here {
+        // A page that stands still sends nothing, and that is no fault.
+        let Some(picture) = session.next(LOOK)? else {
+            continue;
+        };
+        let now = Instant::now();
+        if picture.is_black() || (cfg!(target_os = "macos") && picture.has_holes()) {
+            if broken.is_none() {
+                seen.put_away(now); // the pictures just before it may be broken too
+            }
+            if now >= *broken.get_or_insert(now) + BROKEN {
+                return Err(CaptureProblem::Failed("only black pictures came".into()));
+            }
+        } else if shown() == here {
+            // Asked again, because the window may have shrunk while this picture was on its way.
+            broken = None;
+            seen.show(picture, now);
+        }
+    }
+    Ok(())
+}
+
+/// Compares the size a Mac shows with the one the window has. While its edge is pulled, one of them can be a little late.
+#[cfg(any(test, target_os = "macos"))]
+fn is_shrunk(listed: Option<(f64, f64)>, size: (u32, u32)) -> Shown {
+    let own = f64::from(size.0) * f64::from(size.1);
+    if listed.is_some_and(|(width, height)| width * height < own / 2.0) {
+        Shown::Away
+    } else {
+        Shown::Here(size.0, size.1)
+    }
+}
+
+/// The window of the app.
+pub struct AppWindow {
+    /// The number that the system has for it.
+    id: isize,
+    /// Its size with the title bar, as the app was told last: in pixels on Windows, in points on a Mac. Nothing here may ask the window itself: the app does that on its
+    /// main thread, which waits for the recording when Hobha is closed.
+    size: Arc<Mutex<(u32, u32)>>,
+}
+
+impl AppWindow {
+    /// `id` is the window handle on Windows, and the window number on a Mac. The size is the one with the title bar: in
+    /// pixels on Windows, and in points on a Mac.
+    #[must_use]
+    pub fn new(id: isize, size: (u32, u32)) -> AppWindow {
+        AppWindow {
+            id,
+            size: Arc::new(Mutex::new(size)),
+        }
+    }
+
+    /// The window has a new size. On Windows, a minimised one has none.
+    pub fn resized(&self, size: (u32, u32)) {
+        *lock(&self.size) = size;
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl WindowCapture for AppWindow {
+    fn watch(&self, _: Arc<Seen>) -> Result<Watching, CaptureProblem> {
+        let _ = (self.id, &self.size);
+        Err(CaptureProblem::Unsupported)
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl WindowCapture for AppWindow {
+    fn watch(&self, seen: Arc<Seen>) -> Result<Watching, CaptureProblem> {
+        let (id, size) = (self.id, self.size.clone());
+        Watching::start(move |stop| {
+            let shown = || system::shown(id, *lock(&size));
+            look(|| system::Pinray::open(id), &shown, &seen, stop);
+        })
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+mod system {
+    use pinray::{
+        BackendPreference, CaptureEvent, CaptureSession, CursorMode, PinrayError, PixelFormat,
+        SourceId, VideoCaptureTarget,
+    };
+
+    use super::*;
+
+    pub struct Pinray(CaptureSession);
+
+    /// A window in the Dock is noticed by its pictures, which are black or empty.
+    #[cfg(target_os = "macos")]
+    pub fn shown(id: isize, size: (u32, u32)) -> Shown {
+        is_shrunk(crate::mac::size_in_list(id), size)
+    }
+
+    impl Pinray {
+        pub fn open(id: isize) -> Result<Pinray, CaptureProblem> {
+            let (backend, id) = if cfg!(windows) {
+                (BackendPreference::WindowsWgc, format!("window:{id}"))
+            } else {
+                (BackendPreference::MacScreenCaptureKit, id.to_string())
+            };
+            let mut session = CaptureSession::builder()
+                .backend_preference(backend)
+                .video_target(VideoCaptureTarget::Window(SourceId::new(id)))
+                .pixel_format(PixelFormat::Bgra8888)
+                .cursor_mode(CursorMode::Hidden)
+                // Twice as many as the recording needs, so that none of its pictures is much older than it has to be.
+                .frame_rate(Some(60))
+                .build()
+                .map_err(problem)?;
+            session.start().map_err(problem)?;
+            Ok(Pinray(session))
+        }
+    }
+
+    impl Session for Pinray {
+        fn next(&mut self, wait: Duration) -> Result<Option<Picture>, CaptureProblem> {
+            match self.0.next_event(Some(wait)) {
+                Ok(CaptureEvent::Video(frame)) => {
+                    let (width, height) = (frame.width, frame.height);
+                    let bgra = frame.to_tight_bytes().ok_or_else(|| {
+                        CaptureProblem::Failed("the picture is not in the memory".into())
+                    })?;
+                    Ok(Some(Picture {
+                        width,
+                        height,
+                        bgra,
+                    }))
+                }
+                Ok(CaptureEvent::End) => Err(CaptureProblem::Failed("the system ended it".into())),
+                Ok(_) | Err(PinrayError::Timeout(_)) => Ok(None),
+                Err(error) => Err(problem(error)),
+            }
+        }
+    }
+
+    fn problem(error: PinrayError) -> CaptureProblem {
+        let text = error.to_string();
+        // It has no kind of its own for this.
+        if text.contains("denied screen recording") {
+            CaptureProblem::NoPermission
+        } else {
+            CaptureProblem::Failed(text)
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn shown(_: isize, (width, height): (u32, u32)) -> Shown {
+        if width == 0 || height == 0 {
+            Shown::Away
+        } else {
+            Shown::Here(width, height)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    fn picture(colour: u8) -> Picture {
+        Picture {
+            width: 2,
+            height: 1,
+            bgra: vec![colour; 8],
+        }
+    }
+
+    /// Gives one picture after the other, and then nothing more.
+    struct Pretended(VecDeque<Result<Picture, CaptureProblem>>);
+
+    impl Session for Pretended {
+        fn next(&mut self, wait: Duration) -> Result<Option<Picture>, CaptureProblem> {
+            thread::sleep(wait.min(Duration::from_millis(2)));
+            self.0.pop_front().transpose()
+        }
+    }
+
+    /// Runs `look` with one list of pictures for each session, and a window that looks as `shown` says after so much
+    /// time. Gives back how many sessions there were.
+    fn run(
+        seen: &Seen,
+        sessions: Vec<Vec<Result<Picture, CaptureProblem>>>,
+        shown: impl Fn(Duration) -> Shown,
+        most: Duration,
+    ) -> usize {
+        let (stop, start, opened) = (AtomicBool::new(false), Instant::now(), Cell::new(0));
+        let sessions: Vec<_> = sessions.into_iter().map(|s| Cell::new(Some(s))).collect();
+        let open = || {
+            let number = opened.replace(opened.get() + 1);
+            let pictures = sessions.get(number).and_then(Cell::take);
+            Ok(Pretended(pictures.unwrap_or_default().into()))
+        };
+        let shown = || {
+            if start.elapsed() > most {
+                stop.store(true, Ordering::Relaxed);
+            }
+            shown(start.elapsed())
+        };
+        look(open, &shown, seen, &stop);
+        opened.get()
+    }
+
+    fn open_long_ago() -> Seen {
+        let seen = Seen::default();
+        seen.uncover(Instant::now() - Duration::from_secs(1));
+        seen
+    }
+
+    fn now(seen: &Seen) -> Option<u8> {
+        seen.visible(Instant::now())
+            .map(|came| came.picture.bgra[0])
+    }
+
+    const HERE: Shown = Shown::Here(800, 600);
+
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn rec_06_the_strip_of_stage_manager_counts_as_away() {
+        // As GitHub's Mac and the owner's said it.
+        assert_eq!(is_shrunk(Some((75.0, 109.0)), (864, 677)), Shown::Away);
+        assert_eq!(is_shrunk(Some((137.0, 151.0)), (1249, 800)), Shown::Away);
+        let here = Shown::Here(864, 677);
+        assert_eq!(is_shrunk(Some((864.0, 677.0)), (864, 677)), here);
+        assert_eq!(is_shrunk(Some((850.0, 660.0)), (864, 677)), here);
+        assert_eq!(is_shrunk(None, (864, 677)), here);
+    }
+
+    #[test]
+    fn rec_01_a_page_that_stands_still_is_no_fault() {
+        let seen = open_long_ago();
+        let sessions = run(&seen, vec![vec![Ok(picture(50))]], |_| HERE, ms(2500));
+        assert_eq!((sessions, now(&seen)), (1, Some(50)));
+        assert_eq!(seen.problem(), None);
+    }
+
+    #[test]
+    fn rec_01_a_new_size_needs_a_new_session_after_the_last_change() {
+        let seen = open_long_ago();
+        let pulled = |time: Duration| match time.as_millis() as u32 {
+            time @ 100..300 => Shown::Here(800 + time, 600),
+            time if time < 100 => HERE,
+            _ => Shown::Here(1100, 600),
+        };
+        let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+        let sessions = run(&seen, pictures, pulled, ms(800));
+        assert_eq!((sessions, now(&seen)), (2, Some(60)));
+    }
+
+    #[test]
+    fn rec_06_nothing_is_taken_of_a_window_that_is_away() {
+        let seen = open_long_ago();
+        let away = |time: Duration| match time.as_millis() {
+            400..700 => Shown::Away,
+            _ => HERE,
+        };
+        let sessions = run(&seen, vec![vec![Ok(picture(50))]], away, ms(600));
+        assert_eq!((sessions, now(&seen)), (1, Some(50)));
+
+        let seen = open_long_ago();
+        let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+        assert_eq!(run(&seen, pictures, away, ms(1100)), 2);
+        assert_eq!(now(&seen), Some(60));
+    }
+
+    #[test]
+    fn rec_01_black_pictures_are_not_used_and_end_the_session() {
+        let seen = open_long_ago();
+        // The good ones come for at least 400 ms, because those just before a black one are not trusted.
+        let mut first: Vec<_> = (0..200).map(|_| Ok(picture(50))).collect();
+        first.extend((0..600).map(|_| Ok(picture(0))));
+        let sessions = run(&seen, vec![first], |_| HERE, ms(900));
+        assert_eq!((sessions, now(&seen)), (1, Some(50)));
+
+        let black = (0..600).map(|_| Ok(picture(0))).collect();
+        let sessions = run(
+            &seen,
+            vec![black, vec![Ok(picture(60))]],
+            |_| HERE,
+            ms(1800),
+        );
+        assert_eq!((sessions, now(&seen)), (2, Some(60)));
+    }
+
+    #[test]
+    fn rec_01_a_fault_is_told_and_tried_again() {
+        let seen = open_long_ago();
+        let fault = || Err(CaptureProblem::Failed("a fault".into()));
+        run(
+            &seen,
+            vec![vec![Ok(picture(50)), fault()]],
+            |_| HERE,
+            ms(100),
+        );
+        assert_eq!(seen.problem(), fault().err());
+        assert_eq!(now(&seen), Some(50));
+
+        let sessions = run(
+            &seen,
+            vec![vec![fault()], vec![Ok(picture(60))]],
+            |_| HERE,
+            ms(700),
+        );
+        assert_eq!((sessions, now(&seen), seen.problem()), (2, Some(60), None));
+    }
+}

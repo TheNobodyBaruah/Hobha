@@ -1,16 +1,28 @@
 //! Audio mixing, window capture, ffmpeg and YouTube.
 //!
-//! So far only the sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds of a shot,
-//! `speech` fits voices to the mixer, and [`Player`] plays them on this computer. A [`Tape`] is what a recording hears of
-//! the same sounds (REC-01).
+//! The sound (D9): [`Mixer`] adds everything up and knows no device, `effects` makes the sounds of a shot, `speech` fits
+//! voices to the mixer, and [`Player`] plays them on this computer.
+//!
+//! A recording (REC-01): [`WindowCapture`] takes pictures of the window, [`Seen`] decides which of them may be shown, a
+//! [`Tape`] is what the recording hears of the mixer's sounds, and the [`Recorder`] gives all of it to [`Ffmpeg`].
 
 mod device;
 mod effects;
 mod feed;
+mod ffmpeg;
+mod fit;
+#[cfg(target_os = "macos")]
+mod mac;
 mod mixer;
 mod player;
+mod recorder;
+// Hobha cannot take pictures of its window on Linux yet, so only the tests use all of these two there.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod seen;
 mod speech;
 mod tape;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod window;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -18,10 +30,16 @@ use std::time::{Duration, Instant};
 use hobha_domain::{Avatar, SessionId};
 
 pub use effects::{Side, scene, side_of, user_side};
+pub use ffmpeg::Ffmpeg;
 pub use mixer::{Frame, Mixer, Of, RATE};
 pub use player::Player;
+pub use recorder::{
+    FreeSpace, PICTURE_DELAY, RecordProblem, Recorded, Recorder, Recording, Why, disk, time_left,
+};
+pub use seen::{Picture, Seen};
 pub use speech::VOICE_RATE;
 pub use tape::Tape;
+pub use window::{AppWindow, CaptureProblem, Shown, Watching, WindowCapture};
 
 /// If somebody panicked while they had it, a few numbers may be wrong. That is no reason to go silent for good.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
