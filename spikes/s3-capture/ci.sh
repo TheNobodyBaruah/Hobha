@@ -15,12 +15,22 @@ record() { # NAME SCENARIO SECONDS
   tail -n 30 "$work/$1/trace.txt" "$work/$1/ffmpeg.log"
   python3 analyse.py "$work/$1" "$tools" || failed=1
 }
-record main main 15
-record edge edge 0
+second() { # NAME
+  echo "== $1"
+  target/release/s3-capture "$work/$1" pinray-second "$encoder" "$tools/ffmpeg" second 0 || failed=1
+  cat "$work/$1/trace.txt"
+  tail -n 5 "$work/$1/ffmpeg.log"
+  python3 analyse2.py "$work/$1" "$tools" || failed=1
+}
+if [ "$(uname)" = Darwin ]; then
+  second changed
+  S3_USUAL_OCCLUSION=1 second usual
+  exit $failed
+fi
 if [ "$(uname)" = Linux ]; then
   # Normal desktops draw windows through a compositor. Does that keep a window on top out of the recording?
   picom --backend xrender &
   sleep 2
-  record edge-compositor edge 0
+  second compositor
 fi
 exit $failed

@@ -1,9 +1,9 @@
 //! Three ways to capture one window. Each keeps putting the newest picture in a `Latest`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Picture {
     pub width: usize,
@@ -36,6 +36,10 @@ pub struct Shared {
     pub stop: AtomicBool,
     /// Set when the window has a new size.
     pub resized: AtomicBool,
+    /// Is the window minimised? Asked again every 15 milliseconds.
+    pub minimised: AtomicBool,
+    /// How many black pictures came and were not used.
+    pub refused: AtomicU64,
     pub notes: Mutex<Vec<String>>,
 }
 
@@ -60,6 +64,19 @@ pub fn start(crate_name: &str, window: isize, shared: Arc<Shared>) -> JoinHandle
             }
             Ok(())
         },
+        "pinray-second" => |window, shared| {
+            while !shared.stop.load(Ordering::Relaxed) {
+                // Nothing is asked for while the window is minimised, so the last good picture stays.
+                if shared.minimised.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(10));
+                } else if let Err(error) = while_visible(window, shared) {
+                    shared.note(format!("capture restarted: {error}"));
+                    crate::trace(&format!("capture restarted: {error}"));
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+            Ok(())
+        },
         #[cfg(windows)]
         "windows-capture" => windows_capture::run,
         #[cfg(windows)]
@@ -71,6 +88,94 @@ pub fn start(crate_name: &str, window: isize, shared: Arc<Shared>) -> JoinHandle
             shared.note(format!("capture failed: {error}"));
         }
     })
+}
+
+/// A picture of Hobha is never completely black, so such a one is a fault of the capture. Looks at every 97th pixel.
+fn is_black(bgra: &[u8]) -> bool {
+    let mut pixels = bgra.chunks_exact(4).step_by(97);
+    pixels.all(|pixel| pixel[..3].iter().all(|colour| *colour < 12))
+}
+
+/// One session, until the window is minimised or gets a new size. Black pictures are counted and not used.
+fn while_visible(window: isize, shared: &Arc<Shared>) -> Result<(), String> {
+    use pinray::*;
+    let (backend, id) = if cfg!(windows) {
+        (BackendPreference::WindowsWgc, format!("window:{window}"))
+    } else if cfg!(target_os = "macos") {
+        (BackendPreference::MacScreenCaptureKit, window.to_string())
+    } else {
+        (BackendPreference::LinuxX11, format!("window:{window}"))
+    };
+    let begins = Instant::now();
+    shared.resized.store(false, Ordering::Relaxed);
+    let mut session = CaptureSession::builder()
+        .backend_preference(backend)
+        .video_target(VideoCaptureTarget::Window(SourceId::new(&id)))
+        .pixel_format(PixelFormat::Bgra8888)
+        .cursor_mode(CursorMode::Hidden)
+        .frame_rate(Some(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    session.start().map_err(|e| e.to_string())?;
+    let (mut good, mut black_since) = (0_u64, None);
+    let mut failed = None;
+    while !shared.stop.load(Ordering::Relaxed)
+        && !shared.minimised.load(Ordering::Relaxed)
+        && !shared.resized.load(Ordering::Relaxed)
+    {
+        match session.next_event(Some(Duration::from_millis(50))) {
+            Ok(CaptureEvent::Video(frame)) => {
+                let bgra = frame.to_tight_bytes().ok_or("frame is not in memory")?;
+                let (width, height) = (frame.width as usize, frame.height as usize);
+                if is_black(&bgra) {
+                    let middle = (height / 2 * width + width / 2) * 4;
+                    let number = shared.refused.fetch_add(1, Ordering::Relaxed) + 1;
+                    if number <= 40 {
+                        crate::trace(&format!(
+                            "black picture {number}, {width}x{height}, first pixel {:?}, middle pixel {:?}, minimised: {}",
+                            &bgra[..4],
+                            &bgra[middle..middle + 4],
+                            shared.minimised.load(Ordering::Relaxed)
+                        ));
+                    }
+                    let since = *black_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_millis(700) {
+                        failed = Some("only black pictures".to_string());
+                        break;
+                    }
+                    continue;
+                }
+                black_since = None;
+                good += 1;
+                if good == 1 {
+                    crate::trace(&format!(
+                        "first good picture {width}x{height}, {} ms after this session began",
+                        begins.elapsed().as_millis()
+                    ));
+                }
+                shared.latest.put(Picture {
+                    width,
+                    height,
+                    bgra,
+                });
+            }
+            Ok(CaptureEvent::End) => {
+                failed = Some("the capture ended".into());
+                break;
+            }
+            Ok(_) | Err(PinrayError::Timeout(_)) => {} // a still window sends nothing
+            Err(error) => {
+                failed = Some(error.to_string());
+                break;
+            }
+        }
+    }
+    crate::trace(&format!("this session gave {good} good pictures"));
+    let stopped = session.stop().map_err(|e| format!("stop: {e}"));
+    match failed {
+        Some(why) => Err(why),
+        None => stopped,
+    }
 }
 
 fn pinray(window: isize, shared: &Arc<Shared>, restart_on_resize: bool) -> Result<(), String> {

@@ -4,6 +4,10 @@
 //!
 //! SCENARIO is `main` (full screen), `kill` (ffmpeg is killed at 8 seconds) or `edge` (a still
 //! page, a covered window, new sizes and a minimised window; SECONDS is ignored).
+//!
+//! The second test on the owner's Mac: SCENARIO `second` with CAPTURE_CRATE `pinray-second`. A window with a title bar is
+//! covered, on another Space, and minimised for a short and a long time. `S3_USUAL_OCCLUSION=1` leaves WebKit's own
+//! setting as it is, to see whether the change makes the difference.
 #![windows_subsystem = "windows"]
 
 mod capture;
@@ -107,6 +111,85 @@ fn edge_cases(app: &AppHandle, window: &WebviewWindow, start: Instant) -> Vec<Va
     steps
 }
 
+/// The second test on the Mac. Returns when each step began.
+fn second_test(app: &AppHandle, window: &WebviewWindow, start: Instant) -> Vec<Value> {
+    let mut steps = Vec::new();
+    let mut step = |name: &str, seconds: u64| {
+        steps.push(json!({ "name": name, "at": start.elapsed().as_secs_f64() }));
+        trace(&format!("step: {name}"));
+        thread::sleep(Duration::from_secs(seconds));
+    };
+    let helper = |label: &str, title: &str| {
+        WebviewWindowBuilder::new(app, label, WebviewUrl::App("cover.html".into()))
+            .title(title)
+            .inner_size(800.0, 600.0)
+    };
+    step("normal", 8);
+    let cover = helper("cover", "Hobha cover (part of the test)")
+        .decorations(false)
+        .always_on_top(true)
+        .build()
+        .unwrap();
+    cover
+        .set_position(window.outer_position().unwrap())
+        .unwrap();
+    cover.set_size(window.outer_size().unwrap()).unwrap();
+    step("covered", 20);
+    cover.close().unwrap();
+    step("uncovered", 4);
+    // On a Mac, a window in full screen gets a Space of its own, and the Mac goes there.
+    let other = helper("space", "Hobha other Space (part of the test)")
+        .build()
+        .unwrap();
+    other.set_fullscreen(true).unwrap();
+    step("going to another Space", 3);
+    step("another Space", 10);
+    other.set_fullscreen(false).unwrap();
+    step("coming back", 3);
+    other.close().unwrap();
+    window.set_focus().unwrap();
+    step("back", 4);
+    window.minimize().unwrap();
+    step("minimised for 4 s", 4);
+    window.unminimize().unwrap();
+    step("restored", 6);
+    window.minimize().unwrap();
+    step("minimised for 20 s", 20);
+    window.unminimize().unwrap();
+    step("restored again", 6);
+    steps
+}
+
+/// WebKit stops a page that it believes to be covered. This asks it not to look. Apple does not document it, so the web
+/// view is asked first whether it knows it.
+#[cfg(target_os = "macos")]
+fn keep_drawing_while_covered(window: &WebviewWindow, change: bool) {
+    let asked = window.with_webview(move |webview| {
+        use objc2::runtime::AnyObject;
+        use objc2::{msg_send, sel};
+        // SAFETY: Tauri gives us its WKWebView here, on the main thread, and it lives as long as the window.
+        unsafe {
+            let view: &AnyObject = &*webview.inner().cast();
+            let sets: bool = msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+            let tells: bool = msg_send![view, respondsToSelector: sel!(_windowOcclusionDetectionEnabled)];
+            let value = || -> Option<bool> {
+                tells.then(|| msg_send![view, _windowOcclusionDetectionEnabled])
+            };
+            let before = value();
+            if sets && change {
+                let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+            }
+            trace(&format!(
+                "occlusion detection: can be set {sets}, can be read {tells}, changed {change}, before {before:?}, after {:?}",
+                value()
+            ));
+        }
+    });
+    if let Err(error) = asked {
+        trace(&format!("occlusion detection: {error}"));
+    }
+}
+
 fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) {
     let [crate_name, encoder, ffmpeg, scenario, seconds] = args else {
         panic!("missing arguments")
@@ -117,12 +200,24 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
         latest: Latest::default(),
         stop: false.into(),
         resized: false.into(),
+        minimised: false.into(),
+        refused: 0.into(),
         notes: Vec::new().into(),
     });
     let for_resize = shared.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_)) {
             for_resize.resized.store(true, Ordering::Relaxed);
+        }
+    });
+    let (for_minimised, watched) = (shared.clone(), window.clone());
+    thread::spawn(move || {
+        while !for_minimised.stop.load(Ordering::Relaxed) {
+            let now = watched.is_minimized().unwrap_or(false);
+            if for_minimised.minimised.swap(now, Ordering::Relaxed) != now {
+                trace(&format!("the window says: minimised = {now}"));
+            }
+            thread::sleep(Duration::from_millis(15));
         }
     });
     let id = window_id(window);
@@ -150,6 +245,8 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
     let start = Instant::now();
     let steps = if scenario == "edge" {
         edge_cases(app, window, start)
+    } else if scenario == "second" {
+        second_test(app, window, start)
     } else {
         let end = Duration::from_secs(seconds.parse().unwrap());
         while start.elapsed() < end && !shared.stop.load(Ordering::Relaxed) {
@@ -168,6 +265,7 @@ fn test(app: &AppHandle, window: &WebviewWindow, out: PathBuf, args: &[String]) 
     result["crate"] = json!(crate_name);
     result["encoder"] = json!(encoder);
     result["steps"] = json!(steps);
+    result["refused"] = json!(shared.refused.load(Ordering::Relaxed));
     result["notes"] = json!(*shared.notes.lock().unwrap());
     fs::write(out.join("result.json"), result.to_string()).unwrap();
     thread::sleep(Duration::from_millis(500));
@@ -179,6 +277,7 @@ fn main() {
     let out = std::path::absolute(args.first().expect("an output folder")).unwrap();
     fs::create_dir_all(&out).unwrap();
     let edge = args.get(4).is_some_and(|scenario| scenario == "edge");
+    let second = args.get(4).is_some_and(|scenario| scenario == "second");
 
     let _ = TRACE.set((out.join("trace.txt"), Instant::now()));
     let trouble = out.join("trouble.txt");
@@ -190,7 +289,11 @@ fn main() {
     let seconds: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0);
     // Never leave a window behind if something gets stuck.
     thread::spawn(move || {
-        thread::sleep(Duration::from_secs(if edge { 110 } else { seconds + 65 }));
+        thread::sleep(Duration::from_secs(match (edge, second) {
+            (true, _) => 110,
+            (_, true) => 200,
+            _ => seconds + 65,
+        }));
         let _ = fs::write(trouble, "did not finish in time");
         process::exit(2);
     });
@@ -202,8 +305,10 @@ fn main() {
         .setup(move |app| {
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Hobha recording test (closes by itself)")
-                .decorations(false)
-                .shadow(false)
+                // The second test has the title bar and the shadow of the real Hobha.
+                .decorations(second)
+                .shadow(second)
+                .inner_size(1280.0, 800.0)
                 .initialization_script(if env::var_os("S3_LIGHT").is_some() {
                     "window.light = true"
                 } else {
@@ -213,7 +318,14 @@ fn main() {
                 .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
                 .data_directory(profile);
             let window = builder.build()?;
-            if edge {
+            #[cfg(target_os = "macos")]
+            if second {
+                let change = env::var_os("S3_USUAL_OCCLUSION").is_none();
+                keep_drawing_while_covered(&window, change);
+            }
+            if second {
+                window.set_position(PhysicalPosition::new(120, 120))?;
+            } else if edge {
                 window.set_size(PhysicalSize::new(1280, 720))?;
                 window.set_position(PhysicalPosition::new(60, 60))?;
             } else {

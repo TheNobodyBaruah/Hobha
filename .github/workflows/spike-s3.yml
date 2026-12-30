@@ -2,7 +2,7 @@ name: Spike S3
 
 on:
   push:
-    branches: [m0.4-spike-capture]
+    branches: [m8.1-mac-recording-test]
 
 permissions:
   contents: read

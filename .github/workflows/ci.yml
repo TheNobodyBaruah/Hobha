@@ -1,6 +1,6 @@
 name: CI
 
-on: push
+on: workflow_dispatch # not needed for the recording test, and free Macs are rare
 
 permissions:
   contents: read
