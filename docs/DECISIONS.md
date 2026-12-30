@@ -2,6 +2,39 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: What the owner decided about recording (for M8.1)
+
+The owner agreed to all of this before anything was built. The PRD has it in Q5, Q7, REC-01, REC-02, REC-06, LIV-06 and section 13.
+
+1. **ffmpeg comes with Hobha,** like Postgres: a separate program, in a build under the LGPL, with a fixed version and a
+   checksum. For now a month-end build of BtbN for Windows. Before the release an own build, also for the Mac, because
+   BtbN has none for it.
+2. **LIV-06 is built already with M8.1,** and is stricter than the PRD was: only the conversation that is recorded is seen in the
+   video. Every other screen is covered there, private talks included, while the user sees it as always. If Hobha is not sure, it covers.
+   Agent thoughts stay hidden unless the user allows them. **Still open:** whether the cost in the top bar may be seen.
+3. **The files go into `Videos\Hobha`,** and the user can choose another folder. Deleting a conversation keeps them, unless a box
+   is ticked, which is off (HIST-08). One hour is about 3.7 GB at 8 Mbit/s, and converting needs the same again for a
+   moment. Hobha warns before the disk is full.
+4. **One recording belongs to one conversation** and ends a few seconds after it. It goes on during a pause, because a stream needs
+   that later (LIV-04). While the window is minimised, the sound goes on and the last picture stays. Private talks are not recorded. A
+   box "Record from the beginning" is in the setup.
+5. **With "Mute" the recording still has all voices,** at their normal loudness, and the page says so. An agent that was muted alone
+   stays text.
+6. **No recording of the full display for now.** It would show other programs, and Hobha cannot cover those. This changes REC-01 and Q7.
+7. **The mouse pointer is left out.** `pinray` can do that.
+8. **A second test on the owner's Mac** comes before the capture step, for a covered and a minimised window.
+
+The red sign of a recording is inside the window, so it is seen in the video. The owner knows that.
+
+**Three more decisions of the same day**
+
+- **The long silence before a summary** (31 seconds, see Phase 7 results) gets a small milestone of its own, before streaming: the
+  summary is prepared while others still speak. It is M8.6 in the PRD.
+- **The automatic camera** (STG-09) had no milestone. It comes right after M8.1, as M8.5.
+- **The trial folders of Phase 7** may be deleted, after the owner has seen what is in them.
+
+The new milestones have new numbers and stand in the list where they are built. So M8.2 to M8.4 still mean what older notes say.
+
 ## 2026-12-30: The recording test on the owner's Mac (spike S3)
 
 `pinray` 0.2.9 records Hobha's window on a Mac, but not while the window is covered or minimised. MacBook Air M4, macOS 26.7.3,
