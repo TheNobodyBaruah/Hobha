@@ -101,6 +101,34 @@ pub(crate) fn is_too_long(error: &str) -> bool {
     words.iter().any(|words| error.contains(words))
 }
 
+/// The words for people in an error that is JSON. The rest is for programs, and can name the user's account.
+/// `None` if there are no such words.
+pub(crate) fn words_of(error: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(error).ok()?;
+    let error = &answer["error"];
+    let words = [
+        &error["message"],
+        error, // Ollama
+        &answer["message"],
+        &answer["detail"], // NVIDIA
+        &answer["title"],
+    ];
+    let words = words.into_iter().find_map(Value::as_str)?;
+    // NVIDIA ends with the number of the account.
+    let words = words.split(" for account ").next().unwrap_or(words);
+
+    // OpenRouter only passes on what somebody else answered, and that is the part that helps.
+    let metadata = &error["metadata"];
+    let Some(name) = metadata["provider_name"].as_str() else {
+        return Some(words.to_owned());
+    };
+    let inner = metadata["raw"].as_str().and_then(words_of);
+    Some(match inner {
+        Some(inner) => format!("{words} ({name}: {inner})"),
+        None => format!("{words} ({name})"),
+    })
+}
+
 /// How long to wait, if the error itself says so. Google writes it like `"34.5s"`.
 pub(crate) fn asked_wait(error: &Value) -> Option<Duration> {
     let mut details = error["details"].as_array()?.iter();
