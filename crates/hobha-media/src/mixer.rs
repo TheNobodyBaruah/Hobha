@@ -355,6 +355,21 @@ mod tests {
         assert!((next(&mut mixer, FADED, now).last().unwrap()[0] - 0.5).abs() < 0.001);
     }
 
+    #[test]
+    fn rec_01_a_recording_that_has_ended_is_forgotten() {
+        let now = Instant::now();
+        let mut mixer = Mixer::default();
+        let session = SessionId(Uuid::new_v4());
+        let first = mixer.record(session, now, Duration::ZERO);
+        let second = mixer.record(session, now, Duration::ZERO);
+        plays(&mut mixer, Of::Speech(session), 0.5, now);
+        assert_eq!(mixer.tapes.len(), 2);
+        drop(first);
+        plays(&mut mixer, Of::Speech(session), 0.5, now);
+        assert_eq!(mixer.tapes.len(), 1);
+        drop(second);
+    }
+
     /// The device may open late, or another one may take its place.
     #[test]
     fn voi_03_a_late_device_joins_where_the_scene_is_now() {

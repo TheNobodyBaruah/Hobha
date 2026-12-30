@@ -547,7 +547,7 @@ mod tests {
         let mut loudest = |player: &Player| {
             let mut last = 0.0;
             let now = Instant::now();
-            loop {
+            for _ in 0..10_000 {
                 let count = tape.read(&mut out, now);
                 last = out[..count].last().map_or(last, |frame| frame[0]);
                 if count < out.len() {
@@ -555,6 +555,7 @@ mod tests {
                     return last;
                 }
             }
+            panic!("it never stops");
         };
         let mut wait_for_level = |level: f32| {
             let end = Instant::now() + LONG;

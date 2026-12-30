@@ -183,6 +183,8 @@ mod tests {
             if count < block {
                 return all;
             }
+            // Without this, a fault in `read` would fill the memory of the whole computer.
+            assert!(all.len() < 10 * RATE, "it never stops");
         }
     }
 
