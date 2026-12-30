@@ -2,6 +2,35 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: Why the picture stood still after a change of size (M8.1, REC-01)
+
+**The cause: Hobha opened a new capture session for every size,** and that can take seconds when the processors are busy. Until the
+new one runs, the old picture stays. Two trials in a real window on the owner's PC noted the times in the page, the app, the
+capture and the recorder. The longest standstill there was 3.1 s, and opening the session took 2.7 s of it. Meanwhile the page
+drew as always, and the recorder was at most 0.05 s behind.
+
+| From the change of size to a new picture in the video | A new session each time | The same session, started again |
+|---|---|---|
+| While the conversation ran, 3 changes each | 0.52 to 0.78 s | 0.19 to 0.26 s |
+| All 12 processors busy, 6 changes each | 0.96 to 3.15 s | 0.26 to 0.50 s |
+
+- **On Windows the session stays now** and only starts again. It asks for the size of the window at each start, and all nine new sizes
+  were right. If its pictures ever keep the old size, or after any fault, there is a new session as before.
+- **On a Mac there is still a new one each time,** because `pinray` keeps the first size there. How long that takes is not measured.
+- **The marks, written down before:** the new way always under 1 s and with the right size, the old way over 1 s at least once. Both reached.
+- **What this does not prove:** in the very first trial nobody noted the times. Its 2.7 s look the same, but that is a conclusion. In the second
+  trial an agent fired early, so the conversation was over before the busy part, and only the busy threads were the load there.
+- **Not tried in the window:** minimising and coming back with a session that stays. Only a test with a pretended window does that.
+
+**The delay of the picture changes before Hobha has the picture,** in the browser part and in Windows. After a change of size it
+jumps in steps of about 16 ms, which is one picture of the screen. The middle of each step was from 49 to 123 ms. That is
+sometimes outside the old mark of 60 to 120, but never more than 41 ms from the 90 ms that the sound waits. The PRD allows 100. **So 90 stays.**
+The first trial took the start of the recording 3 ms wrong, which changes nothing.
+
+**The tests on GitHub's Mac** failed twice in the same two places. One of them expected a fixed length although that computer makes longer pauses,
+and a third test sent its request in pieces, which failed once. Both are corrected. **Still open:** in the other one the picture is 0.08 to 0.1 s later than its
+sound there. It was not loosened, and now says when everything really happened.
+
 ## 2026-12-30: The picture and the file of a recording (M8.1, second step)
 
 **The second test on the owner's Mac** (macOS 26.7.3, M4) and three runs on GitHub's Mac
@@ -57,7 +86,7 @@ the owner's Retina screen, the window would always have counted as put away.
   about 62 ms. Why it changes there is not known.
 - **A fault, for which no mark had been set: after the window was made larger, the picture stood still for about 3 seconds.** The other
   two changes of size cost about half a second and one second. The cause is not known. The trial cannot tell whether the
-  page stopped drawing or the capture stopped delivering.
+  page stopped drawing or the capture stopped delivering. (Found later on the same day, see the entry above.)
 
 **The cost is not seen in a recording** (owner's decision, LIV-06). A video is easily shared. It is not built yet.
 

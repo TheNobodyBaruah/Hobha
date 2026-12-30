@@ -70,10 +70,16 @@ impl Watching {
     }
 }
 
-/// Pictures of the window as it is now. A new size needs a new one of these.
+/// Pictures of the window with one size. For another size it begins again, or there is a new one.
 pub(crate) trait Session {
     /// The next picture, or nothing if none came in this time.
     fn next(&mut self, wait: Duration) -> Result<Option<Picture>, CaptureProblem>;
+
+    /// Can it begin again for another size of the same window?
+    fn stays(&self) -> bool;
+
+    /// Begins again, with the size that the window has now. Only for one that [`stays`](Session::stays).
+    fn again(&mut self) -> Result<(), CaptureProblem>;
 }
 
 /// Waits until the window has kept its size for a moment. Nothing if it is away.
@@ -103,6 +109,9 @@ pub(crate) fn look<S: Session>(
     stop: &AtomicBool,
 ) {
     let mut first = true;
+    // Opening a session can take seconds on a busy computer, and the picture stands still meanwhile. So one that works stays.
+    let mut kept: Option<S> = None;
+    let mut last = None;
     while !stop.load(Ordering::Relaxed) {
         let here = if first {
             Some(shown())
@@ -114,10 +123,22 @@ pub(crate) fn look<S: Session>(
             thread::sleep(LOOK);
             continue;
         };
-        let ended = open().and_then(|session| while_here(session, here, shown, seen, stop));
-        if let Err(problem) = ended {
-            seen.fail(problem);
-            thread::sleep(PAUSE);
+        let begun = if let Some(mut session) = kept.take() {
+            session.again().map(|()| session)
+        } else {
+            last = None;
+            open()
+        };
+        let ended = begun.and_then(|mut session| {
+            while_here(&mut session, here, &mut last, shown, seen, stop)?;
+            Ok(session)
+        });
+        match ended {
+            Ok(session) => kept = Some(session).filter(S::stays),
+            Err(problem) => {
+                seen.fail(problem);
+                thread::sleep(PAUSE);
+            }
         }
         if shown() == Shown::Away {
             seen.put_away(Instant::now());
@@ -125,10 +146,15 @@ pub(crate) fn look<S: Session>(
     }
 }
 
-/// One session, until the window looks different.
+/// How the window looked at a picture, and the width and height of that picture. They are not equal: the size of a window
+/// also counts an edge that nobody sees.
+type Taken = (Shown, (u32, u32));
+
+/// One session, until the window looks different. `last` is the last good picture that this session gave.
 fn while_here(
-    mut session: impl Session,
+    session: &mut impl Session,
     here: Shown,
+    last: &mut Option<Taken>,
     shown: &dyn Fn() -> Shown,
     seen: &Seen,
     stop: &AtomicBool,
@@ -140,6 +166,12 @@ fn while_here(
             continue;
         };
         let now = Instant::now();
+        let size = (picture.width, picture.height);
+        if last.is_some_and(|(looked, before)| looked != here && before == size) {
+            return Err(CaptureProblem::Failed(
+                "the pictures kept the old size".into(),
+            ));
+        }
         if picture.is_black() || (cfg!(target_os = "macos") && picture.has_holes()) {
             if broken.is_none() {
                 seen.put_away(now); // the pictures just before it may be broken too
@@ -150,6 +182,7 @@ fn while_here(
         } else if shown() == here {
             // Asked again, because the window may have shrunk while this picture was on its way.
             broken = None;
+            *last = Some((here, size));
             seen.show(picture, now);
         }
     }
@@ -278,6 +311,16 @@ mod system {
                 Err(error) => Err(problem(error)),
             }
         }
+
+        /// On Windows, it asks for the size of the window whenever it starts. On a Mac it keeps the first one.
+        fn stays(&self) -> bool {
+            cfg!(windows)
+        }
+
+        fn again(&mut self) -> Result<(), CaptureProblem> {
+            self.0.stop().map_err(problem)?;
+            self.0.start().map_err(problem)
+        }
     }
 
     fn problem(error: PinrayError) -> CaptureProblem {
@@ -303,26 +346,46 @@ mod system {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     use super::*;
 
     fn picture(colour: u8) -> Picture {
+        wide(2, colour)
+    }
+
+    fn wide(width: u32, colour: u8) -> Picture {
         Picture {
-            width: 2,
+            width,
             height: 1,
-            bgra: vec![colour; 8],
+            bgra: vec![colour; width as usize * 4],
         }
     }
 
-    /// Gives one picture after the other, and then nothing more.
-    struct Pretended(VecDeque<Result<Picture, CaptureProblem>>);
+    type Pictures = VecDeque<Result<Picture, CaptureProblem>>;
 
-    impl Session for Pretended {
+    /// Gives one picture after the other, and then nothing more. Each time it begins, it takes the next list.
+    struct Pretended<'a> {
+        lists: &'a RefCell<VecDeque<Pictures>>,
+        now: Pictures,
+        stays: bool,
+    }
+
+    impl Session for Pretended<'_> {
         fn next(&mut self, wait: Duration) -> Result<Option<Picture>, CaptureProblem> {
             thread::sleep(wait.min(Duration::from_millis(2)));
-            self.0.pop_front().transpose()
+            self.now.pop_front().transpose()
+        }
+
+        fn stays(&self) -> bool {
+            self.stays
+        }
+
+        fn again(&mut self) -> Result<(), CaptureProblem> {
+            assert!(self.stays, "it cannot begin again");
+            self.now = self.lists.borrow_mut().pop_front().unwrap_or_default();
+            Ok(())
         }
     }
 
@@ -334,12 +397,25 @@ mod tests {
         shown: impl Fn(Duration) -> Shown,
         most: Duration,
     ) -> usize {
+        run_with(false, seen, sessions, shown, most)
+    }
+
+    /// The same, with sessions that can stay for another size or not.
+    fn run_with(
+        stays: bool,
+        seen: &Seen,
+        sessions: Vec<Vec<Result<Picture, CaptureProblem>>>,
+        shown: impl Fn(Duration) -> Shown,
+        most: Duration,
+    ) -> usize {
         let (stop, start, opened) = (AtomicBool::new(false), Instant::now(), Cell::new(0));
-        let sessions: Vec<_> = sessions.into_iter().map(|s| Cell::new(Some(s))).collect();
+        let lists: VecDeque<_> = sessions.into_iter().map(Pictures::from).collect();
+        let lists = RefCell::new(lists);
         let open = || {
-            let number = opened.replace(opened.get() + 1);
-            let pictures = sessions.get(number).and_then(Cell::take);
-            Ok(Pretended(pictures.unwrap_or_default().into()))
+            opened.set(opened.get() + 1);
+            let now = lists.borrow_mut().pop_front().unwrap_or_default();
+            let lists = &lists;
+            Ok(Pretended { lists, now, stays })
         };
         let shown = || {
             if start.elapsed() > most {
@@ -406,6 +482,53 @@ mod tests {
         let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
         let sessions = run(&seen, pictures, pulled, ms(800));
         assert_eq!((sessions, now(&seen)), (2, Some(60)));
+    }
+
+    /// At first 800 wide, and 1100 after 200 ms.
+    fn larger(time: Duration) -> Shown {
+        if time < ms(200) {
+            HERE
+        } else {
+            Shown::Here(1100, 600)
+        }
+    }
+
+    #[test]
+    fn rec_01_a_session_that_can_stay_is_not_opened_again_for_a_new_size() {
+        // Opening one took up to 0.6 s while agents spoke, and seconds on a very busy computer.
+        let seen = open_long_ago();
+        let pictures = vec![vec![Ok(wide(2, 50))], vec![Ok(wide(3, 60))]];
+        let opened = run_with(true, &seen, pictures, larger, ms(600));
+        assert_eq!((opened, now(&seen)), (1, Some(60)));
+
+        // The same after the window was away, also with the size from before.
+        let seen = open_long_ago();
+        let away = |time: Duration| match time.as_millis() {
+            400..500 => Shown::Away,
+            _ => HERE,
+        };
+        let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+        let opened = run_with(true, &seen, pictures, away, ms(900));
+        assert_eq!((opened, now(&seen)), (1, Some(60)));
+    }
+
+    #[test]
+    fn rec_01_a_session_that_stays_with_the_old_size_is_replaced() {
+        let seen = open_long_ago();
+        let old_size = vec![Ok(wide(2, 99))];
+        let pictures = vec![vec![Ok(wide(2, 50))], old_size, vec![Ok(wide(3, 60))]];
+        let opened = run_with(true, &seen, pictures, larger, ms(1000));
+        assert_eq!((opened, now(&seen), seen.problem()), (2, Some(60), None));
+        assert_eq!(seen.count(), 2); // the wrong one was never shown
+    }
+
+    #[test]
+    fn rec_01_a_session_with_a_fault_is_never_used_again() {
+        let seen = open_long_ago();
+        let fault = Err(CaptureProblem::Failed("a fault".into()));
+        let pictures = vec![vec![Ok(picture(50)), fault], vec![Ok(picture(60))]];
+        let opened = run_with(true, &seen, pictures, |_| HERE, ms(700));
+        assert_eq!((opened, now(&seen)), (2, Some(60)));
     }
 
     #[test]

@@ -216,9 +216,11 @@ fn rec_02_a_recording_becomes_an_mp4_with_picture_and_sound_together() {
     recording.uncover();
     let begun = Instant::now();
     // Three times, it turns white for a moment and beeps.
+    let mut really = Vec::new();
     for _ in 0..3 {
         thread::sleep(ms(900));
         trial.window.turns(WHITE);
+        really.push(begun.elapsed().as_secs_f64() + time_of(u64::from(LEAD)).as_secs_f64());
         trial.sounds.beep(trial.session);
         thread::sleep(ms(200));
         trial.window.turns(GREEN);
@@ -251,7 +253,7 @@ fn rec_02_a_recording_becomes_an_mp4_with_picture_and_sound_together() {
         (3, 3),
         "{flashes:?} {beeps:?}"
     );
-    println!("pictures {flashes:.2?}, sound {beeps:.2?}");
+    println!("really {really:.2?}, pictures {flashes:.2?}, sound {beeps:.2?}");
     for (flash, beep) in flashes.iter().zip(&beeps) {
         // The pictures of this window are not late, but the sound waits for them all the same.
         let apart = beep - PICTURE_DELAY.as_secs_f64() - flash;
@@ -285,6 +287,7 @@ fn rec_01_a_picture_is_never_seen_before_its_sound_when_the_computer_is_behind()
     let trial = Trial::new(Pretended::new(GREEN));
     let recording = trial.start();
     recording.uncover();
+    let begun = Instant::now();
     thread::sleep(ms(1000));
     let id = lock(&recording.shared.child).id().to_string();
     let tell = |signal: &str| {
@@ -298,9 +301,11 @@ fn rec_01_a_picture_is_never_seen_before_its_sound_when_the_computer_is_behind()
     thread::sleep(ms(300));
     tell("-CONT");
     // It is still behind when somebody stops it.
+    let took = begun.elapsed() + time_of(u64::from(LEAD));
     let recorded = recording.stop();
-    let length = recorded.length.as_secs_f64();
-    assert!((2.4..2.8).contains(&length), "{length} s");
+    // Nothing is left out, although it was behind. A slow computer needs longer for the pauses above.
+    let (length, took) = (recorded.length.as_secs_f64(), took.as_secs_f64());
+    assert!((length - took).abs() < 0.2, "{length} s of {took} s");
     let colours = trial.colours(&recorded.file, None);
     let sound = trial.sound(&recorded.file);
     let (flashes, beeps) = flashes_and_beeps(&colours, &sound);
@@ -496,7 +501,9 @@ fn sec_02_the_sound_is_only_for_who_knows_the_address() {
     let (server, path) = place.split_once('/').unwrap();
     let ask = |path: &str| {
         let mut stream = TcpStream::connect(server).unwrap();
-        write!(stream, "GET /{path} HTTP/1.1\r\nHost: {server}\r\n\r\n").unwrap();
+        // In one piece. If something still comes after the door has closed, the system says "reset" instead of "the end".
+        let request = format!("GET /{path} HTTP/1.1\r\nHost: {server}\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
         let accepted = loop {
             match door.listener.accept() {
                 Ok((accepted, _)) => break accepted,
