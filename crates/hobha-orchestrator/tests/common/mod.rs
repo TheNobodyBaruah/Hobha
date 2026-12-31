@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hobha_domain::*;
-use hobha_llm::{ProviderError, ToolCall, Usage};
+use hobha_llm::{ChatProvider, ProviderError, ToolCall, Usage};
 use hobha_orchestrator::{
-    Chair, Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, Voices, create,
+    Chair, Connect, Conversation, LIVE_UPDATES, Live, Parts, Providers, Sound, Tools, Voices,
+    create,
 };
 use hobha_store::{EventStore, NewAgent, NewSession, ToolRow};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
@@ -40,6 +41,27 @@ pub struct Table {
     pub talk: Conversation,
     pub heard: Arc<Heard>,
     pub voices: Arc<PretendVoices>,
+}
+
+/// The provider of the model that the user has chosen for summaries.
+pub const WRITER: Uuid = Uuid::from_u128(77);
+
+/// The agents' models, and one more that writes the summaries.
+pub struct Models {
+    pub agents: Providers,
+    pub writer: Option<MockProvider>,
+}
+
+#[async_trait]
+impl Connect for Models {
+    async fn connect(&self, _: &NewSession) -> Providers {
+        self.agents.clone()
+    }
+
+    async fn provider(&self, id: Uuid) -> Option<Arc<dyn ChatProvider>> {
+        assert_eq!(id, WRITER);
+        Some(Arc::new(self.writer.clone()?))
+    }
 }
 
 /// What would be heard, instead of a sound device.
@@ -74,6 +96,19 @@ impl Heard {
 
     fn add(&self, one: Noise) {
         self.noises.lock().unwrap().push((Instant::now(), one));
+    }
+
+    /// How long it was silent between one voice and the next.
+    pub fn silences(&self) -> Vec<Duration> {
+        let mut silent_since = None;
+        let mut silences = Vec::new();
+        for (at, noise) in &*self.noises.lock().unwrap() {
+            if let Noise::Voice(_, lasts) = noise {
+                silences.extend(silent_since.map(|since| *at - since));
+                silent_since = Some(*at + seconds(*lasts));
+            }
+        }
+        silences
     }
 
     /// Which seat spoke, and for how long. Nobody may begin while somebody still speaks (RUN-03).

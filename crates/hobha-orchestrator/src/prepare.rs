@@ -26,6 +26,10 @@ pub(crate) enum Preparing {
         agent: AgentId,
         work: BoxFuture<'static, Learned>,
     },
+    /// Its agent needs a summary first, which is written meanwhile (CTX-03).
+    WaitsForSummary {
+        agent: AgentId,
+    },
     Asking(Prepared),
 }
 
@@ -58,6 +62,7 @@ pub(crate) enum News {
 /// The next step towards the next turn.
 enum Ahead {
     Learn(AgentId, BoxFuture<'static, Learned>),
+    SumUp(AgentId),
     Ask(AgentId, ChatRequest),
 }
 
@@ -87,6 +92,10 @@ impl Prepared {
             sound: None,
             bill: Bill::default(),
         }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.is_complete
     }
 
     fn take_in(&mut self, item: Option<TurnItem>) -> News {
@@ -161,6 +170,7 @@ impl Actor {
         self.preparing = match self.look_ahead(Some(message)) {
             None => None,
             Some(Ahead::Learn(agent, work)) => Some(Preparing::Learning { agent, work }),
+            Some(Ahead::SumUp(agent)) => Some(Preparing::WaitsForSummary { agent }),
             Some(Ahead::Ask(agent, request)) => {
                 let items = attempts(self.providers[&agent].clone(), request.clone());
                 Some(Preparing::Asking(Prepared::new(agent, request, items)))
@@ -221,8 +231,10 @@ impl Actor {
             }
             // More cannot be said before everything is known. After a pause, all of it is found out anew.
             (
-                Preparing::Learning { agent, .. } | Preparing::Asking(Prepared { agent, .. }),
-                Some(Ahead::Learn(next, _) | Ahead::Ask(next, _)),
+                Preparing::Learning { agent, .. }
+                | Preparing::WaitsForSummary { agent }
+                | Preparing::Asking(Prepared { agent, .. }),
+                Some(Ahead::Learn(next, _) | Ahead::SumUp(next) | Ahead::Ask(next, _)),
             ) => *agent == next,
         };
         if !still_fits {
@@ -274,8 +286,9 @@ impl Actor {
         if self.is_aftertalk() || self.users_shot.is_some() {
             return None;
         }
-        // What the user wrote meanwhile is saved after the message.
-        let expected = message.into_iter().chain(&self.meanwhile).cloned();
+        // What the user wrote meanwhile is saved after the message, and then a summary that is ready.
+        let expected = message.into_iter().chain(&self.meanwhile);
+        let expected = expected.chain(self.early_summary()).cloned();
         let known = Known::clone(&self.log).after(expected)?;
         let Comes::Turn(agent) = known.what_comes(false) else {
             return None;
@@ -292,7 +305,7 @@ impl Actor {
             }
         }
         if self.room.summary_for(&known, agent, &tools).is_some() {
-            return None;
+            return Some(Ahead::SumUp(agent));
         }
         if let Some(work) = self.room.search(&known, agent) {
             return Some(Ahead::Learn(agent, work));

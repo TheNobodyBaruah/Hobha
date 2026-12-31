@@ -22,6 +22,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use uuid::Uuid;
 
 use crate::aloud::Bill;
+use crate::early::Early;
 use crate::known::Comes;
 use crate::log::Log;
 use crate::prepare::Preparing;
@@ -100,6 +101,10 @@ pub struct Actor {
     pub(crate) adopted: Vec<Bill>,
     /// The next turn, while somebody still speaks (VOI-04).
     pub(crate) preparing: Option<Preparing>,
+    /// A summary that will soon be needed (CTX-03).
+    pub(crate) early: Option<Early>,
+    /// It is not tried early again until one was made in the usual way.
+    pub(crate) early_has_failed: bool,
     /// Until then nobody else begins to speak (VOI-05).
     pub(crate) breath_ends: Option<Instant>,
     /// How to reach every agent's model. Filled at each start and resume.
@@ -168,6 +173,8 @@ impl Actor {
             bill: Bill::default(),
             adopted: Vec::new(),
             preparing: None,
+            early: None,
+            early_has_failed: false,
             breath_ends: None,
             providers: Providers::new(),
             new_providers: None,
@@ -207,6 +214,8 @@ impl Actor {
     /// Leaves the conversation so that it can be continued later.
     async fn leave(&mut self) -> Result<(), StoreError> {
         self.throw_away().await?;
+        self.save_early_summary().await?;
+        self.early = None;
         let costs = self.voice_costs();
         self.log.record_together(costs).await?;
         for payload in std::mem::take(&mut self.meanwhile) {
@@ -253,6 +262,7 @@ impl Actor {
         if self.fire_for_the_user().await? {
             return Ok(());
         }
+        self.save_early_summary().await?;
         self.check_prepared(None).await?;
         match self.log.what_comes(self.pause_after_turn) {
             Comes::Pause {
@@ -415,6 +425,10 @@ impl Actor {
             return Err(Refused::NoProvider(seat.id));
         }
         self.room.forget_sizes();
+        self.early_has_failed = false; // the user may have repaired something
+        if matches!(self.early, Some(Early::Asking(_))) {
+            self.early = None; // it asks how much the writer reads, and that may be another one now
+        }
         self.choose_writer(&*self.connect.clone()).await?;
         if self.log.progress.settings.cost_limit_micros.is_some() {
             self.check_costs_are_known()?;
@@ -675,6 +689,7 @@ impl Actor {
             self.sound.silence(self.log.session.id);
         }
         self.throw_away().await?;
+        self.cancel_early().await?;
         let mut events = vec![EventPayload::SessionEnding { reason }];
         // Nobody is left to finish speaking. While it was `ending` it would count as running, and
         // another conversation may be running now (HIST-05).

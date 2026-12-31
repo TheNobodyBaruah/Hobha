@@ -8,6 +8,7 @@ use tokio::time::Instant;
 
 use crate::actor::{Actor, Halt};
 use crate::aloud::{Aloud, BREATH, Bill, Speaker, Step};
+use crate::early::{self, Early};
 use crate::prepare::{News, Preparing, news_of};
 use crate::turn::{Reply, ReplyEnd, Turn, Waited, said};
 use crate::{Chair, Live};
@@ -202,6 +203,7 @@ impl Actor {
         self.only_speaks = true;
         let mut is_done = true;
         self.go_on_preparing(message.as_ref());
+        let mut may_need_a_summary = true;
         while is_done
             && let Some(aloud) = &mut reply.aloud
             && aloud.has_more()
@@ -210,18 +212,33 @@ impl Actor {
             if aloud.all_is_calculated() {
                 self.prepare_the_voice();
             }
-            // Taken out while it is waited for, and put back whatever has happened.
-            let mut preparing = self.preparing.take();
-            let waited = self.wait_in_turn(next_of(aloud, &mut preparing)).await;
-            self.preparing = preparing;
+            if may_need_a_summary {
+                self.begin_early_summary(message.as_ref());
+            }
+            // Taken out while they are waited for, and put back whatever has happened.
+            let (mut preparing, mut early) = (self.preparing.take(), self.early.take());
+            let next = next_of(aloud, &mut preparing, &mut early);
+            let waited = self.wait_in_turn(next).await;
+            (self.preparing, self.early) = (preparing, early);
+            // Another sentence of the speaker changes nothing about that.
+            may_need_a_summary = !matches!(waited, Ok(Waited::Done(Came::Voice(_))));
             match waited? {
                 Waited::Done(Came::Voice(step)) => self.step(turn, reply, step),
                 Waited::Done(Came::Prepared(news)) => {
                     self.take_in_news(news, message.as_ref()).await?;
                 }
+                Waited::Done(Came::Summary(came)) => {
+                    self.take_in_early(came).await?;
+                    let is_ready = self.early_summary().is_some();
+                    let waits = matches!(self.preparing, Some(Preparing::WaitsForSummary { .. }));
+                    if is_ready && waits {
+                        self.go_on_preparing(message.as_ref());
+                    }
+                }
                 Waited::GoOn => {
                     self.heed_the_user(turn, reply);
                     self.check_prepared(message.as_ref()).await?;
+                    self.check_early().await?;
                 }
                 Waited::CutOff => is_done = false,
             }
@@ -249,14 +266,20 @@ impl Actor {
 enum Came {
     Voice(Step),
     Prepared(News),
+    Summary(early::Came),
 }
 
 /// It may be dropped at any moment and asked again.
-async fn next_of(aloud: &mut Aloud, preparing: &mut Option<Preparing>) -> Came {
+async fn next_of(
+    aloud: &mut Aloud,
+    preparing: &mut Option<Preparing>,
+    early: &mut Option<Early>,
+) -> Came {
     tokio::select! {
         biased;
         step = aloud.next() => Came::Voice(step),
         news = news_of(preparing) => Came::Prepared(news),
+        came = early::news_of(early) => Came::Summary(came),
     }
 }
 
