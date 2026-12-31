@@ -90,6 +90,18 @@ pub enum Reason {
     Muted,
     /// A conversation speaks, and two voices are never heard at once.
     SomebodySpeaks,
+    /// Not on this system.
+    CannotRecord,
+    /// The system wants the user to allow it first (REC-04).
+    MayNotRecord,
+    /// The recording could not begin. The message says why.
+    RecordingFailed,
+    /// There is one recording at a time.
+    AlreadyRecording,
+    /// The conversation is being recorded, or its video is not finished yet.
+    StillRecording,
+    /// The page has covered the recording since then, so it has to look again at what it shows (LIV-06).
+    CoveredSince,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.

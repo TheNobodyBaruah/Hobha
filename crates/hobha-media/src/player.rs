@@ -4,7 +4,7 @@
 //! presses Stop ever waits for a sound driver.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use hobha_domain::SessionId;
 
 use crate::device::UsualDevice;
 use crate::mixer::{Mixer, Of};
-use crate::{Loudness, Scene, Side, Speakers, Spoken, effects, speech};
+use crate::{Loudness, Scene, Side, Speakers, Spoken, Tape, effects, lock, speech};
 
 /// How often the thread looks at the device while it is open.
 const LOOK: Duration = Duration::from_millis(100);
@@ -101,7 +101,7 @@ impl Speakers for Player {
 
     fn try_voice(&self, sound: Vec<f32>) {
         let mut mixer = lock(&self.mixer);
-        mixer.silence(|of| of == Of::Sample);
+        mixer.silence(|of| of == Of::Sample, Instant::now());
         let ticket = mixer.announce(Of::Sample, Instant::now());
         drop(mixer);
         self.order(Order::Say {
@@ -117,7 +117,7 @@ impl Speakers for Player {
         let ticket = {
             let mut mixer = lock(&self.mixer);
             // Two voices are never heard at once.
-            mixer.silence(|other| other == Of::Sample);
+            mixer.silence(|other| other == Of::Sample, Instant::now());
             mixer.announce(of, Instant::now())
         };
         self.order(Order::Say {
@@ -130,7 +130,7 @@ impl Speakers for Player {
 
     fn silence(&self, session: SessionId) {
         let own = [Of::Scene(session), Of::Speech(session)];
-        lock(&self.mixer).silence(|of| own.contains(&of));
+        lock(&self.mixer).silence(|of| own.contains(&of), Instant::now());
     }
 
     fn set(&self, loudness: Loudness) {
@@ -138,16 +138,15 @@ impl Speakers for Player {
         let mut mixer = lock(&self.mixer);
         mixer.set_volume(if loudness.muted { 0 } else { loudness.volume });
         if !loudness.effects {
-            mixer.silence(|of| matches!(of, Of::Scene(_)));
+            mixer.silence(|of| matches!(of, Of::Scene(_)), Instant::now());
         }
         drop(mixer);
         self.order(Order::Look);
     }
-}
 
-/// If somebody panicked while they had it, a few numbers may be wrong. That is no reason to go silent for good.
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
+    fn record(&self, session: SessionId, started: Instant, delay: Duration) -> Tape {
+        lock(&self.mixer).record(session, started, delay)
+    }
 }
 
 struct Thread {
@@ -527,6 +526,54 @@ mod tests {
             ..muted
         });
         wait_for("it is heard again", || heard(&player) > 0.4);
+    }
+
+    /// A recording has the voice at its normal loudness, whatever the user hears of it, and also what comes after it.
+    #[test]
+    fn rec_01_a_muted_conversation_without_a_device_is_recorded() {
+        let device = Pretend::default();
+        device.missing.store(true, Ordering::SeqCst);
+        let player = Player::on(Box::new(device.clone()));
+        let muted = Loudness {
+            volume: 30,
+            muted: true,
+            effects: true,
+        };
+        player.set(muted);
+        let (session, started) = (new_session(), Instant::now());
+        let mut tape = player.record(session, started, Duration::from_millis(90));
+        says(&player, session, 0.5).recv_timeout(LONG).unwrap();
+        let mut out = vec![[0.0; 2]; RATE / 100];
+        let mut loudest = |player: &Player| {
+            let mut last = 0.0;
+            let now = Instant::now();
+            for _ in 0..10_000 {
+                let count = tape.read(&mut out, now);
+                last = out[..count].last().map_or(last, |frame| frame[0]);
+                if count < out.len() {
+                    assert!(!lock(&player.mixer).can_be_heard());
+                    return last;
+                }
+            }
+            panic!("it never stops");
+        };
+        let mut wait_for_level = |level: f32| {
+            let end = Instant::now() + LONG;
+            while (loudest(&player) - level).abs() > 0.01 {
+                assert!(Instant::now() < end, "never {level}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for_level(0.5);
+        player.silence(session);
+        wait_for_level(0.0);
+        // The scene of a shot is in it too.
+        player.play(a_shot(session));
+        let end = Instant::now() + LONG;
+        while loudest(&player).abs() < 0.02 {
+            assert!(Instant::now() < end, "the shot is not heard");
+        }
+        assert_eq!(device.opened.load(Ordering::SeqCst), 0);
     }
 
     #[test]

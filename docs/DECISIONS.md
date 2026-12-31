@@ -2,6 +2,247 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
+
+**The owner agreed** to these seven points: tokens are hidden while recording, as the cost is, also from the user. "Change…" shows both, and
+covers the video. "Agent thoughts" cover it too, unless a box is ticked, which is off for each new recording. A question about a tool covers it until
+the answer. The button is in the top bar, and the red sign on every screen. A recording ends 5 seconds after its conversation. If Hobha is closed, it
+becomes an MP4 at the next start. The file has the date and the topic in its name.
+
+**How nothing else gets into the video** (`air.svelte.ts`)
+
+- **The page does not draw anything else as long as the video can see it.** A click on Settings changes nothing on the screen until the app has
+  said that the video is covered. A place in the page that somebody forgets is therefore not shown, instead of being recorded.
+- **Every cover gives a new number, and only the newest one can open the video again.** So a request that comes late, or a page that was
+  loaded again, cannot open it.
+- **If covering fails,** the conversation stays on the screen. The sign says why, and "Stop recording" still works.
+
+**Covered or worded differently, although the seven points do not name it.** "If Hobha is not sure, it covers" (LIV-06):
+
+- "Show more" of a tool and "Read the summary" cover the video while they are open. So does the dialog for saving a file, because a Mac draws it as a
+  part of the window.
+- What a provider says about a fault can name an account, and the line about a new cost limit names money. While recording, both are said without that.
+- The reason of a refused tool, the words of a voice service that failed, and any other fault are not in the video either. There it only says that something
+  did not work. "Show more" and "Change…" say what, and cover the video.
+- The first words of a tool ("Sam uses “Read files”") stay visible, without what was asked for.
+- The lines with the sources under a message stay as they are, so the names of the user's files can be seen in the video. The owner decided this.
+
+**Other decisions**
+
+- **One task owns a recording** and is the only one that ends it, whoever asks for that: the user, the end of the conversation, a full disk, or closing.
+- "Record from the beginning" starts the recording first. If that fails, the conversation does not start. If the conversation cannot start, its empty
+  video is thrown away. This can only happen to a draft: `discard` keeps the video of anything that has begun.
+- **The page never hears where a video is, except as text in Settings.** Four new commands open a video, show it in its folder, tell the folder and let
+  the user choose one. They take only the number of a recording, or nothing (SEC-07).
+- Deleting a conversation keeps its videos, unless a box is ticked. Such a video then belongs to no conversation, and only the folder shows it.
+- `objc2` is a new direct dependency, on a Mac only. Tauri has the same version already. It asks for the number of the window and sets the private
+  switch for a covered window.
+
+**A fault of the recorder, found by a test that failed now and then:** if the recorder was behind when it was stopped, the last thing on the screen was
+missing in the video. It holds a new picture back until its sound is due, and stopped just before that. Now the very last picture shows what it holds
+back. The length stays as it was. Before, the test failed in some runs, also with the code of the last step. After, 16 runs in a row passed.
+
+**The two tests that fail on GitHub's Mac** (still open since the last entry) now say when everything really happened. The sound is right there. The pictures
+are 0.01 to 0.11 s late, because that computer is too slow and the recorder then repeats the old picture. **Only there, a test allows 0.2 s instead of
+0.08 s, and only for late pictures.** A picture that is too early fails everywhere. This does not show how a real Mac does: the owner's trial has to.
+
+**The trial in the real window on the owner's Windows PC** (ten voices, 3D room, a pretended model; a program looked at every picture). The second one
+recorded a whole conversation, 9 minutes and 14 seconds or 16,617 pictures:
+
+- Private things were on the screen 27 times during the recording. **All 1,334 pictures from these times are covered.** Twenty of the times were
+  quick visits to Settings within 9 s. There the video stayed covered throughout, and it opened again within 0.5 s after the last one, as after every other. So that the check itself is checked, a pink strip was shown for 1.5 s without a cover: it
+  was found there, and nowhere else.
+- When the model failed, the video says only "Hugo could not answer."
+- 96 to 100% of the pictures were new in every step with an open video and a visible window. While the window is minimised, the last picture stays
+  and the voices go on. While Hobha waits for the answer to a question about a tool, nobody speaks, so the video is silent.
+- The delay between page and video stayed within 21 ms (40 were allowed). Picture and sound have the same length.
+- The voice and the picture fit together. In 31 turns from the beginning to the end, the voice began between 27 ms before and 47 ms after "X is
+  speaking…" appeared, also after changes of size. One mouth, looked at picture by picture, opened about 50 ms after the voice began (90 are allowed).
+- Two silences of 3.5 and 4.6 s are not lost sound: a model summed up the older messages there, and the next agent thought. M8.6 is about that.
+- The recording ended 5 s after the conversation and was an MP4 a moment later. A second one was cut off by closing Hobha, and was an MP4 0.7 s
+  after the next start.
+
+The first trial ended after 5 minutes, because its pretended model failed only once and Hobha asks again after a prepared reply has failed. It also missed the
+mark for the delay (about 60 ms). It read the time from the clock that Windows keeps correcting. With the steady clock the drift was gone.
+
+**Not tried:** a Mac; and in the real window, ffmpeg being killed, a pause, and the failure of a voice service (these only in automatic tests).
+
+## 2026-12-30: Why the picture stood still after a change of size (M8.1, REC-01)
+
+**The cause: Hobha opened a new capture session for every size,** and that can take seconds when the processors are busy. Until the
+new one runs, the old picture stays. Two trials in a real window on the owner's PC noted the times in the page, the app, the
+capture and the recorder. The longest standstill there was 3.1 s, and opening the session took 2.7 s of it. Meanwhile the page
+drew as always, and the recorder was at most 0.05 s behind.
+
+| From the change of size to a new picture in the video | A new session each time | The same session, started again |
+|---|---|---|
+| While the conversation ran, 3 changes each | 0.52 to 0.78 s | 0.19 to 0.26 s |
+| All 12 processors busy, 6 changes each | 0.96 to 3.15 s | 0.26 to 0.50 s |
+
+- **On Windows the session stays now** and only starts again. It asks for the size of the window at each start, and all nine new sizes
+  were right. If its pictures ever keep the old size, or after any fault, there is a new session as before.
+- **On a Mac there is still a new one each time,** because `pinray` keeps the first size there. How long that takes is not measured.
+- **The marks, written down before:** the new way always under 1 s and with the right size, the old way over 1 s at least once. Both reached.
+- **What this does not prove:** in the very first trial nobody noted the times. Its 2.7 s look the same, but that is a conclusion. In the second
+  trial an agent fired early, so the conversation was over before the busy part, and only the busy threads were the load there.
+- **Not tried in the window:** minimising and coming back with a session that stays. Only a test with a pretended window does that.
+
+**The delay of the picture changes before Hobha has the picture,** in the browser part and in Windows. After a change of size it
+jumps in steps of about 16 ms, which is one picture of the screen. The middle of each step was from 49 to 123 ms. That is
+sometimes outside the old mark of 60 to 120, but never more than 41 ms from the 90 ms that the sound waits. The PRD allows 100. **So 90 stays.**
+The first trial took the start of the recording 3 ms wrong, which changes nothing.
+
+**The tests on GitHub's Mac** failed twice in the same two places. One of them expected a fixed length although that computer makes longer pauses,
+and a third test sent its request in pieces, which failed once. Both are corrected. **Still open:** in the other one the picture is 0.08 to 0.1 s later than its
+sound there. It was not loosened, and now says when everything really happened.
+
+## 2026-12-30: The picture and the file of a recording (M8.1, second step)
+
+**The second test on the owner's Mac** (macOS 26.7.3, M4) and three runs on GitHub's Mac
+
+- **Covered and on another Space: solved.** With `_setWindowOcclusionDetectionEnabled: false` the page drew 60 times a second and 95
+  to 99% of the pictures were new. Without it, both were 0. The switch is private: Apple can take it away, so Hobha asks for it first.
+- **Stage Manager** is on there, and turned out to be the harder case. A window that is minimised, **or left for another app,** becomes a
+  small, tilted picture at the side. The app is told neither "minimised" nor a new size, and the video was 99% black. The Mac's list
+  of windows knows the small size (75x109 instead of 864x677), so Hobha asks it. Then it counts as minimised (REC-06).
+- **Minimised into the Dock** was only tried on GitHub's Mac, where the picture came back after less than a second.
+- **The permission:** macOS answers "denied" at once, before the user has decided, and asked a second time during the first recording.
+- macOS puts a small grey sign for "is being recorded" into the title bar. It is in the video.
+- `pinray` stays. The idea of a new session after 1.5 s without a picture is dropped: a page that stands still sends none either.
+
+**What may be seen** (`seen.rs`, LIV-06)
+
+- A recording begins covered. It is seen only after the page has said that the conversation is on the screen, and 400 ms later, because
+  pictures come late. Covering works at once. So a mistake shows too little, and never too much.
+- When the window is put away, the picture from 300 ms before stays, because the last ones show how it shrinks.
+
+**The file** (`recorder.rs`, `ffmpeg.rs`)
+
+- **Everything follows one clock,** which starts when the encoder really runs. The one of a graphics card needs up to a second to
+  wake up. Until then half a second is covered and silent.
+- **A picture never comes before its sound.** If the computer is behind, the old picture is repeated. Before that rule, the picture was up
+  to 0.3 s early on the owner's PC with seven recordings at once.
+- **ffmpeg fetches the sound from an address with a secret part,** so no other program on the computer can take it.
+- **The MKV is written every second.** Without that, a killed ffmpeg cost more than 5 seconds of a calm picture.
+- **The MP4 is read once from beginning to end** before the MKV is deleted. Nothing is ever overwritten.
+- **It stops while there is still space** to convert it, and 1 GB more, because a full disk would stop the database too.
+- **Encoders are tried with real pictures,** those of graphics cards first. On the owner's PC it is `h264_amf`.
+
+**New parts**
+
+- `ffmpeg` 9.1, the month-end build of 2026-11-30 under the LGPL (version 3 or later), with a checksum, by `scripts/get_ffmpeg.py`. The
+  project has moved to `FFmpeg-Builds/FFmpeg-Builds`. Its Linux build is only for tests, and has `libopenh264`.
+- `pinray` `=0.2.9`, on Windows and the Mac only. On Linux it needs PipeWire, which not every system has. **So Hobha cannot record on
+  Linux yet,** and says so.
+- `fast_image_resize`: fits a picture into 1080p in time and without eating thin letters. `fs4`: how much space is left.
+- `objc2-core-foundation` and `objc2-core-graphics`, which `pinray` and `tauri` use already: for the Mac's list of windows.
+
+**Found by a review:** `+faststart` is left out of the MP4. With 4.7 GB, ffmpeg said nothing for 8 seconds, and after 30 Hobha takes it for
+hung, so a long recording could never have been converted. And a Mac counts a window in points, but the app is told pixels: on
+the owner's Retina screen, the window would always have counted as put away.
+
+**First trial in a real window on the owner's PC** (91 seconds, three agents with real voices, `h264_amf`, marks written down before)
+
+- **Reached:** no picture of the app in front of it. Minimised, the last picture stayed, and a new one came 0.8 s after it was back.
+  "Settings" was covered in every picture. 95.8% new pictures in the calm part (mark 95). The sound is in it and does not clip.
+- **Missed: covered by another app,** 88.5% new pictures instead of 90. Most are missing in the first two seconds, while that app started.
+- **The delay of the picture: reached.** Its middle was 102 ms at the beginning and 94 at the end (marks: 60 to 120, at most 40 apart). The
+  sound waits 90. Single pictures in calm parts were up to about 145 ms late. After "smaller" and after "Settings" the middle was
+  about 62 ms. Why it changes there is not known.
+- **A fault, for which no mark had been set: after the window was made larger, the picture stood still for about 3 seconds.** The other
+  two changes of size cost about half a second and one second. The cause is not known. The trial cannot tell whether the
+  page stopped drawing or the capture stopped delivering. (Found later on the same day, see the entry above.)
+
+**The cost is not seen in a recording** (owner's decision, LIV-06). A video is easily shared. It is not built yet.
+
+**Not tried yet:** whether voice and mouth fit together with real voices (90 ms), ten voices, a long recording, and ffmpeg killed in the real window. The code for the Mac (`mac.rs`, `window.rs`) was
+only compiled so far, never run there.
+
+## 2026-12-30: The sound of a recording (M8.1, first step)
+
+**How it works** (`crates/hobha-media/src/tape.rs`)
+
+- **A recording has a place of its own in the sounds,** and is not a second listener of the mixer. The mixer remembers for each
+  sound how far the device is, so a second one asking would have disturbed what the user hears. A `Tape` only gets told
+  which sound begins or is silenced, and when. It calculates the rest from the time.
+- **It takes the sounds before the volume and "Mute",** and needs no sound device (REC-01). A test compares six cases, such as muted,
+  no device, and headphones that are pulled out. All six recordings are exactly the same.
+- **The recorder's clock drives it.** It asks for everything up to now, and never gets what has not happened yet. So sound and
+  picture cannot drift apart, and a recorder that was held up misses nothing.
+- **It hears only one conversation.** Private talks can speak while it is paused, and "Listen" in Settings too. Neither is
+  recorded (REC-06, LIV-06).
+- **The sound can wait for the picture.** How long is a number that the recorder gives, about 90 ms on Windows and 40 on the Mac.
+- **With "Sound effects" off, the recording has none either.** That switch says what belongs to a scene, and not how loud it is.
+
+**Tried on the owner's Windows PC,** with real voices and `qwen3.5:4b`: 48 seconds with everything muted and a shot of the user,
+and 41 seconds through the real sound device. All 14 sentences are in the recordings, within 0.02 ms of
+the moment at which the conversation said that they began. The shot and the Stop are in it, and there is no sound where nobody
+spoke. The recorder never needed more than 2.2 ms for one reading.
+
+**Not measured:** whether 90 ms is still right with real voices. That needs the picture, so it belongs to the capture step.
+
+**A fault in the tests, not in Hobha:** to see whether a test notices it, Claude let a recording read the future. Then a loop
+in the tests never ended and took all memory, and Linux ended Claude Code three times. The loop has an end now.
+
+## 2026-12-30: What the owner decided about recording (for M8.1)
+
+The owner agreed to all of this before anything was built. The PRD has it in Q5, Q7, REC-01, REC-02, REC-06, LIV-06 and section 13.
+
+1. **ffmpeg comes with Hobha,** like Postgres: a separate program, in a build under the LGPL, with a fixed version and a
+   checksum. For now a month-end build of BtbN for Windows. Before the release an own build, also for the Mac, because
+   BtbN has none for it.
+2. **LIV-06 is built already with M8.1,** and is stricter than the PRD was: only the conversation that is recorded is seen in the
+   video. Every other screen is covered there, private talks included, while the user sees it as always. If Hobha is not sure, it covers.
+   Agent thoughts stay hidden unless the user allows them. **Still open:** whether the cost in the top bar may be seen.
+3. **The files go into `Videos\Hobha`,** and the user can choose another folder. Deleting a conversation keeps them, unless a box
+   is ticked, which is off (HIST-08). One hour is about 3.7 GB at 8 Mbit/s, and converting needs the same again for a
+   moment. Hobha warns before the disk is full.
+4. **One recording belongs to one conversation** and ends a few seconds after it. It goes on during a pause, because a stream needs
+   that later (LIV-04). While the window is minimised, the sound goes on and the last picture stays. Private talks are not recorded. A
+   box "Record from the beginning" is in the setup.
+5. **With "Mute" the recording still has all voices,** at their normal loudness, and the page says so. An agent that was muted alone
+   stays text.
+6. **No recording of the full display for now.** It would show other programs, and Hobha cannot cover those. This changes REC-01 and Q7.
+7. **The mouse pointer is left out.** `pinray` can do that.
+8. **A second test on the owner's Mac** comes before the capture step, for a covered and a minimised window.
+
+The red sign of a recording is inside the window, so it is seen in the video. The owner knows that.
+
+**Three more decisions of the same day**
+
+- **The long silence before a summary** (31 seconds, see Phase 7 results) gets a small milestone of its own, before streaming: the
+  summary is prepared while others still speak. It is M8.6 in the PRD.
+- **The automatic camera** (STG-09) had no milestone. It comes right after M8.1, as M8.5.
+- **The trial folders of Phase 7** may be deleted, after the owner has seen what is in them.
+
+The new milestones have new numbers and stand in the list where they are built. So M8.2 to M8.4 still mean what older notes say.
+
+## 2026-12-30: The recording test on the owner's Mac (spike S3)
+
+`pinray` 0.2.9 records Hobha's window on a Mac, but not while the window is covered or minimised. MacBook Air M4, macOS 26.7.3,
+the program of the branch `m0.4-spike-capture` without changes, each recording once. The marks were written down first.
+
+| | Result | Mark |
+|---|---|---|
+| New pictures, full screen, 30 s | 99.4% | 98% |
+| Picture behind sound | 18 to 51 ms, about 40 | 100 ms |
+| The page while recording, full screen | 60 per second | 30 |
+| The covering window in the recording | never | never |
+| **New pictures while covered** | **none in 6 s, so this one was missed** | some |
+| Window larger and smaller | right, with a new session each time | no mark |
+| **Minimised, and 4 s after it came back** | **black until the end, without an error** | no mark |
+
+- **Covered: the page itself stops.** Tauri's `background_throttling` was off, but Apple describes that setting as one for a web
+  view that is in no window. So it is probably the wrong one. WebKit notices that a window is covered, and then counts the page as hidden.
+  WebKit's report 331092 says that `_setWindowOcclusionDetectionEnabled:` prevents that. Apple does not document it. **Not tried.**
+- **Black: `pinray` delivered black pictures as new ones,** at least 23 of about 235. Its source does not look at the status that
+  macOS gives with each picture. What the recorder could do itself: keep the last picture while the window is minimised, and begin a
+  new session when it is back. **Not tried.**
+- **`pinray` stays for now,** because both may be solved around it. The capture step of M8.1 waits for a second test on the Mac.
+- **The sound has to wait about 40 ms on that Mac,** and not 80 to 90 as on Windows. So it is measured on each system.
+- The mouse pointer is in the recording. `pinray` can leave it out.
+- **Not tested:** the first question for the permission, the window's title bar, longer recordings, and whether the result repeats.
+
 ## 2026-12-29: First run on the owner's Mac
 
 - **An error from a provider is shown in its own words, and not as JSON** (SEC-01). OpenRouter's answers name the user's
@@ -12,6 +253,31 @@ Newest first. Each entry says what was decided and why.
 - **The tests with a pretended Docker start their script once before they measure time.** macOS checks a new program at
   its first start. That took 0.16 to 0.4 seconds of the 0.6 that two tests allow, so they failed now and then.
 - **The window, the keychain and the 3D room work on macOS.** The speed of the room is not measured there.
+
+## 2026-12-29: Phase 7 results, ten agents with voices
+
+The owner listened to a conversation of 10 agents and said that everything seemed fine. Claude had suggested to end it
+after 20 turns, so the owner probably did not meet the long silence below. Before that it was tried on the same Windows PC
+without a window: ten local voices, `qwen3.5:4b` without thinking, 22 turns in 7 minutes. The marks were written down first.
+
+| | Result | Mark |
+|---|---|---|
+| Order of the speakers, two whole rounds | right | everyone once in each round |
+| Silence between two speakers | 0.16 to 0.22 s in 20 of 21 changes | under 1 s in 9 of 10 |
+| **Longest silence** | **31 s, once** | **8 s, so this one was missed** |
+| Longest gap inside a speech | 0.12 s | 0.3 s |
+| Two voices at once, failed voices | none | none |
+| Memory of Hobha with its database and voices, without the window | at most 0.95 GB | 1.5 GB |
+| From Stop until the conversation had ended | 0.26 s, and no new sentence | 2 s |
+| Replies that were paid for in 22 turns | 22, and one summary | the same number |
+
+- **The long silence came from a summary.** Ollama reads only 4,096 tokens here, so the talk had to be summed up before turn
+  21 (20 s), and then the reply was written (11 s). A turn that needs a summary is not prepared (M7.3). A model that reads
+  more needs summaries much later. Whether and when to change this is the owner's decision.
+- **Not measured:** the sound itself after Stop, and the 3D room beside ten voices. The owner heard no problem, but
+  did not name these two.
+- **On the Mac** the owner tried sound and voices on 2026-12-30 and said that they seem fine. Nothing was measured there.
+- **Not verified:** a normal Linux computer, and Google's real voices.
 
 ## 2026-12-29: Cloud voices from Google Gemini (M7.4)
 

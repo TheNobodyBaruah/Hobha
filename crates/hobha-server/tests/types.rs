@@ -50,5 +50,9 @@ fn prd_10_the_typescript_types_are_written() {
     HttpToolRequest::export_all(&config).unwrap();
     GrantRequest::export_all(&config).unwrap();
     ApprovalRequest::export_all(&config).unwrap();
+    RecorderView::export_all(&config).unwrap();
+    RecordRequest::export_all(&config).unwrap();
+    Covered::export_all(&config).unwrap();
+    UncoverRequest::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }

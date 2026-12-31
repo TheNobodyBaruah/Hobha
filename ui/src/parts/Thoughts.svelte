@@ -1,5 +1,6 @@
 <!-- What the agents thought, turn by turn (THK-01, THK-02). Only the user sees this. -->
 <script lang="ts">
+  import type { Air } from '../air.svelte'
   import type { AgentId } from '../generated/AgentId'
   import { Follow } from '../follow.svelte'
   import type { Talk } from '../talk.svelte'
@@ -8,9 +9,10 @@
 
   interface Props {
     talk: Talk
+    air: Air
     onclose: () => void
   }
-  let { talk, onclose }: Props = $props()
+  let { talk, air, onclose }: Props = $props()
 
   let only = $state<AgentId | null>(null)
   let close = $state<HTMLButtonElement>()
@@ -61,6 +63,9 @@
       {#each agents as { id, name } (id)}<option value={id}>{name}</option>{/each}
     </select>
   </label>
+  {#if air.session === talk.id}
+    <label><input type="checkbox" bind:checked={air.showThoughts} /> Show thoughts in the recording</label>
+  {/if}
   <details class="soft">
     <summary>What the labels mean</summary>
     <p><strong>{THOUGHTS.raw}:</strong> the model's thinking, word for word.</p>

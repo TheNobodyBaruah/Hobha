@@ -18,6 +18,20 @@ export function clock(milliseconds: number, up = false): string {
   return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds)}` : `${minutes}:${two(seconds)}`
 }
 
+/** Instead of what went wrong, which can name a model, a file or a price (LIV-06). */
+export const NOT_IN_VIDEO = 
+  'Something did not work. This can be seen in the video, so open “Change…” or stop the recording to read what it was.'
+
+export const NO_RECORDING = 'Hobha can record only on Windows and on a Mac for now.'
+
+/** What the app says when it could not open something. It sends an `OpenProblem`. */
+export const opening = (error: unknown, otherwise: string): string =>
+  (error as { message?: string } | null)?.message ?? otherwise
+
+/** A day and a time, as the user's computer writes them. */
+export const moment = (time: string): string =>
+  new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
 /** Without the unit. */
 export const megabytes = (bytes: number): string => (bytes / 1_000_000).toFixed(0)
 
@@ -122,8 +136,15 @@ export function costSoFar(tokens: number, micros: number, unknown: string[], lim
 /** Whatever such a voice says is sent to Google (VOI-02). Without a choice, an agent has a voice on this computer. */
 export const isFromGoogle = (voice: Voice | null): boolean => voice?.startsWith('gemini/') ?? false
 
+export interface Unsaid {
+  unspoken: string[]
+  /** Why the voice did not work, or nothing. */
+  voiceFailed: string
+}
+
 /** What was not read aloud, or nothing. The words themselves are in the text above. */
-export function aside({ unspoken, voiceFailed }: { unspoken: string[]; voiceFailed: string }): string {
+export function aside({ unspoken, voiceFailed }: Unsaid, recorded: boolean): string {
+  if (recorded && voiceFailed) voiceFailed = 'The voice did not work.' // not in the words of a service (LIV-06)
   const words = unspoken.length ? `The voice left out: ${unspoken.join(', ')}` : ''
   return [voiceFailed && `${voiceFailed} So this is only text.`, words].filter(Boolean).join(' ')
 }

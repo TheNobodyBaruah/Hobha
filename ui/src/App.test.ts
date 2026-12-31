@@ -6,9 +6,17 @@ import { usualLook } from './choices.svelte'
 import type { VoicesView } from './generated/VoicesView'
 import type { ProviderView } from './generated/ProviderView'
 import type { Update } from './generated/Update'
-import { connect, exportConversation, openFolder } from './tauri'
+import { chooseVideosFolder, connect, exportConversation, openFolder, openVideo, showVideo, videosFolder } from './tauri'
 
-vi.mock('./tauri', () => ({ connect: vi.fn(), exportConversation: vi.fn(), openFolder: vi.fn() }))
+vi.mock('./tauri', () => ({
+  connect: vi.fn(),
+  exportConversation: vi.fn(),
+  openFolder: vi.fn(),
+  openVideo: vi.fn(async () => {}),
+  showVideo: vi.fn(async () => {}),
+  videosFolder: vi.fn(async () => 'C:\\Videos\\Hobha'),
+  chooseVideosFolder: vi.fn(async () => null),
+}))
 
 /** Stands in for the 3D room, because there is no graphics card in a test. */
 const room = vi.hoisted(() => ({
@@ -75,7 +83,7 @@ const person = (id: string, name: string, avatar: string) => ({ id, name, avatar
 const session = (more = {}) => ({
   id: 's1', kind: 'conversation', topic: 'Tea?', terms: '', user_name: null, status: 'running', end_reason: null,
   settings, agents: [person('a1', 'Sam', 'dewdrop'), person('a2', 'Riya', 'emberling')], created_at: '2026-12-24T10:00:00Z',
-  running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, aftertalk: null, ...more,
+  running_ms: 65_000, clock_runs: true, turns: 2, documents: 0, files_written: 0, last_seq: 1, aftertalk: null, recordings: [], ...more,
 })
 const library = (...sessions: object[]) => ({
   conversations: sessions.map((session) => ({ session, message: null, private_talks: [] })),
@@ -132,6 +140,7 @@ beforeEach(() => {
     'GET /api/mcp-servers': () => [],
     'GET /api/http-tools': () => [],
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
+    'GET /api/recordings': () => ({ is_possible: true, running: null, finishing: 0, last: null }),
     'GET /api/sessions?state=running': () => library(),
     'GET /api/sessions?state=ending': () => library(),
     'GET /api/sessions?state=paused': () => library(),
@@ -3019,4 +3028,341 @@ test('voi-01 a private talk has its own switch, and its volume', async () => {
   await see('answers here are only written')
   press('Save changes')
   await vi.waitFor(() => expect(sent('PATCH /api/sessions/s2/settings')).toEqual([{ name: 'voices', value: true }]))
+})
+
+/** The app's recorder. `covers` can be held back, and `did` says in which order things happened. */
+function studio() {
+  let ticket = 0
+  const film = {
+    covered: true,
+    did: [] as string[],
+    view: { is_possible: true, running: null as object | null, finishing: 0, last: null as object | null },
+    /** Before a cover is answered. */
+    covers: async () => {},
+    runs: (more = {}) => (film.view = { ...film.view, running: { id: 'v1', session: 's1', length_ms: 5000, seconds_left: null, problem: null, ...more } }),
+  }
+  const does = (what: string, work: (body: any) => unknown) => {
+    answers[`POST /api/recordings/${what}`] = (body) => {
+      film.did.push(what)
+      return work(body)
+    }
+  }
+  answers['GET /api/recordings'] = () => film.view
+  does('start', () => {
+    film.covered = true
+    return film.runs()
+  })
+  does('stop', () => (film.view = { ...film.view, running: null, last: { id: 'v1', session: 's1', problem: null } }))
+  does('discard', () => (film.view = { ...film.view, running: null }))
+  does('cover', async () => {
+    await film.covers()
+    film.covered = true
+    return { ticket: ++ticket }
+  })
+  does('uncover', (body) => {
+    if (body.ticket !== ticket) return refuse('covered_since', 'It was covered since.')
+    film.covered = false
+  })
+  return film
+}
+/** Holds something back until the test lets it go. */
+function held() {
+  let go!: () => void
+  const wait = new Promise<void>((done) => (go = done))
+  return { go, wait: () => wait }
+}
+const sign = () => document.querySelector('[aria-label="Recording"]')?.textContent!.replace(/\s+/g, ' ') ?? ''
+const isSeen = (film: { covered: boolean }) => vi.waitFor(() => expect(film.covered).toBe(false))
+/** A recording of the conversation that is on the screen, and that can be seen in the video. */
+async function recording(first = session()) {
+  const film = studio()
+  const talk = talking(first)
+  await see('Tea?')
+  press('Record')
+  await isSeen(film)
+  return { film, ...talk }
+}
+
+test('rec-01 rec-04 a recording begins and ends with a click, and every screen shows it', async () => {
+  const { film } = await recording()
+  expect(film.did[0]).toBe('start')
+  expect(asked.find((one) => one.what === 'POST /api/recordings/start')!.body).toEqual({ session: 's1' })
+  expect(sign()).toMatch(/Recording 0:0\d/)
+  expect(sign()).not.toContain('Covered')
+  for (const screen of ['Settings', 'Agents', 'Tools', 'Library']) {
+    press(screen)
+    await vi.waitFor(() => expect(sign()).toContain('Covered in the video while you look at something else'))
+    expect(sign()).toContain('Recording 0:')
+  }
+  press('Stop recording')
+  await vi.waitFor(() => expect(sign()).toContain('The video is saved.'))
+  press('Play the video')
+  expect(openVideo).toHaveBeenCalledWith('v1')
+  press('Close')
+  expect(sign()).toBe('')
+})
+
+test('liv-06 no other screen is drawn before the video is covered', async () => {
+  const { film } = await recording()
+  const answer = held()
+  film.covers = answer.wait
+  press('Settings')
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(film.covered).toBe(false)
+  expect(shown()).not.toContain('NVIDIA')
+  expect(document.querySelector('[aria-label="Messages"]')).not.toBeNull()
+  answer.go()
+  await see('NVIDIA')
+  expect(film.covered).toBe(true)
+  // And back again, the conversation is there before the video is opened.
+  answers['POST /api/recordings/uncover'] = () => {
+    expect(shown()).not.toContain('NVIDIA')
+    expect(document.querySelector('[aria-label="Messages"]')).not.toBeNull()
+    film.covered = false
+  }
+  press('Conversation')
+  await isSeen(film)
+})
+
+test('liv-06 a question about a tool waits for the cover, and the video opens after the answer', async () => {
+  const { film, send } = await recording()
+  const answer = held()
+  film.covers = answer.wait
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['bash'] }))
+  send(asks(3, { command: 'cat secret-plan.txt' }, { tool: 'bash' }))
+  send(event(4, 'ToolApprovalAsked', { agent: 'a1', call: 3 }))
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(document.body.innerHTML).not.toContain('secret-plan')
+  answer.go()
+  await see('secret-plan.txt')
+  expect(film.covered).toBe(true)
+  expect(sign()).toContain('until you have answered the question')
+  send(event(5, 'ToolApprovalDecided', { agent: 'a1', call: 3, approved: true, by: 'user' }))
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toContain('secret-plan')
+  // Its details are empty until the video is covered again.
+  const again = held()
+  film.covers = again.wait
+  const details = document.querySelector<HTMLDetailsElement>('li.small details')!
+  details.open = true
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(document.body.innerHTML).not.toContain('secret-plan')
+  again.go()
+  await see('secret-plan.txt')
+  details.open = false
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toContain('secret-plan')
+})
+
+test('liv-06 cost and tokens are shown only under change, where the video is covered', async () => {
+  const { film, send } = await recording()
+  send(event(2, 'UsageRecorded', { agent: 'a1', input_tokens: 1200, output_tokens: 34, cost_micros: 250_000 }))
+  send(event(3, 'SettingChanged', { name: 'cost_limit_micros', value: 990_000 }))
+  await see('The cost limit was changed.')
+  expect(shown()).not.toMatch(/tokens|\$/)
+  press('Change…')
+  await vi.waitFor(() => expect(shown()).toMatch(/So far: 1.?234 tokens/))
+  expect(film.covered).toBe(true)
+  press('Change…')
+  await isSeen(film)
+  expect(shown()).not.toMatch(/tokens|\$/)
+  press('Stop recording')
+  await vi.waitFor(() => expect(shown()).toMatch(/1.?234 tokens/))
+})
+
+test('liv-06 the words of a provider stay out of the video', async () => {
+  const { send } = await recording()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send(event(3, 'TurnCancelled', { agent: 'a1', reason: { failed: 'account 4711 has no money' } }))
+  await see('Sam could not answer.')
+  expect(document.body.innerHTML).not.toContain('4711')
+  press('Stop recording')
+  await see('account 4711 has no money')
+})
+
+test('liv-06 a refused tool, a failed voice and a fault are named in the video, but not why', async () => {
+  const { film, send } = await recording()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['read_document'] }))
+  send(asks(3, { search: 'tea' }))
+  send(gets(4, 3, 'secret-file.txt is not allowed.', { refused: true }))
+  send({ type: 'voice_failed', agent: 'a1', turn: 2, why: 'The limit of your secret-key is reached.' })
+  await see('Refused.')
+  await see('The voice did not work. So this is only text.')
+  answers['POST /api/sessions/s1/messages'] = () => refuse('failed', 'The secret-model has no price.')
+  type('Your message', 'Hello')
+  press('Send')
+  await see('Something did not work.')
+  expect(document.body.innerHTML).not.toContain('secret-')
+  // Both are told where the video is covered.
+  const details = document.querySelector<HTMLDetailsElement>('li.small details')!
+  details.open = true
+  await see('secret-file.txt is not allowed.')
+  expect(film.covered).toBe(true)
+  details.open = false
+  await isSeen(film)
+  press('Change…')
+  await see('The secret-model has no price.')
+  expect(film.covered).toBe(true)
+  press('Change…')
+  await isSeen(film)
+  send(said(5, { agent: 'a1' }, 'Tea is fine.'))
+  await see('Tea is fine.')
+  expect(document.body.innerHTML).not.toContain('secret-')
+  press('Stop recording')
+  await see('The limit of your secret-key is reached.')
+})
+
+test('liv-06 the dialog for a file does not open while the video cannot be covered', async () => {
+  const { send, now } = await recording()
+  vi.mocked(exportConversation).mockClear()
+  // It is recorded for 5 more seconds.
+  now({ status: 'ended', end_reason: 'user_stopped' })
+  send(event(2, 'SessionEnding', { reason: 'user_stopped', by: null }))
+  send(event(3, 'SessionEnded', {}))
+  await see('can only be read')
+  answers['POST /api/recordings/cover'] = () => refuse('cannot_record', 'It does not answer.')
+  press('Export')
+  await vi.waitFor(() => expect(times('POST /api/recordings/cover')).toBeGreaterThan(3), 4000)
+  expect(exportConversation).not.toHaveBeenCalled()
+  // Without a recording there is nothing to cover.
+  press('Stop recording')
+  await vi.waitFor(() => expect(exportConversation).toHaveBeenCalledTimes(1), 3000)
+})
+
+test('liv-06 thoughts are in the video only if the user says so, and each recording asks anew', async () => {
+  const { film } = await recording()
+  press('Agent thoughts')
+  await see('Show thoughts in the recording')
+  expect(film.covered).toBe(true)
+  const box = () => [...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Show thoughts in'))!.querySelector('input')!
+  expect(box().checked).toBe(false)
+  box().click()
+  await isSeen(film)
+  expect(shown()).toContain('Show thoughts in the recording')
+  press('Stop recording')
+  await see('The video is saved.')
+  press('Record')
+  await vi.waitFor(() => expect(box().checked).toBe(false))
+  expect(film.covered).toBe(true)
+})
+
+test('liv-06 if the video cannot be covered, nothing else is shown, and the recording can be stopped', async () => {
+  const { film } = await recording()
+  answers['POST /api/recordings/cover'] = () => refuse('cannot_record', 'It does not answer.')
+  press('Settings')
+  await vi.waitFor(() => expect(sign()).toContain('The video could not be covered, so nothing else is shown now.'))
+  expect(shown()).not.toContain('NVIDIA')
+  press('Stop recording')
+  await see('NVIDIA')
+  expect(film.view.running).toBeNull()
+})
+
+test('rec-04 rec-05 the sign says what is wrong, and when the disk is nearly full', async () => {
+  const { film } = await recording()
+  film.runs({ seconds_left: 300, problem: 'There are no new pictures.' })
+  await vi.waitFor(() => expect(sign()).toContain('There is space for about 5 more minutes.'), 3000)
+  expect(sign()).toContain('There are no new pictures. The sound goes on.')
+  film.view = { ...film.view, running: null, finishing: 1 }
+  await vi.waitFor(() => expect(sign()).toContain('The video is being finished…'), 3000)
+  film.view = { ...film.view, finishing: 0, last: { id: 'v1', session: 's1', problem: 'The disk is full.' } }
+  await vi.waitFor(() => expect(sign()).toContain('The disk is full.'), 3000)
+})
+
+test('rec-01 on linux the button is grey and says why', async () => {
+  studio().view.is_possible = false
+  talking()
+  await see('Record (not on Linux yet)')
+  const button = [...document.querySelectorAll('button')].find((one) => one.textContent!.startsWith('Record'))!
+  expect(button.disabled).toBe(true)
+  expect(button.title).toContain('only on Windows and on a Mac')
+})
+
+test('rec-01 a recording that cannot begin says why', async () => {
+  studio()
+  answers['POST /api/recordings/start'] = () => refuse('may_not_record', 'macOS does not let Hobha record <b>yet</b>.')
+  talking()
+  await see('Tea?')
+  press('Record')
+  await vi.waitFor(() => expect(sign()).toContain('macOS does not let Hobha record <b>yet</b>.'))
+  press('Close')
+  expect(sign()).toBe('')
+})
+
+test('rec-06 a conversation can be recorded from its beginning', async () => {
+  const film = studio()
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  answers['GET /api/sessions/s1'] = () => session()
+  answers['GET /api/sessions/s1/events?after=0'] = () => new Response(new ReadableStream())
+  answers['POST /api/sessions/s1/start'] = () => void film.did.push('conversation')
+  await fillIn()
+  const box = [...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Record from the beginning'))!.querySelector('input')!
+  expect(box.checked).toBe(false)
+  box.click()
+  press('Start')
+  await isSeen(film)
+  expect(film.did.slice(0, 2)).toEqual(['start', 'conversation'])
+})
+
+test('rec-06 without its recording the conversation does not start, and without it no video is left', async () => {
+  const film = studio()
+  const start = answers['POST /api/recordings/start']!
+  answers['POST /api/recordings/start'] = () => refuse('cannot_record', 'The disk is full.')
+  answers['POST /api/sessions'] = () => session({ status: 'draft' })
+  answers['POST /api/sessions/s1/start'] = () => refuse('no_key', 'There is no key.')
+  await fillIn()
+  ;[...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Record from the beginning'))!.querySelector('input')!.click()
+  press('Start')
+  await see('The disk is full.')
+  expect(times('POST /api/sessions/s1/start')).toBe(0)
+  answers['POST /api/recordings/start'] = start
+  press('Start')
+  await see('There is no key.')
+  expect(film.did).toEqual(['start', 'discard'])
+})
+
+const video = (more = {}) => ({ id: 'v1', started_at: '2026-12-24T10:00:00Z', length_ms: 65_000, bytes: 70_000_000, state: 'ready', ...more })
+
+test('rec-03 hist-03 hist-08 the library shows the videos, and deletes them only when asked', async () => {
+  const old = session({ status: 'ended', end_reason: 'user_stopped', recordings: [video(), video({ id: 'v2', state: 'missing' })] })
+  const older = session({ ...old, id: 's2', topic: 'Rain?', recordings: [video({ id: 'v3' })] })
+  answers['GET /api/sessions?'] = () => library(old, older)
+  open()
+  await see('Library')
+  press('Library')
+  await see('1:05 · 70 MB')
+  expect(shown()).toContain('It is not where Hobha has saved it.')
+  expect(document.querySelectorAll('[aria-label=Videos] button'), 'a missing video has no buttons').toHaveLength(4)
+  press('Show in folder')
+  expect(showVideo).toHaveBeenCalledWith('v1')
+  vi.mocked(openVideo).mockRejectedValueOnce({ message: 'The <b>video</b> could not be opened.', details: null })
+  press('Play the video')
+  await see('The <b>video</b> could not be opened.')
+  const remove = (topic: string, tick: boolean) => {
+    press(`Delete “${topic}”`)
+    const box = [...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Also delete its video from the disk'))!.querySelector('input')!
+    expect(box.checked).toBe(false)
+    if (tick) box.click()
+    press('Yes, delete')
+  }
+  remove('Tea?', false)
+  await vi.waitFor(() => expect(times('DELETE /api/sessions/s1')).toBe(1))
+  await vi.waitFor(() => expect(shown()).not.toContain('Tea?'))
+  remove('Rain?', true)
+  await vi.waitFor(() => expect(times('DELETE /api/sessions/s2?recordings=true')).toBe(1))
+})
+
+test('rec-02 the user chooses the folder for videos', async () => {
+  open()
+  await see('Settings')
+  press('Settings')
+  await see('Videos go to C:\\Videos\\Hobha')
+  expect(videosFolder).toHaveBeenCalled()
+  press('Choose another folder…')
+  await vi.waitFor(() => expect(chooseVideosFolder).toHaveBeenCalledTimes(1))
+  expect(shown()).toContain('C:\\Videos\\Hobha')
+  vi.mocked(chooseVideosFolder).mockResolvedValueOnce('D:\\Films')
+  const button = [...document.querySelectorAll('button')].find((one) => one.textContent === 'Choose another folder…')!
+  await vi.waitFor(() => expect(button.disabled).toBe(false))
+  press('Choose another folder…')
+  await see('Videos go to D:\\Films')
 })

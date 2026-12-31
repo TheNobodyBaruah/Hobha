@@ -92,9 +92,9 @@ The owner has not confirmed these. Each is a setting or a small change.
 | Q2 | Elimination is a per-conversation switch, **off** by default | On by default |
 | Q3 | An eliminated agent only knows the conversation up to the moment it was shot. In an after-talk the user can let it read the rest | It always knows everything |
 | Q4 | When time runs out, the current speaker may finish. A model that is still writing gets at most 60 seconds, and the user can change this number. What is written by then is spoken to its end, because no clock cuts off a voice (owner's decision) | Cut off at once |
-| Q5 | Stop ends a recording but **not** a live stream, which has its own End stream button | Stop ends both |
+| Q5 | Stop ends a recording, a few seconds later, but **not** a live stream, which has its own End stream button | Stop ends both |
 | Q6 | Voices are off by default and run locally when turned on | Cloud voices by default |
-| Q7 | Recording captures the Hobha window; full display is an option | Full display by default |
+| Q7 | Recording captures the Hobha window only. The full display is left out for now, because it would show other programs, which Hobha cannot cover (owner's decision) | Full display as an option, later |
 
 ---
 
@@ -187,8 +187,8 @@ hobha/
 | 3D assets | Blender, run headless with Python scripts | |
 | Playing sound | `cpal` 0.18 (Apache-2.0) | Windows, macOS from 14.2 on, Linux through ALSA. Hobha's own mixer decides what is heard (D9) |
 | Local voices | Kokoro-82M (Apache-2.0), the small version of 92 MB (owner's decision), on the ONNX Runtime that Hobha has already, with `loqui-g2p` (MIT) turning text into sounds | Instead of `sherpa-onnx` (owner's decision), after the trial in M7.0. No `espeak-ng`: it is under the GPL |
-| Window capture | Behind a `WindowCapture` trait; crate chosen in spike S3 | `xcap`, `pinray` and `scap` are candidates |
-| Encoding | ffmpeg, as a bundled separate program | Check the licence of the build you ship (H.264 encoders differ) |
+| Window capture | `pinray`, its exact version pinned, behind a `WindowCapture` trait | Chosen in spike S3. On macOS it depends on a second test there (M8.1) |
+| Encoding | ffmpeg, as a bundled separate program, in a build under the LGPL | A fixed version with a checksum. An own build before the release, also for macOS (owner's decision) |
 
 ### 4.3 Postgres inside a desktop app
 
@@ -482,7 +482,7 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 - VOI-03 (P1) Speech, speech bubble and mouth movement stay together. Mouth movement follows loudness, sent by the backend.
 - VOI-04 (P1) With voices on, the next turn is generated while the current one is being spoken, but it is not heard or shown until the current one finishes. There is no switch for this. If the user writes or fires meanwhile, or anything else changes what that agent would have read, its reply is thrown away and made again when its turn comes, and what it cost counts. A turn that is being prepared may not use tools or fire before it is its turn. If preparing fails, the user is not told, and the model is asked in the normal way when its turn comes. After a pause, a prepared reply is used only if it was complete and nothing has changed. Private talks prepare nothing.
 - VOI-05 (P1) Voices come slightly from the left or right, to match the seats. There is never more than one voice at a time (RUN-03), and between two speakers there is about half a second of silence.
-- VOI-06 (P1) Volume, mute all, mute one, speed, and skip this speech. Volume and mute are also in Settings. "Mute" for everything keeps the pace, but without sound. An agent that is muted only writes. There is one speed for the whole app: 0.8, 1, 1.2 or 1.5 times. After "skip", the rest of the speech appears at once as text and counts as said. Gemini knows no number for the speed, only words, so there it is approximate. "Mute" for everything still needs the sound of a Gemini voice, and so still costs; the app says so (owner's decision).
+- VOI-06 (P1) Volume, mute all, mute one, speed, and skip this speech. Volume and mute are also in Settings. "Mute" for everything keeps the pace, but without sound. An agent that is muted only writes. There is one speed for the whole app: 0.8, 1, 1.2 or 1.5 times. After "skip", the rest of the speech appears at once as text and counts as said. Gemini knows no number for the speed, only words, so there it is approximate. "Mute" for everything still needs the sound of a Gemini voice, and so still costs; the app says so (owner's decision). Volume and "Mute" do not change a recording (REC-01).
 - VOI-07 (P1) If a voice fails, the conversation continues as text. If a cloud voice fails or its limit is reached, the app also says why, and never takes another voice instead (owner's decision). Words that the voices cannot read, such as those in another script, are shown in a small note.
 - VOI-08 (P1) With voices on, the text appears in the chat sentence by sentence, together with the voice. Otherwise the user would read the end before hearing it.
 - VOI-09 (P1) If a speaker is cut off, every sentence that had begun is kept whole, because the user could already read it. Later sentences are dropped, because the others should not know more than the user. So a message is saved as finished only after it was spoken. Without voices everything written is kept (RUN-06). If the connection to a model breaks after something was heard, the same counts, and the model is not asked again. If Hobha closes or crashes during a speech, the conversation is paused, and that turn is made again (5.1).
@@ -493,11 +493,12 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 
 ### 7.12 Recording
 
-- REC-01 (P0) A Record button captures the Hobha window (or the full display) with voices and effects from Hobha's own mixer. No microphone and no sound from other apps.
-- REC-02 (P0) Saved as MP4, 1080p at 30 frames per second by default. Write to MKV while recording and convert at the end, so a crash does not destroy the file.
+- REC-01 (P0) A Record button captures the Hobha window, without the mouse pointer, with voices and effects from Hobha's own mixer. Windows and macOS only for now; on Linux the button says that it cannot. No microphone and no sound from other apps. The volume and "Mute" for everything do not change the recording, and the app says so: it always has the voices at their normal loudness. An agent that is muted alone only writes, also there (owner's decision).
+- REC-02 (P0) Saved as MP4, 1080p at 30 frames per second by default. Write to MKV while recording and convert at the end, so a crash does not destroy the file. After a crash, the next start converts what is there. The files go into the folder `Hobha` in the user's videos, or into another one that the user chose (owner's decision).
 - REC-03 (P1) Recordings are linked from the conversation in the Library.
 - REC-04 (P0) A clear on-screen sign while recording. Handle the operating system's screen-recording permission with a short explanation.
 - REC-05 (P1) Check free disk space before starting and stop cleanly when it runs low.
+- REC-06 (P0) A recording belongs to one conversation, and only that one is seen and heard in it (LIV-06). It ends a few seconds after the conversation and goes on during a pause. While the window is minimised, the sound goes on and the last picture stays. The same happens on a Mac with Stage Manager, as soon as another app is in front. Private talks are not recorded. The setup has a box "Record from the beginning" (owner's decision).
 
 ### 7.13 YouTube Live
 
@@ -506,7 +507,7 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 - LIV-03 (P0) Going live always takes a click by the user, followed by a check screen: channel, title, privacy, what will be visible. New broadcasts are **unlisted** by default. No agent or tool can start, change or end a stream.
 - LIV-04 (P1) Recording and streaming can run together from one encoder.
 - LIV-05 (P0) Video H.264, constant bitrate, keyframe every 2 seconds; audio AAC. Always send an audio track, silent if voices are off, because YouTube rejects streams without one. Take bitrates from YouTube's current table; offer 720p for slow connections.
-- LIV-06 (P0) **On-air protection.** While live or recording, pages that show keys, billing or account details are covered in the captured picture, and Agent thoughts stays hidden unless the user chooses to show it.
+- LIV-06 (P0) **On-air protection.** While live or recording, only the conversation that is on air is seen. Every other screen, such as those with keys, billing or account details, and also private talks, is covered in the captured picture, while the user sees it as always. If Hobha is not sure what is on the screen, it covers it. Agent thoughts stays hidden unless the user chooses to show it, and what the conversation costs is not seen (owner's decisions).
 - LIV-07 (P1) A **Cut to holding screen** button instantly replaces picture and sound, for when an agent says something the user does not want broadcast.
 - LIV-08 (P1) Show stream health. Reconnect after a short network drop. If it cannot, tell the user and keep the conversation and recording going.
 - LIV-09 (P1) A setup checklist: the channel must be verified, with no live-streaming restriction in the past 90 days, and enabling live streaming for the first time can take 24 hours.
@@ -843,7 +844,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
 | `PUT /api/sessions/{id}/model` | Another model for an after-talk |
-| `POST /api/recordings/start` · `/stop` | Recording |
+| `GET /api/recordings` · `POST /api/recordings/start` · `/stop` · `/discard` · `/cover` · `/uncover` | Recording, and what may be seen in it |
 | `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |
 
 The event stream uses server-sent events read with `fetch`, not the browser's `EventSource`, which cannot send the `Authorization` header.
@@ -971,8 +972,12 @@ Each phase ends with something the owner can run.
 
 ### Phase 8: Recording and YouTube Live
 
-- M8.1 Recording, permissions, link to the Library.
-- M8.2 On-air protection and holding screen.
+Built in the order of this list. The later additions have new numbers, so that the others keep theirs.
+
+- M8.1 Recording, permissions, link to the Library, and on-air protection for recordings (LIV-06).
+- M8.5 Automatic camera (STG-09).
+- M8.2 Holding screen, and on-air protection also for a stream.
+- M8.6 A summary is prepared while others still speak, so that nobody waits half a minute for it.
 - M8.3 Streaming with a stream key; stream health; reconnecting.
 - M8.4 Google sign-in and creating broadcasts.
 
@@ -1095,7 +1100,7 @@ that is unclear or that you disagree with. Wait for my reply.
 | Stop button | RUN-06 |
 | Time limit | RUN-07, RUN-08 |
 | Past conversations stay available | HIST-01 to HIST-08 |
-| Screen recording | REC-01 to REC-05 |
+| Screen recording | REC-01 to REC-06 |
 | YouTube Live on the owner's account | LIV-01 to LIV-10 |
 | Voices for agents | VOI-01 to VOI-13 |
 | Firing at another agent (Energy Blaster): target out, shooter silent but listening | ELM-01 to ELM-13 |

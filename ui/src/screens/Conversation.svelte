@@ -1,6 +1,7 @@
 <!-- The main screen (PRD section 6.1): the chat on the left and the stage on the right. -->
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import type { Air } from '../air.svelte'
   import type { Api } from '../api'
   import type { AgentId } from '../generated/AgentId'
   import type { Choices } from '../choices.svelte'
@@ -12,11 +13,13 @@
   import Thoughts from '../parts/Thoughts.svelte'
   import TopBar from '../parts/TopBar.svelte'
   import type { Talk } from '../talk.svelte'
+  import { NOT_IN_VIDEO } from '../words'
 
   interface Props {
     api: Api
     talk: Talk
     choices: Choices
+    air: Air
     /** How much of the width the chat has, in percent. */
     share: number
     onleave: () => void
@@ -26,10 +29,8 @@
     /** Opens the after-talk with this agent, once the conversation is over (AFT-01). */
     onaftertalk?: (agent: AgentId) => void
   }
-  let { api, talk, choices, share = $bindable(), onleave, reading = null, onback, onaftertalk }: Props = $props()
+  let { api, talk, choices, air, share = $bindable(), onleave, reading = null, onback, onaftertalk }: Props = $props()
 
-  let changing = $state(false)
-  let thoughts = $state(false)
   let bar = $state<TopBar>()
   let focus = $state<AgentId | null>(null)
   let chat = $state<Chat>()
@@ -37,14 +38,23 @@
   /** Which half a narrow window shows (UI-06). */
   let half = $state<'chat' | 'stage'>('chat')
 
-  // Nobody watches it any more.
-  onDestroy(() => talk.replay?.pause())
+  onDestroy(() => {
+    talk.replay?.pause() // nobody watches it any more
+    Object.assign(talk.shows, { change: false, thoughts: false })
+    talk.details = []
+  })
 
   const status = $derived(talk.session?.status)
   const canChange = $derived(!talk.replay && (status === 'running' || status === 'paused' || !!talk.partner))
 
+  // It is closed for good, and does not come back with the next pause.
+  $effect(() => {
+    if (!canChange) talk.shows.change = false
+  })
+  const thoughts = $derived(talk.shows.thoughts && (!air.open || air.showThoughts))
+
   function closeThoughts() {
-    thoughts = false
+    talk.shows.thoughts = false
     bar?.focusThoughts() // so that the keyboard is not lost with the drawer
   }
 
@@ -70,24 +80,24 @@
 </script>
 
 <div class="talk">
-  <TopBar bind:this={bar} {talk} {choices} bind:changing bind:thoughts {onleave} onback={onback ?? reading?.onback} />
+  <TopBar bind:this={bar} {talk} {choices} {air} bind:changing={talk.shows.change} bind:thoughts={talk.shows.thoughts} {onleave} onback={onback ?? reading?.onback} />
   {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
-  {#if changing && canChange && talk.session}
-    <div class="over"><ChangePanel {api} {talk} {choices} settings={talk.session.settings} onclose={() => (changing = false)} /></div>
+  {#if talk.shows.change && canChange && talk.session && !air.open}
+    <div class="over"><ChangePanel {api} {talk} {choices} settings={talk.session.settings} recorded={air.session === talk.id} onclose={() => (talk.shows.change = false)} /></div>
   {/if}
   <div class="halves row" role="group" aria-label="What to show">
     <button aria-pressed={half === 'chat'} onclick={() => (half = 'chat')}>Chat</button>
     <button aria-pressed={half === 'stage'} onclick={() => (half = 'stage')}>Stage</button>
   </div>
   <!-- The chat shows it as well, but a narrow window may hide the chat. -->
-  {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{talk.problem}</p>{/if}
-  {#if half === 'stage' && canChange && !reading && talk.question}
+  {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{air.session === talk.id ? NOT_IN_VIDEO : talk.problem}</p>{/if}
+  {#if half === 'stage' && canChange && !reading && talk.question && !air.open}
     <div class="hidden-chat">
       {#key talk.question.call}<Question {talk} question={talk.question} />{/key}
     </div>
   {/if}
   <div class="body {half}" bind:this={body} style:--share="{share}%">
-    <Chat bind:this={chat} {talk} {focus} onfocus={toggle} {reading} {onaftertalk} onmodel={() => (changing = true)} />
+    <Chat bind:this={chat} {talk} {air} {focus} onfocus={toggle} {reading} {onaftertalk} onmodel={() => (talk.shows.change = true)} />
     <!-- A separator that can be moved is a control, although Svelte does not count it as one. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
@@ -104,7 +114,7 @@
       onkeydown={key}
     ></div>
     <Stage {talk} {focus} onfocus={fromStage} {choices} />
-    {#if thoughts}<Thoughts {talk} onclose={closeThoughts} />{/if}
+    {#if thoughts}<Thoughts {talk} {air} onclose={closeThoughts} />{/if}
   </div>
 </div>
 

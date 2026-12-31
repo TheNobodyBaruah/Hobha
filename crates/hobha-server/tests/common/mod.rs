@@ -3,13 +3,13 @@
 #![allow(dead_code)] // each test file uses only some of them
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, process};
 
 use hobha_domain::*;
 use hobha_ingest::{Format, Page, ReadFile, Unreadable, read};
 use hobha_llm::ChatProvider;
-use hobha_media::{Loudness, Scene, Silent, Speakers, Spoken};
+use hobha_media::{Loudness, Scene, Silent, Speakers, Spoken, Tape};
 use hobha_orchestrator::{Connect, Providers, SystemClock};
 use hobha_sandbox::Container;
 use hobha_server::*;
@@ -17,7 +17,8 @@ use hobha_store::{
     AppSettings, EventStore, Found, NewSession, PrivateTalk, Search, StoreError, ToolRow,
 };
 use hobha_testkit::{
-    MemoryStore, MockProvider, MockReply, Notebook, PretendCloud, PretendModel, PretendVoices,
+    MemoryStore, MockProvider, MockReply, Notebook, PretendCloud, PretendModel, PretendRecorder,
+    PretendVoices,
 };
 use hobha_tools::{Ask, Download, GetPage, Kind, Reply, WebError};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
@@ -161,6 +162,9 @@ pub fn options(store: Arc<dyn EventStore>, connect: Arc<dyn Connect>) -> Options
         voices: Arc::new(PretendVoices::default()),
         cloud_voices: Arc::new(PretendCloud::default()),
         speakers: Arc::new(Silent),
+        recorder: Arc::new(PretendRecorder::default()),
+        recordings: Arc::new(MemoryStore::default()),
+        videos: env::temp_dir().join(format!("hobha-videos-{}", process::id())),
         workspaces: env::temp_dir().join(format!("hobha-server-{}", process::id())),
         allowed_origins: vec![WINDOW.into()],
     }
@@ -206,6 +210,10 @@ impl Speakers for PretendSpeakers {
 
     fn set(&self, loudness: Loudness) {
         self.0.lock().unwrap().push(Told::Set(loudness));
+    }
+
+    fn record(&self, session: SessionId, started: Instant, delay: Duration) -> Tape {
+        Silent.record(session, started, delay)
     }
 }
 

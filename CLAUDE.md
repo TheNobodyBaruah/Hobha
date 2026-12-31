@@ -48,7 +48,8 @@ There is no Docker. Hobha's own Postgres is in `target/postgres`, and `cargo cle
 
     uv run --no-project --python 3.13 python scripts/get_postgres.py target    # make it again
     npm --prefix ui run build                                                  # after a change to the page
-    HOBHA_POSTGRES_DIR="$PWD/target/postgres" cargo run --locked -p hobha-desktop
+    HOBHA_POSTGRES_DIR="$PWD/target/postgres" HOBHA_FFMPEG_DIR="$(brew --prefix ffmpeg)" \
+      cargo run --locked -p hobha-desktop                                      # ffmpeg is only for Record
 
 The tests that need a database:
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import { Api, explain } from './api'
   import { Choices } from './choices.svelte'
   import type { AgentId } from './generated/AgentId'
@@ -16,9 +16,11 @@
   import Settings from './screens/Settings.svelte'
   import Tools from './screens/Tools.svelte'
   import { Talk } from './talk.svelte'
+  import { Air } from './air.svelte'
+  import RecordingSign from './parts/RecordingSign.svelte'
   import { connect } from './tauri'
 
-  type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api; choices: Choices } | { is: 'failed'; problem: OpenProblem }
+  type Status = { is: 'starting'; slow: boolean } | { is: 'ready'; api: Api; choices: Choices; air: Air } | { is: 'failed'; problem: OpenProblem }
   type Screen = 'new' | 'library' | 'agents' | 'tools' | 'settings' | 'talk'
 
   let status = $state<Status>({ is: 'starting', slow: false })
@@ -116,6 +118,35 @@
     if (draft.saved?.id === id) draft.saved = null
   }
 
+  const air = $derived(status.is === 'ready' ? status.air : null)
+  /** Why the video has to be covered: whatever is not surely the recorded conversation (LIV-06). */
+  const secret = $derived.by(() => {
+    if (!air?.session) return ''
+    if (screen !== 'talk' || after?.on === 'talk' || talk?.id !== air.session) return 'while you look at something else'
+    return talk.secret(air.showThoughts)
+  })
+  $effect(() => {
+    if (!air?.session) return
+    void (secret ? air.cover() : air.uncover(() => !secret))
+  })
+  /** As long as the video can see this window, the conversation stays on the screen, whatever the user has clicked. */
+  const view = $derived<Screen>(air?.open ? 'talk' : screen)
+
+  $effect(() => {
+    if (!air?.busy) return
+    const timer = setInterval(() => void air.look(), 1000)
+    return () => clearInterval(timer)
+  })
+  // No event tells that a video has begun or is finished, and it belongs to the conversation on the screen.
+  let videos = ''
+  $effect(() => {
+    if (!air?.now) return
+    const { running, finishing, last } = air.now
+    const now = [running?.id, finishing, last?.id].join()
+    if (videos && videos !== now) untrack(() => void talk?.refresh())
+    videos = now
+  })
+
   function show(name: Screen) {
     if (name === 'library' && screen === 'library') read(null) // back to the list
     screen = name
@@ -127,7 +158,8 @@
     try {
       const api = new Api(await connect())
       const choices = new Choices(api)
-      await choices.load()
+      const air = new Air(api)
+      await Promise.all([choices.load(), air.look()])
       // If the page was loaded again, a conversation may still be running, and needs its Stop button.
       const newest = async (state: SessionStatus) => (await api.library({ state })).conversations[0]?.session
       const running = (await newest('running')) ?? (await newest('ending'))
@@ -135,7 +167,7 @@
       const shown = running ?? (await newest('paused'))
       if (shown) watch(new Talk(api, shown.id))
       if (!running) screen = 'new'
-      status = { is: 'ready', api, choices }
+      status = { is: 'ready', api, choices, air }
     } catch (error) {
       status = { is: 'failed', problem: toProblem(error) }
     } finally {
@@ -160,10 +192,10 @@
     <strong>Hobha</strong>
     <nav aria-label="Screens">
       {#each tabs as [name, title] (name)}
-        <button aria-current={screen === name ? 'page' : undefined} onclick={() => show(name)}>{title}</button>
+        <button aria-current={view === name ? 'page' : undefined} onclick={() => show(name)}>{title}</button>
       {/each}
     </nav>
-    {#if talk?.session && !talk.over && talk.session.status !== 'draft' && screen !== 'talk'}
+    {#if talk?.session && !talk.over && talk.session.status !== 'draft' && view !== 'talk'}
       <span class="row push">
         <span class="soft">{talk.session.topic}</span>
         {#if talk.question}
@@ -174,32 +206,38 @@
       </span>
     {/if}
   </header>
+  <RecordingSign air={status.air} covered={secret} />
   <main>
-    {#if screen === 'settings'}
+    {#if status.air.open && talk?.id !== status.air.session}
+      <!-- This should never happen. If it does, nothing is seen. -->
+      <p role="status">One moment…</p>
+    {:else if view === 'settings'}
       <!-- A draft that was saved before has the old name in it. -->
-      <Settings api={status.api} choices={status.choices} onname={() => (draft.saved = null)} />
-    {:else if screen === 'agents'}
+      <Settings api={status.api} choices={status.choices} air={status.air} onname={() => (draft.saved = null)} />
+    {:else if view === 'agents'}
       <Agents api={status.api} />
-    {:else if screen === 'tools'}
+    {:else if view === 'tools'}
       <Tools api={status.api} />
-    {:else if after?.on === screen}
+    {:else if after?.on === view && !status.air.open}
       {const { talk: aside, on } = $derived(after)}
       {#key aside}
         <Conversation
           api={status.api}
           talk={aside}
           choices={status.choices}
+          air={status.air}
           bind:share
           onleave={() => closeAfter(on)}
           onback={() => closeAfter(on)}
         />
       {/key}
-    {:else if screen === 'library' && reading}
+    {:else if view === 'library' && reading}
       {#key reading}
         <Conversation
           api={status.api}
           talk={reading}
           choices={status.choices}
+          air={status.air}
           bind:share
           onleave={() => read(null)}
           onaftertalk={(agent) => openAfter(ready, reading!, agent)}
@@ -210,7 +248,7 @@
           }}
         />
       {/key}
-    {:else if screen === 'library'}
+    {:else if view === 'library'}
       <Library
         api={status.api}
         bind:search
@@ -219,13 +257,14 @@
         onprivate={(session, aside) => openPrivate(ready, session, aside)}
         ondeleted={deleted}
       />
-    {:else if screen === 'talk' && talk}
+    {:else if view === 'talk' && talk}
       {#key talk}
-        <Conversation api={status.api} {talk} choices={status.choices} bind:share onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
+        <Conversation api={status.api} {talk} choices={status.choices} air={status.air} bind:share onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
       {/key}
     {:else}
       <NewConversation
         api={status.api}
+        air={status.air}
         bind:draft
         running={talk?.runs ? talk.session!.topic : null}
         onstarted={(id) => watch(new Talk(ready, id))}

@@ -1,15 +1,18 @@
 <!-- Topic, time, cost, Pause and Stop (UI-03). -->
 <script lang="ts">
+  import type { Air } from '../air.svelte'
   import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
   import { exportConversation, openFolder } from '../tauri'
-  import { clock, costSoFar, turnCount } from '../words'
+  import { clock, opening, turnCount } from '../words'
+  import RecordButton from './RecordButton.svelte'
   import StopButton from './StopButton.svelte'
   import Volume from './Volume.svelte'
 
   interface Props {
     talk: Talk
     choices: Choices
+    air: Air
     /** Are the limits open below? */
     changing: boolean
     /** Are the agents' thoughts open? */
@@ -21,6 +24,7 @@
   let {
     talk,
     choices,
+    air,
     changing = $bindable(),
     thoughts = $bindable(),
     onleave,
@@ -37,6 +41,8 @@
   })
 
   const session = $derived(talk.session)
+  /** Then nothing here may name what it costs, or the words of a provider (LIV-06). */
+  const recorded = $derived(air.session === talk.id)
   // A view that has just arrived can be newer than the last tick.
   const left = $derived(talk.left(Math.max(now, Date.now())))
   const elapsed = $derived(talk.elapsed(Math.max(now, Date.now())))
@@ -45,13 +51,15 @@
   let saved = $state({ busy: false, text: '', failed: false })
   async function save() {
     saved = { busy: true, text: '', failed: false }
+    talk.shows.dialog = true
     try {
+      await air.cover() // a Mac shows the dialog as a part of this window
       const file = await exportConversation(talk.id)
       saved = { busy: false, text: file ? `Saved as “${file}”.` : '', failed: false }
     } catch (error) {
-      // The app sends an `OpenProblem`.
-      const message = (error as { message?: string } | null)?.message
-      saved = { busy: false, text: message ?? 'The file could not be saved.', failed: true }
+      saved = { busy: false, text: opening(error, 'The file could not be saved.'), failed: true }
+    } finally {
+      talk.shows.dialog = false
     }
   }
 
@@ -60,8 +68,7 @@
     try {
       await openFolder(talk.id)
     } catch (error) {
-      const message = (error as { message?: string } | null)?.message
-      saved = { busy: false, text: message ?? 'The folder could not be opened.', failed: true }
+      saved = { busy: false, text: opening(error, 'The folder could not be opened.'), failed: true }
     }
   }
 
@@ -76,16 +83,12 @@
     if (talk.turn) {
       const { agent, text, trouble, rateLimit, tool } = talk.turn
       if (talk.question) return `${talk.name({ agent })} waits for your answer`
+      if (trouble && recorded) return `${talk.name({ agent })} is ${rateLimit ? 'waiting' : 'trying again'}…`
       if (trouble) return `${talk.name({ agent })} is ${rateLimit ? '' : 'trying again: '}${trouble}`
       return `${talk.name({ agent })} is ${tool ? 'using a tool' : text ? 'speaking' : 'thinking'}…`
     }
     if (talk.summing) return 'A model sums up the older messages…'
     return talk.waiting ? 'Waiting for you' : 'Running'
-  })
-
-  const cost = $derived.by(() => {
-    const unknown = talk.withoutPrice.map((agent) => (agent ? talk.name({ agent }) : 'The summary'))
-    return costSoFar(talk.tokens, talk.cost, unknown, session?.settings.cost_limit_micros ?? null)
   })
 
   const turns = $derived.by(() => {
@@ -121,12 +124,14 @@
         <span class="soft">{turns}</span>
       </span>
       {/if}
+      {#if !recorded}
       <span class="numbers">
         <span>{talk.tokens.toLocaleString()} tokens</span>
         <span class="soft">
-          {cost}
+          {talk.spent}
         </span>
       </span>
+      {/if}
       <!-- What is opened from the library to be read has no sound, and neither has a replay yet. -->
       {#if (!onback || talk.partner) && !talk.replay}
         {#if session.settings.voices && !talk.over}
@@ -154,8 +159,10 @@
       {:else if talk.over}
         <button class="main" onclick={onleave}>New conversation</button>
       {:else if session.status === 'draft'}
+        <RecordButton {talk} {air} />
         <button class="main" onclick={() => talk.start()}>Start</button>
       {:else}
+        <RecordButton {talk} {air} />
         {#if session.status !== 'ending'}
           {#if left !== null}<button onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}
           <button aria-expanded={changing} onclick={() => (changing = !changing)}>Change…</button>

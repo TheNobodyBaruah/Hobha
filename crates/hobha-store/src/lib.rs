@@ -4,6 +4,7 @@ mod added;
 mod documents;
 mod managed;
 mod postgres;
+mod recordings;
 mod saved;
 mod secrets;
 
@@ -27,6 +28,7 @@ pub use documents::{
 };
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
+pub use recordings::{Recordings, SavedRecording, UNFINISHED_VIDEO};
 pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
 pub use secrets::Secrets;
 
@@ -157,6 +159,8 @@ pub struct AppSettings {
     pub sound_effects: bool,
     /// One for all voices (VOI-06).
     pub voice_speed: Speed,
+    /// Where recordings go (REC-02). Nothing for the folder `Hobha` in the user's videos.
+    pub recordings: Option<String>,
 }
 
 /// Who searches the web for the agents. The key is not in here (SEC-01).
@@ -235,6 +239,7 @@ impl Default for AppSettings {
             muted: false,
             sound_effects: true,
             voice_speed: Speed::default(),
+            recordings: None,
         }
     }
 }

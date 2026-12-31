@@ -16,8 +16,9 @@
   import type { SessionView } from '../generated/SessionView'
   import Creature from '../parts/Creature.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
+  import Videos from '../parts/Videos.svelte'
   import type { Talk } from '../talk.svelte'
-  import { STATES, authorName, clock, excerpt, turnCount } from '../words'
+  import { STATES, authorName, clock, excerpt, moment, turnCount } from '../words'
 
   interface Props {
     api: Api
@@ -81,9 +82,9 @@
     })
 
   /** A conversation with all that belongs to it, or one private talk. */
-  const remove = (id: string) =>
+  const remove = (id: string, videos = false) =>
     attempt(async () => {
-      await api.deleteSession(id)
+      await api.deleteSession(id, videos)
       if (page) {
         const left = page.conversations.filter(({ session }) => session.id !== id)
         const without = (talks: PrivateTalkView[]) => talks.filter((aside) => aside.id !== id)
@@ -109,8 +110,12 @@
   }
   const filesOf = (session: SessionView, talks: PrivateTalkView[]) =>
     talks.reduce((sum, { files_written }) => sum + files_written, session.files_written)
-  const date = (time: string) =>
-    new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  /** Its videos stay on the disk, unless the user ticks this. */
+  function videosToo({ recordings }: SessionView): string {
+    const count = recordings.filter(({ state }) => state !== 'missing').length
+    if (count === 0) return ''
+    return count === 1 ? 'Also delete its video from the disk' : `Also delete its ${count} videos from the disk`
+  }
 </script>
 
 <div class="screen">
@@ -153,18 +158,20 @@
         </div>
         {#if message}{@render hit(authorName(session, message.author), message)}{/if}
         <div class="row soft">
-          <span>{date(session.created_at)}</span>
+          <span>{moment(session.created_at)}</span>
           {#if session.turns > 0}<span>{clock(session.running_ms)} long · {turnCount(session.turns)}</span>{/if}
           <span class="push">
             {#if !runs}
               <DeleteButton
                 what="“{session.topic}”"
                 warning={lost(filesOf(session, private_talks), private_talks.length, 'its agents')}
-                onconfirm={() => remove(session.id)}
+                also={videosToo(session)}
+                onconfirm={(videos) => remove(session.id, videos)}
               />
             {/if}
           </span>
         </div>
+        <Videos videos={session.recordings} />
         {#if private_talks.length > 0}
           <ul class="talks" aria-label="Private talks about “{session.topic}”">
             {#each private_talks as aside (aside.id)}
@@ -177,7 +184,7 @@
                 </div>
                 {#if aside.message}{@render hit(aside.message.author === 'user' ? 'You' : name, aside.message)}{/if}
                 <div class="row soft">
-                  <span>{date(aside.last_at)}</span>
+                  <span>{moment(aside.last_at)}</span>
                   <span>{aside.messages === 1 ? '1 message' : `${aside.messages} messages`}</span>
                   <span class="push">
                     <DeleteButton

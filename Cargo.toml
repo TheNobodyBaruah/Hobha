@@ -47,8 +47,12 @@ encoding_rs = "0.8.44"
 # Without its own downloads: Hobha asks the user first, and checks what it gets. Where ONNX Runtime comes from
 # depends on the system, see `crates/hobha-onnx/Cargo.toml`.
 fastembed = { version = "8.1.2", default-features = false, features = ["fancy-regex", "onnx"] }
+# Makes a picture of the window fit into a video, fast and without blurring small text.
+fast_image_resize = "6.2.0"
 # Only for tests.
 flate2 = "1"
+# How much space is left on a disk.
+fs4 = "1.1.1"
 futures = "0.3.34"
 getrandom = "0.4.4"
 keyring = "4.2.0"
@@ -57,9 +61,16 @@ keyring = "4.2.0"
 loqui-g2p = "=0.4.0"
 # The same version as in pdf-extract. Only tests use it, to write PDF files.
 lopdf = { version = "0.42", default-features = false }
+# Asks a Mac how large it really shows the window. The versions that pinray and tauri use.
+objc2 = "0.6.5"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
 # The version that fastembed needs.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-24", "std"] }
 pdf-extract = "0.12.1"
+# Takes pictures of the window. It is mostly the work of one person, so this is exactly the version that was tried. Only
+# `crates/hobha-media/src/window.rs` knows it.
+pinray = "=0.2.9"
 quick-xml = "0.43.0"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
 # The official package for MCP. Only its client: starting programs, and HTTP with the same reqwest as everywhere.
@@ -100,6 +111,12 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.serde_json]
 opt-level = 2
+
+# Its tests record videos, which is too slow without this: it has 33 ms for each picture.
+[profile.dev.package.hobha-media]
+opt-level = 2
+[profile.dev.package.fast_image_resize]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "deny"

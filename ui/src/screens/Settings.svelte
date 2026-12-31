@@ -1,5 +1,6 @@
 <!-- The user's name, providers and keys, and how the stage looks. -->
 <script lang="ts">
+  import type { Air } from '../air.svelte'
   import { explain, Refusal, type Api } from '../api'
   import type { Choices } from '../choices.svelte'
   import type { AppChoices } from '../generated/AppChoices'
@@ -11,6 +12,7 @@
   import type { RoomTheme } from '../generated/RoomTheme'
   import type { SearchService } from '../generated/SearchService'
   import type { Reason } from '../generated/Reason'
+  import RecordingCard from '../parts/RecordingCard.svelte'
   import CommandsCard from '../parts/CommandsCard.svelte'
   import VoicesCard from '../parts/VoicesCard.svelte'
   import VoiceSpeed from '../parts/VoiceSpeed.svelte'
@@ -20,9 +22,10 @@
   interface Props {
     api: Api
     choices: Choices
+    air: Air
     onname: () => void
   }
-  let { api, choices, onname }: Props = $props()
+  let { api, choices, air, onname }: Props = $props()
 
   // svelte-ignore state_referenced_locally
   let name = $state(choices.now.user_name ?? '')
@@ -307,6 +310,7 @@
 
   <CommandsCard {api} />
   <VoicesCard {api} />
+  <RecordingCard {air} />
 
   <section class="card">
     <h2>Conversations</h2>

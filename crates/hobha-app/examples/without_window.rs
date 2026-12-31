@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{env, io};
 
-use hobha_app::{App, Database, Helpers, Setup, Silent, was_helper};
+use hobha_app::{App, Database, Helpers, Recording, Setup, Silent, was_helper};
 use hobha_testkit::Notebook;
 
 #[tokio::main]
@@ -32,6 +32,12 @@ async fn main() {
         },
         workspaces: home.join("workspaces"),
         speakers: Arc::new(Silent),
+        // There is no window, so nothing can be recorded.
+        recording: Recording {
+            window: Arc::default(),
+            ffmpeg: folder("HOBHA_FFMPEG_DIR"),
+            videos: home.join("videos"),
+        },
     });
     match app.connection().await {
         Ok(connection) => println!("{} {}", connection.address, connection.token),

@@ -106,6 +106,8 @@ export interface Draft extends Limits {
   voices: boolean
   /** Elimination (ELM-01, ELM-11). The numbers count only when it is on. `mine`: the user may fire (ELM-14). */
   shots: { on: boolean; mine: boolean; rounds: number | null; most: number | null }
+  /** Record it from the beginning (REC-06). */
+  record: boolean
   /** Saved but not started yet. Pressing Start again uses it, instead of saving another one. */
   saved: { id: string; request: string } | null
 }
@@ -133,6 +135,7 @@ export function newDraft(): Draft {
     turns: null,
     dollars: null,
     lastSpeakerSeconds: 60,
+    record: false,
     saved: null,
   }
   addAgent(draft)

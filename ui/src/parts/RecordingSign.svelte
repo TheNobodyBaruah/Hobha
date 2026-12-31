@@ -1,0 +1,76 @@
+<!-- The clear sign of a recording, on every screen (REC-04). It is in the video too. -->
+<script lang="ts">
+  import type { Air } from '../air.svelte'
+  import { clock } from '../words'
+  import VideoButtons from './VideoButtons.svelte'
+
+  interface Props {
+    air: Air
+    /** Why the video is covered, such as "while “Change…” is open". Empty if it is not. */
+    covered: string
+  }
+  let { air, covered }: Props = $props()
+
+  /** With less space than this, in seconds, the user hears about it (REC-05). */
+  const LITTLE = 10 * 60
+
+  let now = $state(Date.now())
+  $effect(() => {
+    if (!air.session) return
+    const timer = setInterval(() => (now = Date.now()), 250)
+    return () => clearInterval(timer)
+  })
+  const running = $derived(air.now?.running)
+  const left = $derived(running?.seconds_left ?? null)
+  const last = $derived(air.now?.last ?? null)
+</script>
+
+{#if running || (air.now && air.now.finishing > 0) || air.problem || (last && last.id !== air.seen)}
+  <div class="sign row" role="group" aria-label="Recording">
+    {#if running}
+      <strong class="red"><span class="dot" aria-hidden="true"></span>Recording</strong>
+      <span role="timer">{clock(air.length(Math.max(now, Date.now())))}</span>
+      <span role="status">{covered ? `Covered in the video ${covered}` : ''}</span>
+      {#if running.problem}<span class="problem" role="alert">{running.problem} The sound goes on.</span>{/if}
+      {#if left !== null && left < LITTLE}
+        <span class="problem" role="alert">The disk is nearly full. There is space for about {Math.floor(left / 60)} more minutes.</span>
+      {/if}
+      <button disabled={air.stopping} onclick={() => air.stop()}>{air.stopping ? 'Saving…' : 'Stop recording'}</button>
+    {:else if air.now && air.now.finishing > 0}
+      <span role="status">The video is being finished…</span>
+    {:else if last && last.id !== air.seen}
+      <span class={{ problem: last.problem }} role="status">{last.problem ?? 'The video is saved.'}</span>
+      <VideoButtons id={last.id} />
+      <button onclick={() => (air.seen = last.id)}>Close</button>
+    {/if}
+    {#if air.problem}
+      <span class="problem" role="alert">{air.problem}</span>
+      {#if !running}<button onclick={() => (air.problem = '')}>Close</button>{/if}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .sign {
+    padding: 0.35rem 1.5rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--card);
+  }
+
+  .sign [role='timer'] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .red {
+    color: var(--problem);
+  }
+
+  .dot {
+    display: inline-block;
+    width: 0.75rem;
+    height: 0.75rem;
+    margin-right: 0.4rem;
+    border-radius: 50%;
+    background: #d92626;
+  }
+</style>

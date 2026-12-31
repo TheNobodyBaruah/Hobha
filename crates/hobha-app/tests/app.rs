@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::{env, fs};
 
-use hobha_app::{App, Connection, ConversationId, Database, Failure, Helpers, OpenProblem, Setup};
+use hobha_app::{
+    App, Connection, ConversationId, Database, Failure, Helpers, OpenProblem, Recording, Setup,
+};
 use hobha_testkit::{Notebook, with_database};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -53,6 +55,11 @@ fn app(database: Database, secrets: &Arc<Notebook>) -> App {
         },
         workspaces: "there-is-no-such-folder".into(),
         speakers: Arc::new(hobha_app::Silent),
+        recording: Recording {
+            window: Arc::default(),
+            ffmpeg: PathBuf::new(),
+            videos: "there-is-no-such-folder".into(),
+        },
     })
 }
 
