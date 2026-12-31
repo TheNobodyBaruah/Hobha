@@ -24,8 +24,10 @@ const room = vi.hoisted(() => ({
   shown: [] as unknown[][],
   played: [] as unknown[],
   did: [] as string[],
+  /** Each time the automatic camera was turned on or off. */
+  follows: [] as boolean[],
   pick: (_id: string) => {},
-  options: null as null | { onslow: () => void; calm: () => boolean; quality: string; theme: string; view: unknown },
+  options: null as null | { onslow: () => void; onsteer: () => void; calm: () => boolean; quality: string; theme: string; view: unknown },
   /** Where the user has put the camera. */
   view: null as unknown,
 }))
@@ -46,6 +48,7 @@ vi.mock('./stage/stage', () => ({
     }
     focus = (id: string) => room.did.push(`focus ${id}`)
     reset = () => room.did.push('reset')
+    follow = (on: boolean) => room.follows.push(on)
     view = () => room.view
     dispose = () => room.did.push('dispose')
   },
@@ -120,7 +123,9 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', automatic_camera: false, summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
+/** What the computer says about movement. */
+const computer = (matches: boolean) => Object.assign(new EventTarget(), { matches })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
 
 beforeEach(() => {
@@ -128,7 +133,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) // nothing has a size here
   // The first look of the stage depends on the system, but the tests may not.
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
-  Object.assign(room, { works: true, view: null, shown: [], played: [], did: [] })
+  Object.assign(room, { works: true, view: null, shown: [], played: [], did: [], follows: [] })
+  vi.stubGlobal('matchMedia', () => computer(false))
   answers = {
     'GET /api/settings': () => chosen(),
     'GET /api/providers': () => [nvidia],
@@ -941,7 +947,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   await see('Tea?')
   press('3D')
   await vi.waitFor(() => expect(room.played).toHaveLength(1))
-  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, voice: null, scene: null, runs: true })
+  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, voice: null, scene: null, runs: true, over: false })
   expect(document.querySelector('.bubble')).toBeNull()
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
@@ -949,7 +955,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
   await vi.waitFor(() =>
-    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, voice: null, scene: null, runs: true }),
+    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, voice: null, scene: null, runs: true, over: false }),
   )
   expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
   now({ status: 'paused', clock_runs: false, last_seq: 3 })
@@ -1111,7 +1117,6 @@ function choose(label: string, value: string) {
 }
 
 test('stg-07 ui-07 quality and less movement are settings, and count in the conversation that is open', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   answers['GET /api/settings'] = () => chosen({ look: '3d' })
   talking()
   await vi.waitFor(() => expect(room.shown).toHaveLength(1))
@@ -1146,8 +1151,84 @@ test('stg-10 the room is a choice for the whole app, and the camera stays where 
   expect(room.options).toMatchObject({ theme: 'horror', view: room.view })
 })
 
+const automatic = () => [...document.querySelectorAll('button')].find((one) => one.textContent!.startsWith('Automatic camera'))
+const isOn = () => automatic()!.getAttribute('aria-pressed') === 'true'
+
+test('stg-09 the automatic camera is off at first, and is one choice for the whole app', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d' })
+  talking()
+  await vi.waitFor(() => expect(room.follows).toEqual([false]))
+  expect(isOn()).toBe(false)
+  press('Automatic camera')
+  expect([isOn(), room.follows.at(-1)]).toEqual([true, true])
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d', automatic_camera: true })]))
+  press('Automatic camera')
+  expect([isOn(), room.follows.at(-1)]).toEqual([false, false])
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: '3d' })))
+})
+
+test('stg-09 it stops when the user moves the camera, and begins again only with its button', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', automatic_camera: true })
+  const { send } = talking()
+  await vi.waitFor(() => expect(room.follows).toEqual([true]))
+  room.options!.onsteer()
+  flushSync()
+  expect([isOn(), room.follows.at(-1)]).toEqual([false, false])
+  send(event(2, 'TurnStarted', { agent: 'a2' }))
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ speaker: 'a2' }))
+  press('Settings')
+  await see('Key saved')
+  press('Conversation')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect([isOn(), room.follows.at(-1)], 'also after a look at the settings').toEqual([false, false])
+  press('Automatic camera')
+  expect([isOn(), room.follows.at(-1)]).toEqual([true, true])
+  expect(saves(), 'the choice itself was on the whole time').toEqual([])
+})
+
+test('stg-09 the next conversation follows the choice again', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', automatic_camera: true })
+  talking()
+  await vi.waitFor(() => expect(room.follows).toEqual([true]))
+  room.options!.onsteer()
+  const old = session({ id: 'old', topic: 'Old tea', status: 'ended', clock_runs: false })
+  answers['GET /api/sessions?'] = () => library(old)
+  answers['GET /api/sessions/old'] = () => old
+  answers['GET /api/sessions/old/events?after=0'] = () => events()
+  press('Library')
+  await see('Old tea')
+  document.querySelector<HTMLElement>('main li button, main tbody button')!.click()
+  await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ over: true }))
+  expect([isOn(), room.follows.at(-1)]).toEqual([true, true])
+})
+
+test('stg-09 a private talk has only one agent, so there is nothing to follow', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', automatic_camera: true })
+  const aftertalk = { parent: 's0', agent: 'a1', knows: 'everything', other_model: false }
+  talking(session({ kind: 'aftertalk', aftertalk, agents: [person('b1', 'Riya', 'emberling')] }))
+  await vi.waitFor(() => expect(room.follows).toEqual([false]))
+  expect(automatic()).toBeUndefined()
+  press('Reset view')
+})
+
+test('stg-09 ui-07 with less movement it stays off and says why, and the flat view has no camera', async () => {
+  const says = computer(true)
+  vi.stubGlobal('matchMedia', () => says)
+  answers['GET /api/settings'] = () => chosen({ look: '3d', automatic_camera: true })
+  talking()
+  await vi.waitFor(() => expect(room.follows).toEqual([false]))
+  expect([isOn(), automatic()!.disabled]).toEqual([false, true])
+  expect(automatic()!.textContent).toBe('Automatic camera (off with less movement)')
+  says.matches = false // changed on the computer, while Hobha is open
+  says.dispatchEvent(new Event('change'))
+  flushSync()
+  expect([isOn(), automatic()!.disabled, room.follows.at(-1), room.options!.calm()]).toEqual([true, false, true, false])
+  press('Flat')
+  expect(automatic()).toBeUndefined()
+})
+
 test('ui-07 without a choice, the computer decides about movement', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  vi.stubGlobal('matchMedia', () => computer(true))
   answers['GET /api/settings'] = () => chosen({ look: '3d' })
   talking()
   await vi.waitFor(() => expect(room.shown).toHaveLength(1))

@@ -222,16 +222,16 @@ async fn prd_10_mistakes_in_a_request_are_not_repeated() {
 }
 
 #[tokio::test]
-async fn stg_07_stg_08_stg_10_ui_07_how_the_stage_looks_is_remembered() {
+async fn stg_07_stg_08_stg_09_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     let (api, _) = Api::new(says("Tea")).await;
-    for (look, quality, movement, room) in [
-        ("3d", "low", "less", "living_room"),
-        ("flat", "medium", "system", "sci_fi"),
-        ("3d", "high", "system", "horror"),
+    for (look, quality, movement, room, automatic) in [
+        ("3d", "low", "less", "living_room", true),
+        ("flat", "medium", "system", "sci_fi", false),
+        ("3d", "high", "system", "horror", true),
     ] {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
-            "room": room, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
+            "room": room, "automatic_camera": automatic, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
             "voice_speed": "1.2",
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
@@ -327,8 +327,8 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let mut all = json!({
         "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
-        "room": "simple", "volume": 80, "muted": false, "sound_effects": true,
-            "voice_speed": "1.2",
+        "room": "simple", "automatic_camera": false, "volume": 80, "muted": false, "sound_effects": true,
+        "voice_speed": "1.2",
     });
     let save = |choices: &Value| {
         let request = api.request(Method::PUT, "/api/settings");
@@ -357,6 +357,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
         "quality",
         "movement",
         "room",
+        "automatic_camera",
         "volume",
         "muted",
         "sound_effects",

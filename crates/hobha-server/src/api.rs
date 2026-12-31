@@ -135,6 +135,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         quality: settings.quality,
         movement: settings.movement,
         room: settings.room,
+        automatic_camera: settings.automatic_camera,
         summary_model: settings.summary_model,
         volume: settings.volume,
         muted: settings.muted,
@@ -165,6 +166,7 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     settings.quality = choices.quality;
     settings.movement = choices.movement;
     settings.room = choices.room;
+    settings.automatic_camera = choices.automatic_camera;
     settings.summary_model = choices.summary_model.and_then(|choice| {
         let model = model_name(&choice.model);
         (!model.is_empty()).then_some(ModelChoice { model, ..choice })

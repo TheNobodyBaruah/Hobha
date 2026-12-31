@@ -5,7 +5,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { AgentId } from '../generated/AgentId'
-  import type { Movement } from '../generated/Movement'
   import type { Quality } from '../generated/Quality'
   import type { RoomTheme } from '../generated/RoomTheme'
   import type { Person, Stage } from '../stage/stage'
@@ -20,12 +19,15 @@
     /** The room has to be opened again to change these two. */
     quality: Quality
     theme: RoomTheme
-    movement: Movement
+    /** Less movement (UI-07). */
+    calm: boolean
+    /** The camera goes to whoever speaks (STG-09). */
+    follows: boolean
     /** This computer cannot show it. */
     onfail: () => void
     onslow: () => void
   }
-  let { talk, focus, onfocus, quality, theme, movement, onfail, onslow }: Props = $props()
+  let { talk, focus, onfocus, quality, theme, calm, follows, onfail, onslow }: Props = $props()
 
   let canvas: HTMLCanvasElement
   let stage = $state.raw<Stage>()
@@ -36,7 +38,6 @@
   const people = $derived(JSON.stringify(agents.map(({ id, avatar }): Person => ({ id, avatar }))))
   /** Who only listens is on the stool just for the scene of their own shot (ELM-14). */
   const userSeen = $derived(takesPart || talk.scene?.shooter === 'user')
-  const calm = () => movement === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches
   const pick = (id: string) => {
     if (id !== 'user') onfocus(id)
   }
@@ -48,7 +49,15 @@
     void (async () => {
       try {
         const { Stage } = await import('../stage/stage')
-        const opened = await Stage.open(canvas, { onpick: pick, calm, quality, theme, view: talk.view, onslow: () => onslow() })
+        const opened = await Stage.open(canvas, {
+          onpick: pick,
+          onsteer: () => (talk.steered = true),
+          calm: () => calm,
+          quality,
+          theme,
+          view: talk.view,
+          onslow: () => onslow(),
+        })
         if (gone) opened.dispose()
         else stage = opened
       } catch (error) {
@@ -73,8 +82,11 @@
       voice: talk.turn?.agent === talk.spoken?.agent ? (talk.turn?.voice ?? null) : null,
       scene: talk.scene,
       runs: talk.moves,
+      over: talk.session?.status === 'ended',
     }),
   )
+  // Last, because it has to know where everyone sits and who speaks.
+  $effect(() => stage?.follow(follows))
 
   /** Lets the room keep a name above its figure. */
   const above = (id: string) => (element: HTMLElement) => stage?.name(id, element)

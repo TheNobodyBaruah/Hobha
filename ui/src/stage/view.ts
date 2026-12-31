@@ -78,6 +78,27 @@ export function wholeTable(aspect: number): View & { fov: number } {
   }
 }
 
+/** How far the automatic camera goes towards the speaker, for a view of the whole table (STG-09). */
+const TOWARDS = {
+  /** How much of the way from the middle of the table to the speaker it looks. */
+  aside: 0.35,
+  /** How far away it is, compared with the whole table. */
+  near: 0.8,
+  /** How much higher it looks, in metres. The speech bubble needs its room above the speaker. */
+  up: 0.35,
+  /** In radians, for a seat at the end of the table. It goes to the other side, where more of the face can be seen. */
+  turn: 0.25,
+}
+const END = 4.2
+
+/** A little nearer than the whole table, and turned to one figure (STG-09). It stays on the same side of the table. */
+export function nearerTo({ x, z }: Place, whole: View): View {
+  const target = whole.target.clone().add(new Vector3(x * TOWARDS.aside, TOWARDS.up, z * TOWARDS.aside))
+  const way = whole.camera.clone().sub(whole.target).multiplyScalar(TOWARDS.near)
+  way.applyAxisAngle(new Vector3(0, 1, 0), (-TOWARDS.turn * x) / END)
+  return { camera: target.clone().add(way), target }
+}
+
 /** Looks at one figure, from the side of the table. */
 export function closeUp({ x, z }: Place): View {
   const target = new Vector3(x, 1.15, z)

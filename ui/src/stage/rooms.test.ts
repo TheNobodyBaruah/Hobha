@@ -6,7 +6,7 @@ import { Furniture, inTheWay } from './furniture'
 import { loadSketch, sketch } from './pictures'
 import { seats, USER_PLACE } from './seats'
 import { SIMPLE, THEMES } from './theme'
-import { closeUp, isInside, MARGIN, ROOM, wholeTable } from './view'
+import { closeUp, isInside, MARGIN, nearerTo, ROOM, wholeTable } from './view'
 
 const NAMES = Object.keys(THEMES) as RoomTheme[]
 const FURNISHED = NAMES.filter((name) => name !== 'simple')
@@ -73,9 +73,11 @@ test('stg-10 a thing is hidden when the camera is in it, or when it stands befor
   expect(inTheWay(box, new Vector3(8, 9, 0)), 'high above it').toBe(false)
 })
 
-test('stg-10 the first view and the close-ups show all the furniture, in a wide and in a narrow window', () => {
+test('stg-09 stg-10 the first view, the automatic camera and the close-ups show all the furniture, in a wide and in a narrow window', () => {
   const places = [USER_PLACE, ...seats(10)]
-  const views = [...[0.5, 0.8, 1.1, 1.8, 3].map(wholeTable), ...places.map(closeUp)]
+  const whole = [0.5, 0.8, 1.1, 1.8, 3].map(wholeTable)
+  const follows = whole.flatMap((view) => places.map((place) => nearerTo(place, view)))
+  const views = [...whole, ...follows, ...places.map(closeUp)]
   for (const name of FURNISHED) {
     for (const { camera } of views) {
       rooms[name].makeWay(camera)

@@ -2,6 +2,35 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31: The automatic camera (M8.5, STG-09, UI-07)
+
+**What the owner agreed to**
+
+- **Off at first, and one choice for the whole app,** with a button beside "Reset view" and no second switch in Settings.
+- **Whatever the user does with the camera stops it:** dragging, zooming, the keys, a double-click and "Reset view". A simple click on a figure does not.
+- **It never begins again by itself,** only with its button. The next conversation follows the saved choice again.
+- **A little nearer, and turned slightly to the speaker.** No close-ups: at double size often only two or three agents are left in the picture.
+- **Not everyone stays in the picture.** The whole table already fills most windows, so every step nearer leaves somebody out. Of ten agents, usually
+  one to three are outside, and at most four. With fewer agents, more than half are always seen.
+- **It never goes around the table.** So those in the front row are still seen from behind, as before. Showing their faces would need a long way at each change.
+- **It follows whoever has the speech bubble,** so that camera, light and bubble always agree. In a pause, while somebody thinks or uses a tool, and while
+  the user writes, it stays where it is.
+- **Before a shot is fired it shows the whole table,** and also at the end of a conversation.
+- **With less movement it is off,** and the button is grey and says why. In the flat view and in private talks there is no button.
+
+**How it works**
+
+- **`follow.ts` decides what to show and when,** and `nearerTo` in `view.ts` where the camera is for that. Both only calculate. The stage asks for every
+  picture that it draws.
+- **One move takes 1.6 seconds, and at least 4 seconds lie between two of them.** So short answers and a replay at 8x cannot throw it around. A shot
+  does not wait for that: its move takes at most 1 second, because the shot is fired after 1.2.
+- **When the room opens, it is with the speaker at once,** and the first speaker after that does not have to wait.
+- **It looks 0.35 m higher than the first view.** Otherwise a long bubble had less room above its speaker than with the whole table, and jumped onto the neighbours.
+- **A hand that shakes by up to 5 pixels during a click does not count as dragging.** The stage used the same number already to tell a click from a drag.
+- **The choice is saved with the others (`automatic_camera`),** so there is no migration. That the user moved the camera is not saved: it belongs to the
+  conversation in the window.
+- **The stage has tests of its own now** (`stage.test.ts`), with a pretended graphics card and the real mouse controls.
+
 ## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
 
 **The owner agreed** to these seven points: tokens are hidden while recording, as the cost is, also from the user. "Change…" shows both, and

@@ -460,6 +460,8 @@ pub struct AppChoices {
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,
+    /// Does the camera of the 3D room go to whoever speaks (STG-09)?
+    pub automatic_camera: bool,
     /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
     pub summary_model: Option<ModelChoice>,
     /// How loud Hobha is, from 0 to 100 (VOI-06).

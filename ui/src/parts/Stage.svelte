@@ -1,6 +1,7 @@
 <!-- The right side of the main screen: the 3D room, or the flat picture of the same table. -->
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { Choices } from '../choices.svelte'
   import type { AgentId } from '../generated/AgentId'
   import type { Quality } from '../generated/Quality'
@@ -25,12 +26,22 @@
   const look = $derived(choices.look)
   const quality = $derived(choices.now.quality)
   const lower = $derived(LOWER[quality])
+  const computer = new MediaQuery('(prefers-reduced-motion: reduce)')
+  const calm = $derived(choices.now.movement === 'less' || computer.current)
+  /** The camera goes to whoever speaks (STG-09). A private talk has only one agent, and stays as it is. */
+  const follows = $derived(choices.now.automatic_camera && !talk.steered && !talk.partner && !calm)
 
   onMount(() => choices.arrived())
 
   function show(next: typeof look) {
     slow = false
     choices.show(next)
+  }
+  /** If the user has moved the camera here, the choice is still on, and the button only begins again. */
+  function follow() {
+    const automatic_camera = !follows
+    talk.steered = false
+    if (choices.now.automatic_camera !== automatic_camera) void choices.choose({ automatic_camera })
   }
   function draw(quality: Quality) {
     slow = false
@@ -72,7 +83,8 @@
           {onfocus}
           {quality}
           theme={choices.now.room}
-          movement={choices.now.movement}
+          {calm}
+          {follows}
           onfail={() => (choices.broken = true)}
           onslow={() => (slow = true)}
         />
@@ -95,7 +107,19 @@
         <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
         <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
       </div>
-      {#if look === '3d'}<button onclick={() => room?.reset()}>Reset view</button>{/if}
+      {#if look === '3d'}
+        <button onclick={() => room?.reset()}>Reset view</button>
+        {#if !talk.partner}
+          <button
+            aria-pressed={follows}
+            disabled={calm}
+            title={calm
+              ? 'Less movement is on, in Hobha or on your computer'
+              : 'The camera goes a little nearer to whoever speaks. It stops when you move it yourself.'}
+            onclick={follow}>Automatic camera{calm ? ' (off with less movement)' : ''}</button
+          >
+        {/if}
+      {/if}
       <FireButton {talk} />
     </div>
   </div>

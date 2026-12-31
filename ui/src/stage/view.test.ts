@@ -1,7 +1,7 @@
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
 import { expect, test } from 'vitest'
 import { seats, USER_PLACE } from './seats'
-import { closeUp, isInside, keepInside, TURN, turned, wholeTable } from './view'
+import { closeUp, isInside, keepInside, nearerTo, TURN, turned, wholeTable } from './view'
 
 test('stg-02 the camera cannot go through the floor or the walls, wherever it is pushed', () => {
   const steps = [-100, -14, -5, 0, 5, 14, 100]
@@ -63,6 +63,56 @@ test('stg-02 a close-up looks at the face of a figure, from inside the room', ()
     const towards = new Vector3(-place.x, 0, -place.z)
     expect(camera.clone().sub(target).dot(towards)).toBeGreaterThan(0)
     expect(camera.distanceTo(target)).toBeLessThan(5)
+  }
+})
+
+/** Where a point of the room is in the picture: from -1 to 1 in both directions, if it is in it. */
+function inPicture({ camera, target, fov }: ReturnType<typeof wholeTable>, aspect: number, at: Vector3) {
+  const eye = new PerspectiveCamera(fov, aspect, 0.1, 60)
+  eye.position.copy(camera)
+  eye.lookAt(target)
+  eye.updateMatrixWorld()
+  return at.clone().project(eye)
+}
+
+test('stg-09 the automatic camera shows the speaker larger, with room for the bubble, and most of the others', () => {
+  for (const aspect of [0.5, 0.8, 1.1, 1.32, 1.62, 1.9, 3]) {
+    const whole = wholeTable(aspect)
+    const named = ({ x, z }: { x: number; z: number }) => new Vector3(x, 2.1, z)
+    const highest = Math.max(...seats(10).map((place) => inPicture(whole, aspect, named(place)).y))
+    for (let count = 1; count <= 10; count++) {
+      const places = seats(count)
+      for (const [i, place] of places.entries()) {
+        const where = `${aspect}, ${i + 1} of ${count}`
+        const view = { ...nearerTo(place, whole), fov: whole.fov }
+        expect(isInside(view.camera), where).toBe(true)
+        expect(keepInside(view).target.distanceTo(view.target), where).toBeCloseTo(0)
+        const height = (seen: typeof whole) =>
+          inPicture(seen, aspect, new Vector3(place.x, 1.9, place.z)).y - inPicture(seen, aspect, new Vector3(place.x, 0.6, place.z)).y
+        expect(height(view) / height(whole), where).toBeGreaterThan(1.1)
+        expect(height(view) / height(whole), where).toBeLessThan(1.4)
+        const name = inPicture(view, aspect, named(place))
+        expect(Math.abs(name.x), where).toBeLessThan(0.85)
+        expect(name.y, `${where}: the bubble has as much room as before`).toBeLessThan(highest + 0.01)
+        expect(name.y, where).toBeGreaterThan(-0.7)
+        const seen = places.filter(({ x, z }) => {
+          const [high, low] = [1.9, 1].map((y) => inPicture(view, aspect, new Vector3(x, y, z)))
+          return Math.abs(high!.x) < 1 && Math.abs(high!.y) < 1 && Math.abs(low!.y) < 1
+        })
+        expect(seen.length, where).toBeGreaterThan(count / 2)
+        if (count === 10) expect(seen.length, where).toBeGreaterThanOrEqual(6)
+      }
+    }
+  }
+})
+
+test('stg-09 from one speaker to another the camera goes only a short way, and stays on its side of the table', () => {
+  for (const aspect of [1.1, 1.62, 3]) {
+    const views = seats(10).map((place) => nearerTo(place, wholeTable(aspect)))
+    for (const one of views) {
+      expect(one.camera.z).toBeGreaterThan(4)
+      for (const other of views) expect(one.camera.distanceTo(other.camera)).toBeLessThan(2.2)
+    }
   }
 })
 
