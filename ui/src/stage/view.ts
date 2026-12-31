@@ -148,6 +148,11 @@ export function between(from: View, to: View, part: number): View {
   return { camera: new Vector3().setFromSpherical(way).add(target), target }
 }
 
+/** The same in a straight line. For a close-up: on an arc from one of them to the next, the camera would go through somebody. */
+export function straight(from: View, to: View, part: number): View {
+  return { camera: from.camera.clone().lerp(to.camera, part), target: from.target.clone().lerp(to.target, part) }
+}
+
 /** How far the camera turns between two views, in radians. */
 export const turnBetween = (from: View, to: View): number => Math.abs(shorter(sideOf(to) - sideOf(from)))
 

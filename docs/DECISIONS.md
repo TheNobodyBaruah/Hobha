@@ -29,8 +29,8 @@ Newest first. Each entry says what was decided and why.
   short answers and a replay at 8x cannot throw it around. A shot does not wait for that: its move takes at most 1 second, because the shot is fired after 1.2.
 - **It turns only until it is within 23 degrees of the line on which the speaker looks at the middle of the table.** It sees the face at most 20 degrees
   from the side there, and turns less when two agents take turns.
-- **It moves on an arc, the shorter way around, and never across the table.** "Reset view" and a double-click do the same, and take a little longer from
-  the other side.
+- **It moves on an arc, the shorter way around, and never across the table.** "Reset view" does the same, and takes a little longer from the other side.
+  A double-click still goes in a straight line, as before: on an arc from one close-up to another, the camera would go through a third figure.
 - **For a shot and at the end it only goes back, on the side where it is.** A turn of half the table in less than a second would be a whirl. From the ends
   of the table it goes farther back than from the long sides, so that nobody is cut off.
 - **When the room opens, it is with the speaker at once,** and the first speaker after that does not have to wait.
@@ -47,7 +47,7 @@ Newest first. Each entry says what was decided and why.
 - **In the recorded video (75 seconds, 1080p, 30 pictures a second) 8 of 432 pictures were repeated while the camera moved,** about one in each move.
 - **Turning the wheel stopped the camera there too,** and it stayed where it was. The owner tried it in the app and found it calm.
 
-**What was not tried:** the Mac, a weaker computer, and the end of a conversation in a recorded video.
+**What was not tried:** eleven figures (there were ten), a stage of 1080p, the Mac, a weaker computer, and the end of a conversation in a recorded video.
 
 ## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
 

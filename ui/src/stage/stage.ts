@@ -34,7 +34,7 @@ import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Sho
 import { seats, USER_PLACE, type Place } from './seats'
 import { Shooting } from './shooting'
 import { type Theme, THEMES } from './theme'
-import { between, closeUp, facing, type Kept, keepInside, nearerTo, type Shown, sideOf, TURN, turnBetween, turned, wholeTable, type View } from './view'
+import { between, closeUp, facing, type Kept, keepInside, nearerTo, type Shown, sideOf, straight, TURN, turnBetween, turned, wholeTable, type View } from './view'
 
 export interface Person {
   id: string
@@ -120,7 +120,7 @@ export class Stage {
   private readonly pace = new Pace()
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
   private frame = 0
-  private glide: { from: View; to: View; ms: number; start: number | null } | null = null
+  private glide: { from: View; to: View; ms: number; way: typeof between; start: number | null } | null = null
   /** Where the camera was put last. */
   private placed: View = { camera: new Vector3(), target: new Vector3() }
   /** The automatic camera, while it is on. */
@@ -239,7 +239,7 @@ export class Stage {
     const one = this.seated.get(id)
     if (!one) return
     this.steer()
-    this.goTo(closeUp(one.place))
+    this.goTo(closeUp(one.place), GLIDE_MS, straight)
   }
 
   reset(): void {
@@ -331,13 +331,13 @@ export class Stage {
     return { camera: this.camera.position.clone(), target: this.controls.target.clone() }
   }
 
-  private goTo(to: View, ms = GLIDE_MS): void {
+  private goTo(to: View, ms: number, way = between): void {
     if (ms === 0 || this.options.calm()) {
       this.glide = null
       this.put(to)
       return
     }
-    this.glide = { from: this.here(), to, ms, start: null }
+    this.glide = { from: this.here(), to, ms, way, start: null }
     this.draw()
   }
 
@@ -447,12 +447,12 @@ export class Stage {
   }
 
   private step(now: number): void {
-    const { from, to, ms } = this.glide!
+    const { from, to, ms, way } = this.glide!
     const start = (this.glide!.start ??= now)
     const part = Math.min(1, (now - start) / ms)
     const soft = part * part * (3 - 2 * part) // begins and ends slowly
     if (part === 1) this.glide = null
-    this.put(between(from, to, soft))
+    this.put(way(from, to, soft))
   }
 
   private placeNames(): void {

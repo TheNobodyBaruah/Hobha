@@ -340,6 +340,22 @@ test('stg-09 after every move the camera stands still for a while, however fast 
   expect(stops).toBeGreaterThan(4)
 })
 
+test('stg-02 from one close-up to another the camera goes straight, and not through somebody', async () => {
+  await open()
+  stage.focus('b')
+  pass(700)
+  const start = at()
+  stage.focus('d')
+  const way: Vector3[] = []
+  for (let i = 0; i < 14; i++) {
+    pass(50)
+    way.push(at())
+  }
+  const length = start.distanceTo(at())
+  expect(length).toBeGreaterThan(0.4)
+  for (const point of way) expect(point.distanceTo(start) + point.distanceTo(way.at(-1)!)).toBeCloseTo(length)
+})
+
 test('stg-02 without the automatic camera nothing moves by itself', async () => {
   await open()
   stage.follow(false)

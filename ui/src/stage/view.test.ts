@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { expect, test } from 'vitest'
 import { seats, USER_PLACE } from './seats'
-import { between, closeUp, facing, isInside, keepInside, nearerTo, type Shown, sideOf, TURN, turnBetween, turned, type View, wholeTable } from './view'
+import { between, closeUp, facing, isInside, keepInside, nearerTo, type Shown, sideOf, straight, TURN, turnBetween, turned, type View, wholeTable } from './view'
 
 test('stg-02 the camera cannot go through the floor or the walls, wherever it is pushed', () => {
   const steps = [-100, -14, -5, 0, 5, 14, 100]
@@ -176,6 +176,30 @@ test('stg-09 on its way the camera goes around the table, and never across it', 
         expect(before.camera.distanceTo(other.camera)).toBeCloseTo(0)
         expect(before.target.distanceTo(other.target)).toBeCloseTo(0)
       }
+    }
+  }
+})
+
+test('stg-02 stg-09 no way to a close-up or back brings the camera through a figure', () => {
+  const places = [USER_PLACE, ...seats(10)]
+  const free = (from: View, to: View, way: typeof between, where: string) => {
+    for (let part = 0; part <= 1; part += 0.02) {
+      const { x, y, z } = way(from, to, part).camera
+      const nearest = Math.min(...places.map((place) => Math.max(Math.hypot(x - place.x, z - place.z) - 0.6, y - 2)))
+      expect(nearest, where).toBeGreaterThan(0.2)
+    }
+  }
+  for (const aspect of [0.8, 1.62]) {
+    for (const [i, place] of places.entries()) {
+      const close = closeUp(place)
+      for (const [j, other] of places.entries()) {
+        const follows = nearerTo(other, aspect, facing(other, 0))
+        free(close, closeUp(other), straight, `from ${i} to ${j}`)
+        free(follows, close, straight, `from the automatic camera at ${j} to ${i}`)
+        free(close, follows, between, `from ${i} to the automatic camera at ${j}`)
+      }
+      free(wholeTable(aspect), close, straight, `to ${i}`)
+      free(close, wholeTable(aspect), between, `back from ${i}`)
     }
   }
 })
