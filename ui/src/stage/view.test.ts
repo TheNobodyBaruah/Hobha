@@ -1,7 +1,7 @@
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
 import { expect, test } from 'vitest'
 import { seats, USER_PLACE } from './seats'
-import { closeUp, isInside, keepInside, TURN, turned, wholeTable } from './view'
+import { between, closeUp, facing, isInside, keepInside, nearerTo, type Shown, sideOf, straight, TURN, turnBetween, turned, type View, wholeTable } from './view'
 
 test('stg-02 the camera cannot go through the floor or the walls, wherever it is pushed', () => {
   const steps = [-100, -14, -5, 0, 5, 14, 100]
@@ -63,6 +63,144 @@ test('stg-02 a close-up looks at the face of a figure, from inside the room', ()
     const towards = new Vector3(-place.x, 0, -place.z)
     expect(camera.clone().sub(target).dot(towards)).toBeGreaterThan(0)
     expect(camera.distanceTo(target)).toBeLessThan(5)
+  }
+})
+
+/** Where a point of the room is in the picture: from -1 to 1 in both directions, if it is in it. */
+function inPicture({ camera, target, fov }: Shown, aspect: number, at: Vector3) {
+  const eye = new PerspectiveCamera(fov, aspect, 0.1, 60)
+  eye.position.copy(camera)
+  eye.lookAt(target)
+  eye.updateMatrixWorld()
+  return at.clone().project(eye)
+}
+const ASPECTS = [0.5, 0.8, 1.1, 1.32, 1.62, 1.9, 3]
+const degrees = (radians: number) => (Math.atan2(Math.sin(radians), Math.cos(radians)) * 180) / Math.PI
+/** Every speaker at every size of the table, with the camera coming from every side. */
+function* speakers(aspect: number) {
+  for (let count = 1; count <= 10; count++) {
+    const places = seats(count)
+    for (const [i, place] of places.entries()) {
+      for (const from of [-3, -2, -1, 0, 1, 2, 3]) {
+        yield { places, place, view: nearerTo(place, aspect, facing(place, from)), where: `${aspect}, ${i + 1} of ${count}, from ${from}` }
+      }
+    }
+  }
+}
+
+test('stg-09 whoever speaks is seen from the front, and nobody stands before them', () => {
+  for (const aspect of ASPECTS) {
+    for (const { places, place, view, where } of speakers(aspect)) {
+      const looks = Math.atan2(-place.x, -place.z) // at the middle of the table
+      const seenFrom = Math.atan2(view.camera.x - place.x, view.camera.z - place.z)
+      expect(Math.abs(degrees(seenFrom - looks)), where).toBeLessThan(21)
+      const [eye, chin] = [view.camera, new Vector3(place.x, 1.2, place.z)]
+      const line = chin.clone().sub(eye)
+      for (const other of [USER_PLACE, ...places]) {
+        if (other.x === place.x && other.z === place.z) continue
+        const part = ((other.x - eye.x) * line.x + (other.z - eye.z) * line.z) / (line.x ** 2 + line.z ** 2)
+        if (part <= 0 || part >= 1) continue
+        const nearest = eye.clone().addScaledVector(line, part)
+        if (Math.hypot(nearest.x - other.x, nearest.z - other.z) < 0.75) expect(nearest.y, where).toBeGreaterThan(2.3)
+      }
+    }
+  }
+})
+
+test('stg-09 the automatic camera shows the speaker larger, with room for the bubble, and many of the others', () => {
+  for (const aspect of ASPECTS) {
+    const whole = wholeTable(aspect)
+    const height = (seen: Shown, { x, z }: { x: number; z: number }) =>
+      inPicture(seen, aspect, new Vector3(x, 1.9, z)).y - inPicture(seen, aspect, new Vector3(x, 0.6, z)).y
+    const usual = height(whole, { x: 0, z: -2.4 }) // somebody at the back, in the first view
+    for (const { places, place, view, where } of speakers(aspect)) {
+      expect(isInside(view.camera), where).toBe(true)
+      expect(keepInside(view).target.distanceTo(view.target), where).toBeCloseTo(0)
+      expect(height(view, place) / usual, where).toBeGreaterThan(1.1)
+      expect(height(view, place) / usual, where).toBeLessThan(1.3)
+      const name = inPicture(view, aspect, new Vector3(place.x, 2.1, place.z))
+      expect(Math.abs(name.x), where).toBeLessThan(0.25)
+      expect(name.y, `${where}: room for the bubble`).toBeLessThan(0.5)
+      expect(name.y, where).toBeGreaterThan(0)
+      const seen = places.filter(({ x, z }) => {
+        const [high, low] = [1.9, 1].map((y) => inPicture(view, aspect, new Vector3(x, y, z)))
+        return Math.abs(high!.x) < 1 && Math.abs(high!.y) < 1 && Math.abs(low!.y) < 1
+      })
+      expect(seen.length / places.length, where).toBeGreaterThan(0.4)
+      if (places.length === 10) expect(seen.length, where).toBeGreaterThanOrEqual(5)
+    }
+  }
+})
+
+test('stg-09 elm-07 the whole table fits into the picture from every side, and into the room', () => {
+  for (const aspect of ASPECTS) {
+    for (let side = -3.1; side < 3.2; side += 0.1) {
+      const view = wholeTable(aspect, side)
+      expect(isInside(view.camera), `${aspect} ${side}`).toBe(true)
+      expect(degrees(sideOf(view) - side)).toBeCloseTo(0)
+      for (const { x, z } of [USER_PLACE, ...seats(10)]) {
+        for (const y of [0, 1.9]) {
+          const at = inPicture(view, aspect, new Vector3(x, y, z))
+          expect(Math.max(Math.abs(at.x), Math.abs(at.y)), `${aspect} ${side}`).toBeLessThan(1)
+        }
+      }
+    }
+  }
+})
+
+test('stg-09 the camera turns only as far as it has to, and the shorter way', () => {
+  const [first, second] = seats(10)
+  const there = facing(first!, 0)
+  expect(facing(first!, there), 'it is there already').toBeCloseTo(there)
+  expect(Math.abs(degrees(facing(second!, there) - there)), 'to a neighbour').toBeLessThan(55)
+  for (const place of seats(10)) {
+    for (let side = -3; side < 3.2; side += 0.5) expect(Math.abs(facing(place, side) - side)).toBeLessThan(Math.PI - 0.39)
+  }
+})
+
+test('stg-09 on its way the camera goes around the table, and never across it', () => {
+  for (const aspect of [0.8, 1.62, 3]) {
+    const views = seats(10).map((place) => nearerTo(place, aspect, facing(place, 0)))
+    for (const one of views) {
+      for (const other of views) {
+        const turn = turnBetween(one, other)
+        let before: View = one
+        for (let part = 0; part <= 1.001; part += 0.1) {
+          const now = between(one, other, Math.min(1, part))
+          expect(isInside(now.camera)).toBe(true)
+          expect(Math.hypot(now.camera.x, now.camera.z), 'outside of the seats').toBeGreaterThan(4.3)
+          expect(now.camera.y).toBeGreaterThan(3.5)
+          expect(turnBetween(before, now), 'in even steps, also behind the table').toBeLessThan(turn / 10 + 0.01)
+          before = now
+        }
+        expect(before.camera.distanceTo(other.camera)).toBeCloseTo(0)
+        expect(before.target.distanceTo(other.target)).toBeCloseTo(0)
+      }
+    }
+  }
+})
+
+test('stg-02 stg-09 no way to a close-up or back brings the camera through a figure', () => {
+  const places = [USER_PLACE, ...seats(10)]
+  const free = (from: View, to: View, way: typeof between, where: string) => {
+    for (let part = 0; part <= 1; part += 0.02) {
+      const { x, y, z } = way(from, to, part).camera
+      const nearest = Math.min(...places.map((place) => Math.max(Math.hypot(x - place.x, z - place.z) - 0.6, y - 2)))
+      expect(nearest, where).toBeGreaterThan(0.2)
+    }
+  }
+  for (const aspect of [0.8, 1.62]) {
+    for (const [i, place] of places.entries()) {
+      const close = closeUp(place)
+      for (const [j, other] of places.entries()) {
+        const follows = nearerTo(other, aspect, facing(other, 0))
+        free(close, closeUp(other), straight, `from ${i} to ${j}`)
+        free(follows, close, straight, `from the automatic camera at ${j} to ${i}`)
+        free(close, follows, between, `from ${i} to the automatic camera at ${j}`)
+      }
+      free(wholeTable(aspect), close, straight, `to ${i}`)
+      free(close, wholeTable(aspect), between, `back from ${i}`)
+    }
   }
 })
 

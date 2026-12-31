@@ -149,6 +149,8 @@ export class Talk {
   replay = $state.raw<Replay | null>(null)
   /** Where the user left the camera of the 3D room, or nothing if it shows the whole table. */
   view: Kept | null = null
+  /** The user has moved the camera here, so the automatic one leaves it alone until its button is pressed (STG-09). */
+  steered = $state(false)
   /** The number of the message to begin reading at, until that has been done. */
   startAt: number | null
 

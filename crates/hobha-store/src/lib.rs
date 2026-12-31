@@ -147,6 +147,8 @@ pub struct AppSettings {
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,
+    /// Does the camera of the 3D room go to whoever speaks (STG-09)?
+    pub automatic_camera: bool,
     /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
     pub summary_model: Option<ModelChoice>,
     /// Without one, agents cannot search the web (TOOL-10).
@@ -233,6 +235,7 @@ impl Default for AppSettings {
             quality: Quality::default(),
             movement: Movement::default(),
             room: RoomTheme::default(),
+            automatic_camera: false,
             summary_model: None,
             web_search: None,
             volume: 80,

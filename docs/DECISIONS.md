@@ -2,6 +2,53 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31: The automatic camera (M8.5, STG-09, UI-07)
+
+**What the owner agreed to**
+
+- **Off at first, and one choice for the whole app,** with a button beside "Reset view" and no second switch in Settings.
+- **Whatever the user does with the camera stops it:** dragging, zooming, the keys, a double-click and "Reset view". A simple click on a figure does not.
+- **It never begins again by itself,** only with its button. The next conversation follows the saved choice again.
+- **A little nearer.** No close-ups: at double size often only two or three agents are left in the picture. The owner saw films of two strengths and
+  chose the nearer one ("gentle").
+- **It goes around the table, so that the speaker is seen from the front.** First it stayed on one side, and those in the front row were seen from behind.
+  After the films the owner asked for the face of whoever speaks. Agents mostly speak in the order of their seats, so it usually goes from one neighbour
+  to the next. With two or three agents, and when the user asks somebody, it has a longer way.
+- **Not everyone stays in the picture.** The whole table already fills most windows, so every step nearer leaves somebody out. Of ten agents at least
+  five are seen, and with fewer agents more than 40 of 100.
+- **It follows whoever has the speech bubble,** so that camera, light and bubble always agree. In a pause and while the user writes, it stays where it is.
+  If the next agent thinks for long, the bubble with "..." goes to it 4 seconds after the last words, and the camera goes along.
+- **Before a shot is fired it shows the whole table,** and also at the end of a conversation.
+- **With less movement it is off,** and the button is grey and says why. In the flat view and in private talks there is no button.
+
+**How it works**
+
+- **`follow.ts` decides what to show and when,** and `nearerTo` in `view.ts` where the camera is for that. Both only calculate. The stage asks for every
+  picture that it draws.
+- **One move takes 1.6 to 4 seconds, about a second for each 40 degrees, and then it rests for at least 2.4 seconds.** So a long way is not a whirl, and
+  short answers and a replay at 8x cannot throw it around. A shot does not wait for that: its move takes at most 1 second, because the shot is fired after 1.2.
+- **It turns only until it is within 23 degrees of the line on which the speaker looks at the middle of the table.** It sees the face at most 20 degrees
+  from the side there, and turns less when two agents take turns.
+- **It moves on an arc, the shorter way around, and never across the table.** "Reset view" does the same, and takes a little longer from the other side.
+  A double-click still goes in a straight line, as before: on an arc from one close-up to another, the camera would go through a third figure.
+- **For a shot and at the end it only goes back, on the side where it is.** A turn of half the table in less than a second would be a whirl. From the ends
+  of the table it goes farther back than from the long sides, so that nobody is cut off.
+- **When the room opens, it is with the speaker at once,** and the first speaker after that does not have to wait.
+- **It looks 0.5 m higher than the first view.** Otherwise a long bubble had too little room above its speaker, and jumped onto the neighbours.
+- **A hand that shakes by up to 5 pixels during a click does not count as dragging.** The stage used the same number already to tell a click from a drag.
+- **The choice is saved with the others (`automatic_camera`),** so there is no migration. That the user moved the camera is not saved: it belongs to the
+  conversation in the window.
+- **The stage has tests of its own now** (`stage.test.ts`), with a pretended graphics card and the real mouse controls.
+
+**What was measured on the owner's Windows PC, on 2026-12-31**
+
+- **In the real window, with ten agents at the quality "High" and voices, it draws 60 pictures a second** (STG-07), standing still and moving, with and
+  without recording. The slowest picture took 33 ms. The window had 1600 x 1000 pixels, so the stage was smaller than 1080p.
+- **In the recorded video (75 seconds, 1080p, 30 pictures a second) 8 of 432 pictures were repeated while the camera moved,** about one in each move.
+- **Turning the wheel stopped the camera there too,** and it stayed where it was. The owner tried it in the app and found it calm.
+
+**What was not tried:** eleven figures (there were ten), a stage of 1080p, the Mac, a weaker computer, and the end of a conversation in a recorded video.
+
 ## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
 
 **The owner agreed** to these seven points: tokens are hidden while recording, as the cost is, also from the user. "Change…" shows both, and

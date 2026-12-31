@@ -20,6 +20,7 @@ import type { Quality } from '../generated/Quality'
 import type { RoomTheme } from '../generated/RoomTheme'
 import type { Who } from './cast'
 import { Creature } from './creature'
+import { Follow, type Move, moveTime } from './follow'
 import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
@@ -33,7 +34,7 @@ import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Sho
 import { seats, USER_PLACE, type Place } from './seats'
 import { Shooting } from './shooting'
 import { type Theme, THEMES } from './theme'
-import { closeUp, type Kept, keepInside, TURN, turned, wholeTable, type View } from './view'
+import { between, closeUp, facing, type Kept, keepInside, nearerTo, type Shown, sideOf, straight, TURN, turnBetween, turned, wholeTable, type View } from './view'
 
 export interface Person {
   id: string
@@ -54,11 +55,15 @@ export interface Scenery {
   scene: Shot | null
   /** The conversation goes on. If not, everyone sits still, and nothing has to be drawn. */
   runs: boolean
+  /** It has ended, and is not just standing still. */
+  over: boolean
 }
 
 export interface Options {
   /** Someone was clicked. */
   onpick: (id: string) => void
+  /** The user has moved the camera, so it does not follow the speaker any more (STG-09). */
+  onsteer: () => void
   /** For people who want less movement (UI-07). */
   calm: () => boolean
   /** Stays the same as long as the room is open (STG-07). */
@@ -72,6 +77,8 @@ export interface Options {
 }
 
 const GLIDE_MS = 600
+/** A click with an unsteady hand moves the mouse this far, in pixels, and is still a click. */
+const UNSTEADY = 5
 /** How long the last movements need to come to rest. */
 const SETTLE_MS = 1500
 /** The mouth goes on for this long after the last words. */
@@ -97,7 +104,7 @@ export class Stage {
   /** The soft light on whoever speaks. */
   private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
   private bubble: HTMLElement | null = null
-  private scenery: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, runs: false }
+  private scenery: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, runs: false, over: false }
   /** The user only listens, and is here just for the scene of their own shot (ELM-14). */
   private visits = false
   /** What flies in the scene that is shown now, and who is in it. */
@@ -113,10 +120,16 @@ export class Stage {
   private readonly pace = new Pace()
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
   private frame = 0
-  private glide: { from: View; to: View; start: number | null } | null = null
+  private glide: { from: View; to: View; ms: number; way: typeof between; start: number | null } | null = null
+  /** Where the camera was put last. */
+  private placed: View = { camera: new Vector3(), target: new Vector3() }
+  /** The automatic camera, while it is on. */
+  private follows: Follow | null = null
+  /** From which side of the table the automatic camera looks, or will look when it is there. */
+  private side = 0
   /** Nobody has moved the camera, so it goes on showing the whole table when the window changes. */
   private untouched = true
-  private pressed: { x: number; y: number } | null = null
+  private pressed: { x: number; y: number; held: boolean; far: boolean } | null = null
 
   /** Reads the files first, so that nothing changes its shape while the user looks. Fails if this computer cannot
    * show 3D. */
@@ -151,6 +164,10 @@ export class Stage {
     this.controls.addEventListener('change', this.moved)
 
     canvas.addEventListener('pointerdown', this.down)
+    canvas.addEventListener('pointermove', this.drag)
+    canvas.addEventListener('pointerup', this.up)
+    canvas.addEventListener('pointercancel', this.up)
+    canvas.addEventListener('wheel', this.steer, { passive: true })
     canvas.addEventListener('click', this.click)
     canvas.addEventListener('dblclick', this.doubleClick)
     canvas.addEventListener('keydown', this.key)
@@ -164,9 +181,9 @@ export class Stage {
     }
   }
 
-  /** Where the user has put the camera, or nothing if it still shows the whole table. */
+  /** Where the user has put the camera, or nothing if it shows the whole table or follows the speaker. */
   view(): Kept | null {
-    if (this.untouched) return null
+    if (this.untouched || this.follows) return null
     const { camera, target } = this.glide?.to ?? { camera: this.camera.position, target: this.controls.target }
     return { camera: camera.toArray(), target: target.toArray() }
   }
@@ -207,16 +224,30 @@ export class Stage {
     return () => this.names.delete(id)
   }
 
+  /** Turns the automatic camera on or off (STG-09). Off, the camera stays where it is. */
+  follow(on: boolean): void {
+    if (on === (this.follows !== null)) return
+    this.glide = null
+    this.untouched = false
+    this.follows = on ? new Follow() : null
+    if (!this.follows) return
+    // Before the first picture there is nothing to glide away from.
+    this.lead(this.follows.begin(this.scenery, this.before === 0), performance.now())
+  }
+
   focus(id: string): void {
     const one = this.seated.get(id)
     if (!one) return
-    this.untouched = false
-    this.goTo(closeUp(one.place))
+    this.steer()
+    this.goTo(closeUp(one.place), GLIDE_MS, straight)
   }
 
   reset(): void {
+    this.steer()
     this.untouched = true
-    this.goTo(this.whole())
+    const whole = this.whole()
+    // From the other side of the table, the usual time would be a whirl.
+    this.goTo(whole, GLIDE_MS * Math.max(1, turnBetween(this.here(), whole)))
   }
 
   dispose(): void {
@@ -224,6 +255,10 @@ export class Stage {
     this.resized.disconnect()
     this.controls.dispose()
     this.canvas.removeEventListener('pointerdown', this.down)
+    this.canvas.removeEventListener('pointermove', this.drag)
+    this.canvas.removeEventListener('pointerup', this.up)
+    this.canvas.removeEventListener('pointercancel', this.up)
+    this.canvas.removeEventListener('wheel', this.steer)
     this.canvas.removeEventListener('click', this.click)
     this.canvas.removeEventListener('dblclick', this.doubleClick)
     this.canvas.removeEventListener('keydown', this.key)
@@ -257,29 +292,52 @@ export class Stage {
     this.draw()
   }
 
-  private whole(): View {
-    const { fov, ...view } = wholeTable(this.camera.aspect)
+  private whole(side = 0): View {
+    return this.seeing(wholeTable(this.camera.aspect, side))
+  }
+
+  private seeing({ fov, ...view }: Shown): View {
     this.camera.fov = fov
     this.camera.updateProjectionMatrix()
     return view
   }
 
   private put(view: View): void {
-    const { camera, target } = keepInside(view)
+    const { camera, target } = (this.placed = keepInside(view))
     this.camera.position.copy(camera)
     this.controls.target.copy(target)
     this.camera.lookAt(target)
     this.draw()
   }
 
-  private goTo(to: View): void {
-    if (this.options.calm()) {
+  /** The automatic camera goes somewhere: to where it sees the speaker's face, or only back until it sees everyone. */
+  private lead({ to, within }: Move, now: number): void {
+    const here = this.here()
+    const one = to === null ? undefined : this.seated.get(to)
+    this.side = one ? facing(one.place, sideOf(here)) : sideOf(here)
+    const view = this.framed(to)
+    const ms = within ?? moveTime(turnBetween(here, view))
+    if (ms > 0) this.follows?.arrives(now + ms) // when the room opens, the first speaker does not have to wait
+    this.goTo(view, ms)
+  }
+
+  /** What the automatic camera sees of somebody, or of the whole table, from its side. */
+  private framed(id: string | null): View {
+    const one = id === null ? undefined : this.seated.get(id)
+    return one ? this.seeing(nearerTo(one.place, this.camera.aspect, this.side)) : this.whole(this.side)
+  }
+
+  private here(): View {
+    return { camera: this.camera.position.clone(), target: this.controls.target.clone() }
+  }
+
+  private goTo(to: View, ms: number, way = between): void {
+    if (ms === 0 || this.options.calm()) {
       this.glide = null
       this.put(to)
       return
     }
-    const from = { camera: this.camera.position.clone(), target: this.controls.target.clone() }
-    this.glide = { from, to, start: null }
+    this.glide = { from: this.here(), to, ms, way, start: null }
     this.draw()
   }
 
@@ -291,6 +349,9 @@ export class Stage {
     this.frame = 0
     const seconds = Math.min(0.1, Math.max(0, now - this.before) / 1000)
     this.before = now
+    const move = this.follows?.next(this.scenery, now)
+    if (move === 'wait') this.draw() // also if nothing else moves
+    else if (move) this.lead(move, now)
     if (this.glide) this.step(now)
     this.act(now, seconds)
     const seen = this.canvas.clientWidth > 0
@@ -386,12 +447,12 @@ export class Stage {
   }
 
   private step(now: number): void {
-    const { from, to } = this.glide!
+    const { from, to, ms, way } = this.glide!
     const start = (this.glide!.start ??= now)
-    const part = Math.min(1, (now - start) / GLIDE_MS)
+    const part = Math.min(1, (now - start) / ms)
     const soft = part * part * (3 - 2 * part) // begins and ends slowly
     if (part === 1) this.glide = null
-    this.put({ camera: from.camera.clone().lerp(to.camera, soft), target: from.target.clone().lerp(to.target, soft) })
+    this.put(way(from, to, soft))
   }
 
   private placeNames(): void {
@@ -429,22 +490,32 @@ export class Stage {
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
-    if (this.untouched) {
+    if (this.untouched || this.follows) {
       this.glide = null
-      this.put(this.whole())
+      this.put(this.follows ? this.framed(this.follows.shows) : this.whole())
     }
     // A new size empties the picture. Without this, the room would be blank until the next one is drawn.
     if (this.seated.size) this.paint()
     this.draw()
   }
 
+  /** The mouse is pressed. That alone does not stop the automatic camera, because it can be a click on a figure. */
   private readonly stopGliding = (): void => {
+    if (!this.follows) this.glide = null
+  }
+
+  /** From now on the camera belongs to the user (STG-09). */
+  private readonly steer = (): void => {
+    this.follows = null
     this.glide = null
+    this.untouched = false
+    this.options.onsteer()
   }
 
   /** The user moved the camera. The controls know nothing about the walls. */
   private readonly moved = (): void => {
-    this.untouched = false
+    if (this.follows && this.pressed?.held && !this.pressed.far) return this.put(this.placed)
+    this.steer()
     this.put({ camera: this.camera.position, target: this.controls.target })
   }
 
@@ -459,12 +530,22 @@ export class Stage {
   }
 
   private readonly down = ({ clientX: x, clientY: y }: PointerEvent): void => {
-    this.pressed = { x, y }
+    this.pressed = { x, y, held: true, far: false }
+  }
+
+  /** Comes before the controls hear of it, because they listen farther outside. */
+  private readonly drag = ({ clientX, clientY }: PointerEvent): void => {
+    if (!this.pressed?.held) return
+    this.pressed.far ||= Math.hypot(clientX - this.pressed.x, clientY - this.pressed.y) > UNSTEADY
+  }
+
+  private readonly up = (): void => {
+    if (this.pressed) this.pressed.held = false
   }
 
   private readonly click = (event: MouseEvent): void => {
     const { x, y } = this.pressed ?? { x: event.clientX, y: event.clientY }
-    if (Math.hypot(event.clientX - x, event.clientY - y) > 5) return // the end of a drag
+    if (Math.hypot(event.clientX - x, event.clientY - y) > UNSTEADY) return // the end of a drag
     const id = this.at(event)
     if (id) this.options.onpick(id)
   }
@@ -481,8 +562,7 @@ export class Stage {
     const nearer = { '+': 0.9, '=': 0.9, '-': 1 / 0.9 }[event.key] ?? 1
     if (!around && !up && nearer === 1) return
     event.preventDefault()
-    this.untouched = false
-    this.stopGliding()
+    this.steer()
     this.put(turned({ camera: this.camera.position, target: this.controls.target }, { around, up, nearer }))
   }
 }

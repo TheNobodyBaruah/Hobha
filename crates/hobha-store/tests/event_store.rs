@@ -371,15 +371,16 @@ fn run_06_stop_asks_first_unless_the_user_turned_that_off() {
     assert!(old.confirm_stop && AppSettings::default().confirm_stop);
 }
 
-/// The defaults are the owner's decisions of M4.6 and M4.7.
+/// The defaults are the owner's decisions of M4.6, M4.7 and M8.5.
 #[test]
-fn stg_07_stg_08_stg_10_ui_07_older_settings_get_the_usual_stage() {
+fn stg_07_stg_08_stg_09_stg_10_ui_07_older_settings_get_the_usual_stage() {
     let old = serde_json::json!({ "user_name": "Asha", "confirm_stop": false });
     let old: AppSettings = serde_json::from_value(old).unwrap();
     assert_eq!(old.look, StageLook::Usual);
     assert_eq!(old.quality, Quality::High);
     assert_eq!(old.movement, Movement::System);
     assert_eq!(old.room, RoomTheme::Simple);
+    assert!(!old.automatic_camera);
     assert_eq!(old.summary_model, None);
 }
 
@@ -402,6 +403,7 @@ async fn the_users_choices_are_kept(store: Store) {
             quality: Quality::Low,
             movement: Movement::Less,
             room: RoomTheme::Horror,
+            automatic_camera: true,
             summary_model: Some(ModelChoice {
                 provider: uuid::Uuid::from_u128(5),
                 model: "small".into(),

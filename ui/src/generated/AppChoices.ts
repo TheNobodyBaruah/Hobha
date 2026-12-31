@@ -19,6 +19,10 @@ user_name: string | null,
  */
 confirm_stop: boolean, look: StageLook, quality: Quality, movement: Movement, room: RoomTheme, 
 /**
+ * Does the camera of the 3D room go to whoever speaks (STG-09)?
+ */
+automatic_camera: boolean, 
+/**
  * Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
  */
 summary_model: ModelChoice | null, 

@@ -18,6 +18,7 @@ export class Choices {
     quality: 'high',
     movement: 'system',
     room: 'simple',
+    automatic_camera: false,
     summary_model: null,
     volume: 80,
     muted: false,
