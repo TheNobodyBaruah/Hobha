@@ -114,9 +114,9 @@
             aria-pressed={follows}
             disabled={calm}
             title={calm
-              ? 'Less movement is on, in Hobha or on your computer'
+              ? 'Off, because less movement is on, in Hobha or on your computer'
               : 'The camera goes a little nearer to whoever speaks. It stops when you move it yourself.'}
-            onclick={follow}>Automatic camera{calm ? ' (off with less movement)' : ''}</button
+            onclick={follow}>Automatic camera{calm ? ' (less movement)' : ''}</button
           >
         {/if}
       {/if}

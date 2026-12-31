@@ -13,8 +13,8 @@ Newest first. Each entry says what was decided and why.
 - **Not everyone stays in the picture.** The whole table already fills most windows, so every step nearer leaves somebody out. Of ten agents, usually
   one to three are outside, and at most four. With fewer agents, more than half are always seen.
 - **It never goes around the table.** So those in the front row are still seen from behind, as before. Showing their faces would need a long way at each change.
-- **It follows whoever has the speech bubble,** so that camera, light and bubble always agree. In a pause, while somebody thinks or uses a tool, and while
-  the user writes, it stays where it is.
+- **It follows whoever has the speech bubble,** so that camera, light and bubble always agree. In a pause and while the user writes, it stays where it is.
+  If the next agent thinks for long, the bubble with "..." goes to it 4 seconds after the last words, and the camera goes along.
 - **Before a shot is fired it shows the whole table,** and also at the end of a conversation.
 - **With less movement it is off,** and the button is grey and says why. In the flat view and in private talks there is no button.
 

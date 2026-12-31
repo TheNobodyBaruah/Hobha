@@ -1218,7 +1218,8 @@ test('stg-09 ui-07 with less movement it stays off and says why, and the flat vi
   talking()
   await vi.waitFor(() => expect(room.follows).toEqual([false]))
   expect([isOn(), automatic()!.disabled]).toEqual([false, true])
-  expect(automatic()!.textContent).toBe('Automatic camera (off with less movement)')
+  expect(automatic()!.textContent).toBe('Automatic camera (less movement)')
+  expect(automatic()!.title).toContain('Off, because less movement is on')
   says.matches = false // changed on the computer, while Hobha is open
   says.dispatchEvent(new Event('change'))
   flushSync()
