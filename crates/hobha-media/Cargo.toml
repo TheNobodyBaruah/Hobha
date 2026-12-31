@@ -12,6 +12,7 @@ fast_image_resize.workspace = true
 fs4.workspace = true
 getrandom.workspace = true
 hobha-domain.workspace = true
+png.workspace = true
 thiserror.workspace = true
 
 # On Linux it needs PipeWire, which not every system has. There, Hobha cannot record yet.

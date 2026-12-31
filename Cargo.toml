@@ -71,6 +71,7 @@ pdf-extract = "0.12.1"
 # Takes pictures of the window. It is mostly the work of one person, so this is exactly the version that was tried. Only
 # `crates/hobha-media/src/window.rs` knows it.
 pinray = "=0.2.9"
+png = "0.18.1"
 quick-xml = "0.43.0"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
 # The official package for MCP. Only its client: starting programs, and HTTP with the same reqwest as everywhere.
@@ -116,6 +117,10 @@ opt-level = 2
 [profile.dev.package.hobha-media]
 opt-level = 2
 [profile.dev.package.fast_image_resize]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
 opt-level = 3
 
 [workspace.lints.rust]

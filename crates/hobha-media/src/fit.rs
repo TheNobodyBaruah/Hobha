@@ -78,6 +78,25 @@ pub(crate) fn cover(out: &mut [u8]) {
     }
 }
 
+/// The picture that the video shows while the user holds it back (LIV-07), as one picture of the video. `ui/holding` makes it.
+pub(crate) fn holding() -> Result<Vec<u8>, String> {
+    let file = include_bytes!("../../../assets/pictures/holding.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(file))
+        .read_info()
+        .map_err(|error| error.to_string())?;
+    let mut picture = vec![0; BYTES];
+    let info = reader
+        .next_frame(&mut picture)
+        .map_err(|error| error.to_string())?;
+    if (info.width, info.height) != (WIDTH, HEIGHT) || info.buffer_size() != BYTES {
+        return Err("the holding screen has the wrong size".into());
+    }
+    for pixel in picture.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2); // a file has red first, and the video blue
+    }
+    Ok(picture)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
