@@ -2,6 +2,59 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31: The holding screen (M8.2, LIV-07, LIV-06)
+
+**What the owner agreed to,** before anything was built
+
+- **It works for a recording now,** because streaming comes with M8.3. The button is in the red bar, on every screen.
+- **The conversation goes on, and the user still sees and hears everything.** Only the video has the holding screen and silence.
+- **What was said under it stays hidden in the video.** The chat keeps every message in full, so without this the sentence would be in the video again
+  as soon as the user comes back. The user can open a hidden message, which covers the video, as "Show more" does.
+- **The last finished message before the click is always hidden too.** The next agent starts about 0.2 seconds after the last one, and nobody clicks that
+  fast. So if the bad sentence was the last one of a message, the click falls into the next message. Without voices, people read a message mostly
+  after it is finished. Sometimes this hides a harmless one. A bad message further back stays visible.
+- **Coming back needs a click, and waits for the end of the message that is being spoken,** so that nobody hears half of it. It also waits for the scene of a shot.
+- **Of a shot, the video still says who fired at whom,** but not the reason.
+- **One calm picture with "Hobha" and "Back in a moment",** never the topic. The cover for private screens stays the plain dark one, because the voices go
+  on there.
+- **Ctrl+Shift+H only cuts.** So a second press by accident shows nothing.
+- **Which messages are hidden is saved,** so that a second recording does not show them, also after a restart. That is the new migration `0010`.
+- **Nothing for a stream was built.** Holding screen and cover sit before the encoder, and the stream of M8.3 gets its picture and sound from there.
+- **For the plan of M8.3:** the button is always too late for words that were heard already. Only a stream that is sent some seconds late could take them
+  back. Whether a stream begins and ends with the holding screen belongs there too.
+
+**How it works**
+
+- **The app decides what is hidden and when the video comes back, not the page.** `holding.rs` in `hobha-server` only calculates, so every case has a
+  test. The recording listens to the conversation, and asks the store before it decides, because a shot is saved together with the last words but
+  announced after them.
+- **A click does the important part first:** picture and sound are cut before anything is looked up or saved. Only then does it work out what is hidden.
+- **Whoever is only thinking has said nothing,** so coming back does not wait for them, and their message is not hidden.
+- **Every holding screen has a number, and "Come back" names it.** So a click that arrives late cannot end a holding screen that came after it.
+- **The words of an agent are hidden by the event that began its turn,** so that a message, its words before a tool, its thoughts and the reason of its
+  shot go together. Everything else, such as a message of the user, has its own number.
+- **The page hides the words first, and then the video is opened,** with the same tickets as the cover (LIV-06). The holding picture stays until the window
+  can be seen again, for at most 1 second. After that comes the cover, for example if the user is in Settings.
+- **The sound fades within 15 ms, only in the recording.** It is cut from the place where the encoder reads, so also words that were on their way into the
+  video are gone. The user hears no difference.
+- **If Hobha crashes under the holding screen, everything until then counts as hidden.**
+- **New direct dependency `png`:** it reads the holding picture, which is part of the program. It was in the project already, because Tauri uses it.
+  `npm run holding` makes the picture from `ui/holding`, as `npm run heads` does for the avatars.
+- **At most eight of the tests with the real ffmpeg record at the same time.** With two more of them, 5 of 9 runs failed on the owner's PC, because all
+  together were too much for it and they measure tenths of a second. Since then, 17 of 17 runs passed. `png` and `fdeflate` are built with
+  optimisation in development too, as the other code for pictures is.
+
+**What was measured, with the real ffmpeg and a pretended window, in WSL**
+
+- **From the click to the first held picture 0.02 to 0.03 seconds,** and silence within 0.1. Nothing of the window or of the sound was in the video until
+  the way back.
+- **On the way back, the window was seen 0.11 seconds after the sound,** when the page had opened the video before. If it opens it only then, for example
+  because nobody is speaking, it should take about half a second, as after every cover. That is calculated and not measured.
+- **After a stall of the computer, the holding screen can begin too early in the video, never too late.** The recorder makes up for missing pictures with
+  what counts now.
+
+**What was not tried:** the real window on Windows and on the Mac, real voices, and Ctrl+Shift+H in the real window.
+
 ## 2026-12-31: The automatic camera (M8.5, STG-09, UI-07)
 
 **What the owner agreed to**

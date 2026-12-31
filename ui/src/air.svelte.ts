@@ -1,11 +1,12 @@
-// The recording, and what may be seen in it (REC-01 to REC-06, LIV-06).
+// The recording, and what may be seen in it (REC-01 to REC-06, LIV-06, LIV-07).
 //
 // The recorder films this window. So nothing else than the recorded conversation may be drawn before the app has
 // covered the video. That is why the page asks `open` wherever it draws something else, instead of covering it wherever
 // something is clicked: a place that forgets to cover would be seen, but a place that is not drawn cannot be.
 
 import { tick } from 'svelte'
-import { explain, type Api } from './api'
+import { explain, Refusal, type Api } from './api'
+import type { Held } from './generated/Held'
 import type { RecorderView } from './generated/RecorderView'
 
 /** Before asking again after a fault, in milliseconds. */
@@ -38,6 +39,8 @@ export class Air {
    * agrees with `#covered`.
    */
   #ticket: number | null = null
+  /** The newest one that was ever given. An answer with an older one comes too late. */
+  #newest = 0
   /** The newest wish counts, and older ones that still wait do nothing. */
   #wish = 0
   /** One request waits for the other, because they could overtake each other. */
@@ -52,6 +55,20 @@ export class Air {
 
   /** The conversation that is recorded. */
   readonly session = $derived(this.now?.running?.session ?? null)
+
+  /** The holding screen is in the video, and the user does not want to come back yet (LIV-07). */
+  readonly held = $derived(this.now?.running?.holding?.returns === false)
+  /** The user wants to come back, and somebody is still speaking. */
+  readonly returns = $derived(this.now?.running?.holding?.returns === true)
+
+  /**
+   * What `seq` names may not be seen in the video of this conversation (LIV-07). For the words of an agent, that is the
+   * event that began its turn. While the holding screen is on, the user sees everything, so then this says no.
+   */
+  hides(session: string, seq: number): boolean {
+    const hidden = (this.session === session && this.now?.running?.hidden) || []
+    return hidden.some(({ from, to }) => to !== null && from <= seq && seq <= to)
+  }
 
   /** Whatever is drawn now can be seen in the video. */
   get open(): boolean {
@@ -94,6 +111,36 @@ export class Air {
   /** Until the video is complete, the last pictures are still written, and everything counts as before. */
   async stop(): Promise<void> {
     await this.#end(this.#api.stopRecording)
+  }
+
+  /** Cuts to the holding screen (LIV-07). It waits for nothing else that the page asks, because each moment counts. */
+  async hold(): Promise<void> {
+    try {
+      this.#keep(await this.#api.hold())
+      this.problem = ''
+    } catch (error) {
+      this.problem = `The holding screen did not come, so the video goes on. Try again, or stop the recording. ${explain(error)}`
+    }
+  }
+
+  /** Back to the conversation, as soon as the message that is spoken now is over. */
+  async comeBack(): Promise<void> {
+    const number = this.now?.running?.holding?.number
+    if (number === undefined) return
+    try {
+      this.#keep(await this.#api.comeBack(number))
+      this.problem = ''
+    } catch (error) {
+      // The user has asked for the holding screen again meanwhile, and that counts.
+      if (error instanceof Refusal && error.reason === 'held_since') return this.look()
+      this.problem = `The holding screen is still there. ${explain(error)}`
+    }
+  }
+
+  #keep({ recorder, ticket }: Held) {
+    if (ticket < this.#newest) return // something newer was answered first
+    this.#take(recorder)
+    this.#isCovered(ticket)
   }
 
   /** The conversation could not begin, so there is nothing in the video. */
@@ -162,9 +209,14 @@ export class Air {
   }
 
   async #ask(): Promise<void> {
-    this.#ticket = (await this.#api.cover()).ticket
-    this.#covered = true
+    this.#isCovered((await this.#api.cover()).ticket)
     this.problem = ''
+  }
+
+  #isCovered(ticket: number) {
+    if (ticket < this.#newest) return
+    this.#newest = this.#ticket = ticket
+    this.#covered = true
   }
 
   #next(work: () => Promise<void>): Promise<void> {

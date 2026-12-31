@@ -4,7 +4,7 @@
   import type { AgentId } from '../generated/AgentId'
   import { Follow } from '../follow.svelte'
   import type { Talk } from '../talk.svelte'
-  import { THOUGHTS } from '../words'
+  import { HELD_BACK, THOUGHTS } from '../words'
   import Creature from './Creature.svelte'
 
   interface Props {
@@ -22,6 +22,8 @@
   const wanted = (agent: AgentId) => only === null || only === agent
   const shown = $derived(talk.thoughts.filter(({ agent }) => wanted(agent)))
   const live = $derived(talk.turn?.thought && wanted(talk.turn.agent) ? talk.turn : null)
+  /** Without the box below, this drawer is never in the video. So the user can read everything (LIV-07). */
+  const words = (turn: number, text: string) => (text && air.showThoughts && talk.hides(turn) ? HELD_BACK : text)
   const avatar = (agent: AgentId) => agents.find((other) => other.id === agent)?.avatar
 
   $effect(() => close?.focus())
@@ -77,9 +79,9 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <ol {@attach follow.on} tabindex="0" aria-label="Thoughts, oldest first">
     {#each shown as { turn, number, agent, kind, text } (turn)}
-      {@render entry(agent, number, THOUGHTS[kind], text)}
+      {@render entry(agent, number, THOUGHTS[kind], words(turn, text))}
     {/each}
-    {#if live}{@render entry(live.agent, live.number, 'thinking…', live.thought)}{/if}
+    {#if live}{@render entry(live.agent, live.number, 'thinking…', words(live.seq, live.thought))}{/if}
   </ol>
   {#if shown.length === 0 && !live}<p class="soft">No agent has thought yet.</p>{/if}
 </aside>

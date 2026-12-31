@@ -31,6 +31,9 @@
   /** The camera goes to whoever speaks (STG-09). A private talk has only one agent, and stays as it is. */
   const follows = $derived(choices.now.automatic_camera && !talk.steered && !talk.partner && !calm)
 
+  /** The reason of the shot, unless the user has held it back from the video (LIV-07). */
+  const reason = $derived(talk.scene && !talk.hides(talk.scene.turn) ? talk.scene.reason : '')
+
   onMount(() => choices.arrived())
 
   function show(next: typeof look) {
@@ -94,12 +97,12 @@
     {/if}
     {#if talk.scene}
       <!-- The chat already reads it out. The words are from a model, and can only be text (SEC-06). -->
-      <div class={['caption', { long: (talk.scene.reason?.length ?? 0) > 120, flat: look === 'flat' }]} aria-hidden="true">
+      <div class={['caption', { long: (reason?.length ?? 0) > 120, flat: look === 'flat' }]} aria-hidden="true">
         <strong>
           {talk.scene.shooter === 'user' ? 'You fire' : `${talk.name({ agent: talk.scene.shooter })} fires`} at
           {talk.name({ agent: talk.scene.target })}
         </strong>
-        {#if talk.scene.reason}<span>“{talk.scene.reason}”</span>{/if}
+        {#if reason}<span>“{reason}”</span>{/if}
       </div>
     {/if}
     <div class="tools row">

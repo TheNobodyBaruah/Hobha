@@ -3121,7 +3121,7 @@ function studio() {
     view: { is_possible: true, running: null as object | null, finishing: 0, last: null as object | null },
     /** Before a cover is answered. */
     covers: async () => {},
-    runs: (more = {}) => (film.view = { ...film.view, running: { id: 'v1', session: 's1', length_ms: 5000, seconds_left: null, problem: null, ...more } }),
+    runs: (more = {}) => (film.view = { ...film.view, running: { id: 'v1', session: 's1', length_ms: 5000, seconds_left: null, problem: null, holding: null, hidden: [], ...more } }),
   }
   const does = (what: string, work: (body: any) => unknown) => {
     answers[`POST /api/recordings/${what}`] = (body) => {
@@ -3326,6 +3326,206 @@ test('liv-06 thoughts are in the video only if the user says so, and each record
   press('Record')
   await vi.waitFor(() => expect(box().checked).toBe(false))
   expect(film.covered).toBe(true)
+})
+
+/** A recording with a holding screen, as the app answers for it. `from` is where the hidden part begins. */
+async function holdable(from: number) {
+  const all = await recording()
+  const { film } = all
+  let number = 0
+  let ticket = 100
+  const answer = (what: string, more: () => object) => {
+    answers[`POST /api/recordings/${what}`] = () => {
+      film.did.push(what)
+      film.covered = true
+      film.runs(more())
+      return { recorder: film.view, ticket: ++ticket }
+    }
+  }
+  answers['POST /api/recordings/cover'] = () => {
+    film.did.push('cover')
+    film.covered = true
+    return { ticket: ++ticket }
+  }
+  answers['POST /api/recordings/uncover'] = (body) => {
+    if (body.ticket !== ticket) return refuse('covered_since', 'It was covered since.')
+    film.did.push('uncover')
+    film.covered = false
+  }
+  const state = { ...all, to: 0, over: () => film.runs({ hidden: [{ from, to: state.to }] }) }
+  answer('holding-screen', () => ({ holding: { number: ++number, returns: false }, hidden: [{ from, to: null }] }))
+  answer('come-back', () => ({ holding: { number, returns: true }, hidden: [{ from, to: state.to }] }))
+  return state
+}
+const cut = (more: object = {}) => {
+  const event = new KeyboardEvent('keydown', { key: 'H', code: 'KeyH', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true, ...more })
+  document.body.dispatchEvent(event)
+  return event
+}
+const now = () => new Date().toISOString()
+
+test('liv-07 the button is on every screen, and what was held back stays out of the video after coming back', async () => {
+  const state = await holdable(2)
+  const { film, send } = state
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send(event(3, 'MessageCommitted', { author: { agent: 'a1' }, text: 'A bad word', to: null, replying_to: null, cut_off: false, sources: [{ number: 1, name: 'bad-file.txt', page: null }] }, now()))
+  await see('bad-file.txt')
+  press('Settings')
+  await vi.waitFor(() => expect(sign()).toContain('Cut to holding screen'))
+  press('Conversation')
+  await isSeen(film)
+  press('Cut to holding screen')
+  await vi.waitFor(() => expect(sign()).toContain('The video shows only “Back in a moment”, without sound.'))
+  expect(film.covered).toBe(true)
+  // The user still sees everything.
+  send(event(4, 'TurnStarted', { agent: 'a2', tools: [] }))
+  send({ type: 'text', agent: 'a2', turn: 4, text: 'Another bad word' })
+  await see('Another bad word')
+  expect(chat()).toContain('bad-file.txt')
+  expect(film.did.at(-1)).not.toBe('uncover')
+
+  state.to = 4
+  press('Come back')
+  // Nothing of it is on the screen when the video opens.
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+  expect(chat()).toContain('Not shown in the video')
+  expect(sign()).toContain('Back with the next message')
+  send(event(5, 'MessageCommitted', { author: { agent: 'a2' }, text: 'Another bad word', to: null, replying_to: null, cut_off: false, sources: [] }, now()))
+  send(event(6, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send({ type: 'text', agent: 'a1', turn: 6, text: 'Something nice' })
+  state.over()
+  await see('Something nice')
+  await vi.waitFor(() => expect(sign()).not.toContain('Back with'))
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+
+  // Reading one covers the video first.
+  const details = [...document.querySelectorAll<HTMLDetailsElement>('li.message details')].at(-1)!
+  details.open = true
+  await see('Another bad word')
+  expect(film.covered).toBe(true)
+  expect(chat()).not.toContain('A bad word')
+  // After the recording, everything is as always, and nothing is left open.
+  press('Stop recording')
+  await see('A bad word')
+  expect(chat()).not.toContain('Not shown')
+  press('Record')
+  film.runs({ hidden: [{ from: 2, to: 4 }] })
+  await vi.waitFor(() => expect(document.body.innerHTML).not.toMatch(/bad/i), 3000)
+  await isSeen(film)
+})
+
+test('liv-07 the key only cuts, and only during a recording', async () => {
+  const { film } = await holdable(2)
+  for (const other of [{ shiftKey: false }, { altKey: true }, { ctrlKey: false }, { code: 'KeyG', key: 'G' }]) cut(other)
+  expect(times('POST /api/recordings/holding-screen')).toBe(0)
+  expect(cut().defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(sign()).toContain('Back in a moment'))
+  cut({ repeat: true })
+  cut({ ctrlKey: false, metaKey: true })
+  await vi.waitFor(() => expect(times('POST /api/recordings/holding-screen')).toBe(2))
+  expect(times('POST /api/recordings/come-back')).toBe(0)
+  expect(film.covered).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 50)) // until the second answer is here, with its number
+  press('Come back')
+  await vi.waitFor(() => expect(sent('POST /api/recordings/come-back')).toEqual([{ number: 2 }]))
+  press('Stop recording')
+  await vi.waitFor(() => expect(sign()).toContain('The video is saved.'))
+  expect(cut().defaultPrevented).toBe(false)
+  expect(times('POST /api/recordings/holding-screen')).toBe(2)
+})
+
+test('liv-07 elm-07 the reason of a shot and the words before a tool are held back too, on the stage and in a replay', async () => {
+  const state = await holdable(2)
+  const { film, send, now: becomes } = state
+  send(event(2, 'TurnStarted', { agent: 'a2', tools: [] }))
+  send(event(3, 'MessageCommitted', { author: { agent: 'a2' }, text: 'A bad start', to: null, replying_to: null, cut_off: false, sources: [] }, now()))
+  send(event(4, 'TurnStarted', { agent: 'a1', tools: ['read_document'] }))
+  send(asks(5, { search: 'tea' }, { turn: 4, said: 'A bad word' }))
+  send(gets(6, 5, 'Tea.'))
+  send(event(7, 'MessageCommitted', { author: { agent: 'a1' }, text: 'A bad message', to: null, replying_to: null, cut_off: false, sources: [] }, now()))
+  send(event(8, 'ShotFired', { shooter: 'a1', target: 'a2', reason: 'A bad reason' }, now()))
+  await vi.waitFor(() => expect(document.querySelector('.caption')?.textContent).toContain('A bad reason'))
+  cut()
+  await vi.waitFor(() => expect(sign()).toContain('Back in a moment'))
+  state.to = 8
+  press('Come back')
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+  expect(document.querySelector('.caption')!.textContent).toContain('Sam fires at')
+  expect(chat()).toContain('Sam fired at Riya. Riya is out')
+  // Each of the four can be read, and that covers the video.
+  for (const [n, words] of ['A bad start', 'A bad word', 'A bad message', 'A bad reason'].entries()) {
+    const details = [...document.querySelectorAll<HTMLDetailsElement>('details')].filter((one) => one.textContent!.includes('Not shown in the video'))
+    expect(details).toHaveLength(4)
+    details[n]!.open = true
+    await see(words)
+    expect(film.covered).toBe(true)
+    details[n]!.open = false
+    await isSeen(film)
+  }
+  // The recording goes on for some seconds after the end, and the user begins a replay.
+  becomes({ status: 'ended', end_reason: 'user_stopped' })
+  send(event(9, 'SessionEnding', { reason: 'user_stopped', by: null }))
+  send(event(10, 'SessionEnded', {}))
+  state.over()
+  await see('can only be read')
+  press('Replay')
+  const place = document.querySelector<HTMLInputElement>('.replay input[type=range]')!
+  for (let at = 0; at <= Number(place.max); at += Number(place.max) / 40) {
+    place.value = String(at)
+    place.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(document.body.innerHTML, `at ${at}`).not.toMatch(/bad/i)
+  }
+})
+
+test('liv-07 a look at the settings during the holding screen never opens the video', async () => {
+  const { film } = await holdable(2)
+  cut()
+  await vi.waitFor(() => expect(sign()).toContain('Back in a moment'))
+  film.did.length = 0
+  press('Settings')
+  await see('NVIDIA')
+  press('Conversation')
+  await see('Tea?')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(film.did).not.toContain('uncover')
+  expect(film.covered).toBe(true)
+})
+
+test('liv-07 after a reload the page knows of the holding screen, and a second recording hides the same words', async () => {
+  const film = studio()
+  film.runs({ holding: { number: 3, returns: false }, hidden: [{ from: 2, to: null }] })
+  const { send } = talking()
+  await vi.waitFor(() => expect(sign()).toContain('Back in a moment'))
+  press('Conversation')
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send(said(3, { agent: 'a1' }, 'A bad word'))
+  await see('A bad word')
+  expect(film.did).not.toContain('uncover')
+  film.runs({ id: 'v2', hidden: [{ from: 2, to: 3 }] })
+  await vi.waitFor(() => expect(film.covered).toBe(false), 4000) // the page asks once a second
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+})
+
+test('liv-07 thk-01 thoughts that the user lets into the video are held back too', async () => {
+  const state = await holdable(2)
+  const { film, send } = state
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send(event(3, 'ThoughtRecorded', { agent: 'a1', turn: 2, thought: { raw: 'A bad thought' } }))
+  send(said(4, { agent: 'a1' }, 'Tea'))
+  cut()
+  state.to = 4
+  await vi.waitFor(() => expect(sign()).toContain('Come back'))
+  press('Come back')
+  await isSeen(film)
+  press('Agent thoughts')
+  await see('A bad thought')
+  expect(film.covered).toBe(true)
+  ;[...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Show thoughts in'))!.querySelector('input')!.click()
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
 })
 
 test('liv-06 if the video cannot be covered, nothing else is shown, and the recording can be stopped', async () => {

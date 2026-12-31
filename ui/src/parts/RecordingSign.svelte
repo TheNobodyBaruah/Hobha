@@ -30,7 +30,17 @@
     {#if running}
       <strong class="red"><span class="dot" aria-hidden="true"></span>Recording</strong>
       <span role="timer">{clock(air.length(Math.max(now, Date.now())))}</span>
-      <span role="status">{covered ? `Covered in the video ${covered}` : ''}</span>
+      <span role="status">{covered && !air.held ? `Covered in the video ${covered}` : ''}</span>
+      {#if air.held}
+        <span class="held" role="status">The video shows only “Back in a moment”, without sound.</span>
+        <button class="main" onclick={() => air.comeBack()}>Come back</button>
+      {:else}
+        {#if air.returns}<span class="held" role="status">Back with the next message</span>{/if}
+        <button
+          title="Ctrl+Shift+H, or ⌘⇧H on a Mac. The video then shows only “Back in a moment”, without sound. It never shows the last message, or what is said until you come back."
+          onclick={() => air.hold()}>Cut to holding screen</button
+        >
+      {/if}
       {#if running.problem}<span class="problem" role="alert">{running.problem} The sound goes on.</span>{/if}
       {#if left !== null && left < LITTLE}
         <span class="problem" role="alert">The disk is nearly full. There is space for about {Math.floor(left / 60)} more minutes.</span>
@@ -63,6 +73,10 @@
 
   .red {
     color: var(--problem);
+  }
+
+  .held {
+    font-weight: 600;
   }
 
   .dot {
