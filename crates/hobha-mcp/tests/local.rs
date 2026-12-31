@@ -111,10 +111,13 @@ async fn checks() {
     assert!(!format!("{offered:?}").contains("secret-tea"));
     println!("ok: sec_01 a key that a server repeats does not reach a model");
 
-    let crashed = call(&tea, &named(&offered, "crash"), json!({})).await;
-    assert!(matches!(crashed, Err(ToolError::Failed(_))), "{crashed:?}");
-    let said = call(&tea, &named(&offered, "echo"), say("Tea")).await;
-    assert_eq!(said.unwrap(), "You said: Tea");
+    // Often, because the next use can come before the end of the connection is noticed.
+    for round in 0..50 {
+        let crashed = call(&tea, &named(&offered, "crash"), json!({})).await;
+        assert!(matches!(crashed, Err(ToolError::Failed(_))), "{crashed:?}");
+        let said = call(&tea, &named(&offered, "echo"), say("Tea")).await;
+        assert_eq!(said.unwrap(), "You said: Tea", "round {round}");
+    }
     println!("ok: tool_07 a server that crashed is started again");
 
     let file = format!("hobha-mcp-{}", std::process::id());

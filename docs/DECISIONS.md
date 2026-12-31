@@ -44,9 +44,9 @@ Newest first. Each entry says what was decided and why.
 - **New direct dependency `png`:** it reads the holding picture, which is part of the program. It was in the project already, because Tauri uses it.
   `npm run holding` makes the picture from `ui/holding`, as `npm run heads` does for the avatars.
 - **At most eight of the tests with the real ffmpeg record at the same time.** With two more of them, 5 of 9 runs failed on the owner's PC, because all
-  together were too much for it and they measure tenths of a second. Since then, 17 of 17 runs passed. `png` and `fdeflate` are built with
-  optimisation in development too, as the other code for pictures is.
+  together were too much for it and they measure tenths of a second. Since then, 17 of 17 runs passed.
   A smaller computer runs fewer, two thirds of its cores. With eight on four cores, as at GitHub, 7 of 9 runs failed, and with two, none of 9.
+  `png` and `fdeflate` are built with optimisation in development too, as the other code for pictures is.
 
 **What was measured, with the real ffmpeg and a pretended window, in WSL**
 
@@ -1029,6 +1029,8 @@ The first picture of a scene, when its shapes are made, took 10 to 23 ms.
 - **The page shows letters that nobody can see** as `⟨200B⟩`. They could hide words from the user that a model reads.
 - **A tool that is switched off stops at once,** also if a conversation runs. New tools and new words reach a running
   conversation when it is paused and continued.
+- **A call that finds nobody there marks the connection as gone** (2026-12-31). `rmcp` itself says so only a moment later, and until then the next call
+  went to the dead server. The failed call is not repeated, because the tool may have done something already.
 - **A server is started when it is needed, and ended after 10 minutes without a call.**
 
 **HTTP tools (TOOL-08)**
