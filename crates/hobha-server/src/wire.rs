@@ -549,6 +549,42 @@ pub struct RunningView {
     pub seconds_left: Option<u64>,
     /// Why there are no new pictures, for people to read. The sound goes on.
     pub problem: Option<String>,
+    /// The holding screen, if it is on (LIV-07).
+    pub holding: Option<HoldingView>,
+    /// What may not be seen in this video, also from earlier recordings.
+    pub hidden: Vec<HiddenView>,
+}
+
+/// The holding screen is in the video, and silence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HoldingView {
+    /// Whoever wants to come back names it.
+    pub number: u64,
+    /// The user wants to come back, and it goes when the message that is being spoken is over.
+    pub returns: bool,
+}
+
+/// The turns that began in this part, and the other events in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HiddenView {
+    pub from: Seq,
+    /// The last one. Nothing while the holding screen is on: then the video shows nothing at all.
+    pub to: Option<Seq>,
+}
+
+/// The answer to the holding screen and to the way back. Both cover the recording as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Held {
+    pub recorder: RecorderView,
+    /// See [`Covered`].
+    pub ticket: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ComeBackRequest {
+    /// Of the holding screen that the user sees.
+    pub number: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

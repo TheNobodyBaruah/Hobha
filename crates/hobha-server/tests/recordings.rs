@@ -117,6 +117,26 @@ impl Trial {
         answer.status()
     }
 
+    async fn hold(&self) -> Held {
+        let asked = self.api.post("/api/recordings/holding-screen", json!(null));
+        asked.await.json().await.unwrap()
+    }
+
+    async fn come_back(&self, number: u64) -> reqwest::Response {
+        let asked = json!({ "number": number });
+        self.api.post("/api/recordings/come-back", asked).await
+    }
+
+    /// Until somebody has said something that is not over yet.
+    async fn somebody_speaks(&self, id: SessionId) {
+        let mut stream = self.api.watch(id, 0).await;
+        while !matches!(
+            stream.next().await.unwrap(),
+            Update::Text { .. } | Update::Gap
+        ) {}
+        sleep(Duration::from_millis(100)).await; // the recording hears it in its own time
+    }
+
     async fn delete(&self, id: SessionId, also: &str) -> reqwest::Response {
         let request = self.api.request(Method::DELETE, &path(id, also));
         request.send().await.unwrap()
@@ -505,4 +525,112 @@ async fn hist_08_videos_are_kept_unless_the_user_wants_them_gone() {
     assert_eq!(folder.files().len(), 1);
     assert!(trial.store.recording(other).await.is_err());
     assert!(trial.store.session(gone).await.is_err());
+}
+
+fn holding(view: &RecorderView) -> Option<HoldingView> {
+    view.running.as_ref().unwrap().holding
+}
+
+fn hidden(view: &RecorderView) -> Vec<HiddenView> {
+    view.running.as_ref().unwrap().hidden.clone()
+}
+
+/// LIV-07: at once, and nothing opens it again before the user wants to come back and the speaker has finished.
+#[tokio::test]
+async fn liv_07_the_holding_screen_comes_at_once_and_goes_after_the_message() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    let id = trial.talk().await;
+    trial.record(id).await;
+    let before = trial.cover().await;
+    trial.somebody_speaks(id).await;
+    let _ = trial.recorder.did();
+    let held = trial.hold().await;
+    assert_eq!(trial.recorder.did(), ["hold", "cover"]);
+    let screen = holding(&held.recorder).unwrap();
+    assert!(!screen.returns);
+    assert_eq!(hidden(&held.recorder)[0].to, None);
+    assert_eq!(trial.uncover(before).await, StatusCode::CONFLICT);
+
+    let back = trial.come_back(screen.number).await;
+    assert_eq!(back.status(), StatusCode::OK);
+    let back: Held = back.json().await.unwrap();
+    assert!(back.ticket > held.ticket);
+    assert!(holding(&back.recorder).unwrap().returns);
+    // The page can say where the hidden part ends, before the video shows anything again.
+    assert!(hidden(&back.recorder)[0].to.is_some());
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        trial.recorder.did(),
+        ["cover"],
+        "somebody is still speaking"
+    );
+    let ticket = back.ticket;
+    assert_eq!(
+        trial.uncover(Covered { ticket }).await,
+        StatusCode::NO_CONTENT
+    );
+    trial.api.done(&path(id, "/stop"), json!(null)).await;
+    trial.until(|now| holding(now).is_none()).await;
+    assert_eq!(trial.recorder.did(), ["uncover", "come back"]);
+    // The way back changes nothing any more.
+    let again = trial.come_back(screen.number).await;
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
+/// The key only cuts. So a click on "Come back" that was on its way must not end the holding screen that came after it.
+#[tokio::test]
+async fn liv_07_a_late_way_back_does_not_end_a_newer_holding_screen() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    let id = trial.api.create(new_session(&["Sam", "Riya"])).await.id;
+    trial.record(id).await;
+    let old = holding(&trial.hold().await.recorder).unwrap();
+    let new = holding(&trial.hold().await.recorder).unwrap();
+    let late = problem(trial.come_back(old.number).await, StatusCode::CONFLICT).await;
+    assert_eq!(late.reason, Reason::HeldSince);
+    assert!(holding(&trial.now().await).is_some());
+    // Nobody speaks, so it goes at once.
+    let back: Held = trial.come_back(new.number).await.json().await.unwrap();
+    assert_eq!(holding(&back.recorder), None);
+    assert_eq!(trial.recorder.did().last(), Some(&"come back"));
+}
+
+#[tokio::test]
+async fn liv_07_a_later_recording_hides_the_same_words_also_after_a_restart() {
+    let folder = Folder::new();
+    let store = Arc::new(MemoryStore::default());
+    let trial = Trial::on(store.clone(), &folder).await;
+    let id = trial.talk().await;
+    trial.record(id).await;
+    trial.somebody_speaks(id).await;
+    trial.hold().await;
+    // It ends while the holding screen is on.
+    assert_eq!(trial.stop().await.running, None);
+    trial.finished().await;
+    let begun = trial.record(id).await;
+    assert_eq!(holding(&begun), None);
+    let parts = hidden(&begun);
+    assert!(parts.len() == 1 && parts[0].to.is_some(), "{parts:?}");
+
+    // As after a crash: nobody noted where the last one ended.
+    let part = hobha_store::HeldBack {
+        from: Seq(2),
+        to: None,
+    };
+    store.hold_back(id, part).await.unwrap();
+    trial.api.server.shutdown().await;
+    let trial = Trial::on(store, &folder).await;
+    let parts = hidden(&trial.record(id).await);
+    assert!(parts.iter().all(|part| part.to.is_some()), "{parts:?}");
+    assert_eq!(parts[0].from, Seq(2));
+}
+
+#[tokio::test]
+async fn liv_07_without_a_recording_there_is_nothing_to_hold() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    assert_eq!(trial.hold().await.recorder.running, None);
+    assert_eq!(trial.come_back(1).await.status(), StatusCode::OK);
+    assert!(trial.recorder.did().is_empty());
 }
