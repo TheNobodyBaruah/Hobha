@@ -9,33 +9,14 @@ use async_trait::async_trait;
 use common::*;
 use hobha_context::{Place, size};
 use hobha_domain::*;
-use hobha_llm::{ChatProvider, ProviderError};
-use hobha_orchestrator::{Connect, Conversation, Files, Live, Parts, Providers, Refused, create};
-use hobha_store::{AppSettings, Documents, EventStore, ModelChoice, NewDocument, NewSession};
+use hobha_llm::ProviderError;
+use hobha_orchestrator::{Conversation, Files, Live, Parts, Refused, create};
+use hobha_store::{AppSettings, Documents, EventStore, ModelChoice, NewDocument};
 use hobha_testkit::{MemoryStore, MockProvider, MockReply, TestClock};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-const WRITER: Uuid = Uuid::from_u128(77);
 const FILE: Uuid = Uuid::from_u128(88);
-
-/// The agents' models, and one more that writes the summaries.
-struct Models {
-    agents: Providers,
-    writer: Option<MockProvider>,
-}
-
-#[async_trait]
-impl Connect for Models {
-    async fn connect(&self, _: &NewSession) -> Providers {
-        self.agents.clone()
-    }
-
-    async fn provider(&self, id: Uuid) -> Option<Arc<dyn ChatProvider>> {
-        assert_eq!(id, WRITER);
-        Some(Arc::new(self.writer.clone()?))
-    }
-}
 
 /// A file that is too long to be read whole, unless `whole` has something.
 #[derive(Default)]

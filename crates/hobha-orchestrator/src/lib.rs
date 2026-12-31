@@ -9,6 +9,7 @@ mod aloud;
 mod attempts;
 mod calls;
 mod conversation;
+mod early;
 mod known;
 mod log;
 mod prepare;

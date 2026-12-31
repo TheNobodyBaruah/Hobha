@@ -567,7 +567,7 @@ fn add(sum: &mut Usage, more: Usage) {
         .map(|(one, other)| one + other);
 }
 
-fn usage_event(agent: Option<AgentId>, model: String, usage: Usage) -> EventPayload {
+pub(crate) fn usage_event(agent: Option<AgentId>, model: String, usage: Usage) -> EventPayload {
     EventPayload::UsageRecorded {
         agent,
         model,

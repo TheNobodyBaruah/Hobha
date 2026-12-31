@@ -47,7 +47,7 @@ pub struct Room {
     budgets: HashMap<AgentId, Budget>,
     /// The model that writes summaries.
     pub writer: Option<(Arc<dyn ChatProvider>, String)>,
-    writer_budget: Option<Budget>,
+    pub writer_budget: Option<Budget>,
     pub tools: Arc<dyn crate::Tools>,
     /// The tools that each agent could use. Filled before its first turn.
     pub toolboxes: HashMap<AgentId, Toolbox>,
@@ -222,6 +222,20 @@ impl Room {
         self.budgets.get(&agent).copied().unwrap_or_else(usual)
     }
 
+    /// Whether everything was found out that is needed before a turn of this agent.
+    pub fn knows(&self, agent: AgentId) -> bool {
+        self.budgets.contains_key(&agent) && self.toolboxes.contains_key(&agent)
+    }
+
+    /// The service counts more than Hobha does. `false` if the writer cannot read any less.
+    pub fn writer_reads_less(&mut self) -> bool {
+        let less = self.writer_budget.filter(|budget| budget.can_be_halved());
+        if let Some(budget) = less {
+            self.writer_budget = Some(budget.half());
+        }
+        less.is_some()
+    }
+
     pub fn read_less(&mut self, agent: AgentId) {
         let less = self.budget(agent).half();
         self.budgets.insert(agent, less);
@@ -229,10 +243,10 @@ impl Room {
 }
 
 /// How the attempt to write a summary ended.
-struct Written {
-    answer: Result<String, ProviderError>,
+pub(crate) struct Written {
+    pub answer: Result<String, ProviderError>,
     /// Also failed attempts can cost something.
-    usage: Vec<Usage>,
+    pub usage: Vec<Usage>,
 }
 
 impl Actor {
@@ -286,6 +300,10 @@ impl Actor {
                 .await?;
         }
         if let Some(task) = self.room.summary_for(&self.log, agent, &tools) {
+            // One that others will read as well may be on its way already, and there are never two at once.
+            if self.early.is_some() {
+                return self.wait_for_early_summary().await;
+            }
             return self.write_summary(agent, task).await;
         }
         if let Some(work) = self.room.search(&self.log, agent) {
@@ -329,21 +347,14 @@ impl Actor {
         let Some((provider, model)) = self.room.writer.clone() else {
             return Ok(()); // starting made sure that there is one
         };
-        let Some(budget) = self.room.writer_budget else {
+        if self.room.writer_budget.is_none() {
             // Now it is known how much can be summed up at once, so the task is made again.
             if let Some(window) = self.wait_for(provider.window(&model)).await? {
                 self.room.writer_budget = Some(Budget::new(None, window));
             }
             return Ok(());
-        };
-        let request = ChatRequest {
-            model: model.clone(),
-            messages: task.messages.clone(),
-            thinking: Thinking::Off, // or as little as the model can
-            max_output_tokens: None,
-            tools: Vec::new(),
-            may_call: false,
-        };
+        }
+        let request = summary_request(&model, &task);
         let Some(written) = self.wait_for(write(&*provider, request)).await? else {
             return Ok(());
         };
@@ -351,10 +362,7 @@ impl Actor {
             self.record_usage(None, model.clone(), usage).await?;
         }
         let answer = match written.answer {
-            Err(ProviderError::TooLong(_)) if budget.can_be_halved() => {
-                self.room.writer_budget = Some(budget.half());
-                return Ok(());
-            }
+            Err(ProviderError::TooLong(_)) if self.room.writer_reads_less() => return Ok(()),
             Err(error) => Err(error.to_string()),
             Ok(answer) => task
                 .read(&answer)
@@ -372,8 +380,28 @@ impl Actor {
             },
         };
         self.log.record(payload).await?;
+        self.early_has_failed = false;
         Ok(())
     }
+}
+
+pub(crate) fn summary_request(model: &str, task: &SummaryTask) -> ChatRequest {
+    ChatRequest {
+        model: model.to_owned(),
+        messages: task.messages.clone(),
+        thinking: Thinking::Off, // or as little as the model can
+        max_output_tokens: None,
+        tools: Vec::new(),
+        may_call: false,
+    }
+}
+
+/// Without a second attempt.
+pub(crate) async fn write_once(provider: &dyn ChatProvider, request: ChatRequest) -> Written {
+    let mut usage = Vec::new();
+    let answer = timeout(LONGEST_SUMMARY, read(provider, request, &mut usage)).await;
+    let answer = answer.unwrap_or(Err(ProviderError::Silent(LONGEST_SUMMARY)));
+    Written { answer, usage }
 }
 
 async fn write(provider: &dyn ChatProvider, request: ChatRequest) -> Written {
