@@ -6,6 +6,7 @@
 //! happened.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -124,6 +125,8 @@ pub struct Actor {
     /// The user has fired, and it is not saved yet (ELM-14). Only `go_on` saves it, at a moment when it is sure that the
     /// conversation is running and nobody is speaking.
     pub(crate) users_shot: Option<Shot>,
+    /// For others to look at: whether there is one. It is true until the shot is saved, so that nobody can miss it between.
+    pub(crate) shot_waits: Arc<AtomicBool>,
     /// What the last answer about a tool was.
     pub(crate) said_yes: bool,
     /// What the user wrote during a turn, and whom they picked. Saved after it, because the end of a
@@ -176,6 +179,7 @@ impl Actor {
             grace_ends: None,
             scene_ends: None,
             users_shot: None,
+            shot_waits: Arc::default(),
             said_yes: false,
             meanwhile: Vec::new(),
         }
@@ -334,7 +338,7 @@ impl Actor {
             Request::Grant { agent, tool, mode } => self.grant(agent, tool, mode).await,
             Request::Fire { target, reason } => self.take_aim(target, &reason),
             Request::TakeBackShot => {
-                self.users_shot = None;
+                self.forget_shot();
                 Ok(())
             }
             Request::Skip { turn } => {

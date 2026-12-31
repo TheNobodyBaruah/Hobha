@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -355,6 +356,8 @@ pub struct Conversation {
     store: Arc<dyn EventStore>,
     commands: mpsc::Sender<Command>,
     live: broadcast::Sender<Live>,
+    /// Only the actor changes it.
+    shot_waits: Arc<AtomicBool>,
 }
 
 impl Conversation {
@@ -385,13 +388,16 @@ impl Conversation {
         }
         let kind = log.session.kind;
         let (commands, inbox) = mpsc::channel(COMMANDS);
-        tokio::spawn(Actor::new(log, parts, inbox).run());
+        let actor = Actor::new(log, parts, inbox);
+        let shot_waits = actor.shot_waits.clone();
+        tokio::spawn(actor.run());
         Ok(Conversation {
             id,
             kind,
             store,
             commands,
             live,
+            shot_waits,
         })
     }
 
@@ -498,6 +504,12 @@ impl Conversation {
         // An error means that it has closed already.
         let _ = self.ask(Request::Leave).await;
         self.closed().await;
+    }
+
+    /// Has the user fired, and the shot is not saved yet, because somebody still speaks (ELM-14)?
+    #[must_use]
+    pub fn shot_waits(&self) -> bool {
+        self.is_open() && self.shot_waits.load(Ordering::Acquire)
     }
 
     /// False once it has ended, halted or been closed.

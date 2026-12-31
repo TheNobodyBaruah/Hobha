@@ -32,7 +32,11 @@ Newest first. Each entry says what was decided and why.
 - **Whoever is only thinking has said nothing,** so coming back does not wait for them, and their message is not hidden. If the user lets thoughts into
   the video, a thought counts as words: the turn is hidden, and coming back waits for its end.
 - **A message that the user writes while an agent is speaking under the holding screen is saved after that agent's message.** If the user comes back
-  meanwhile, their own message is in the video. The same is true for a shot of the user that begins only after the click on “Come back”: its reason is seen.
+  meanwhile, their own message is in the video.
+- **A shot of the user that waits under the holding screen is hidden with its reason,** also if the click on “Come back” comes before the shot (the owner's
+  decision, 2026-12-31). The reason was typed while the video was held back. So coming back waits for the speaker, the shot and its scene. The conversation
+  itself says whether a shot waits (`Conversation::shot_waits`), so one that was taken back or has no effect any more holds nothing up. If the recording ends
+  while the shot still waits, a later recording can show the reason.
 - **Every holding screen has a number, and "Come back" names it.** So a click that arrives late cannot end a holding screen that came after it.
 - **The words of an agent are hidden by the event that began its turn,** so that a message, its words before a tool, its thoughts and the reason of its
   shot go together. Everything else, such as a message of the user, has its own number.

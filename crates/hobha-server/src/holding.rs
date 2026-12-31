@@ -20,12 +20,16 @@ pub struct Table {
     spoke: Option<Seq>,
     /// When the last shot was fired, until the next turn.
     shot: Option<DateTime<Utc>>,
+    /// The user has fired, and the shot waits for the end of a turn.
+    shot_waits: bool,
     hold: Hold,
     /// Each time that the holding screen comes has a number. So nobody can end one that they have not seen.
     number: u64,
     /// Where the part begins that the holding screen of now hides.
     now: Option<Seq>,
     hidden: Vec<HeldBack>,
+    /// The part of now, if it was made longer and nobody has saved that yet.
+    grown: Option<HeldBack>,
     /// The recording is over, and only its last pictures are still written.
     over: bool,
 }
@@ -138,10 +142,25 @@ impl Table {
                 if let (Author::Agent(_), Some(open)) = (shooter, self.open.take()) {
                     self.spoke = Some(open.began);
                 }
+                // The user typed the reason while the video was held back.
+                if let (Author::User, Hold::Returns, Some(from)) = (shooter, self.hold, self.now) {
+                    let to = Some(event.seq);
+                    self.grown = Some(self.set(HeldBack { from, to }));
+                }
             }
             EventPayload::SessionEnding { .. } => self.shot = None, // Stop does not wait for the scene
             _ => {}
         }
+    }
+
+    /// Has the user fired, and the shot still waits for the end of a turn (ELM-14)?
+    pub fn shot_waits(&mut self, waits: bool) {
+        self.shot_waits = waits;
+    }
+
+    /// The hidden part, if it has grown since it was saved.
+    pub fn grown(&mut self) -> Option<HeldBack> {
+        self.grown.take()
     }
 
     /// The holding screen comes. What it hides is said by [`Table::hides`], when the newest events are known.
@@ -167,6 +186,7 @@ impl Table {
     }
 
     fn set(&mut self, part: HeldBack) -> HeldBack {
+        self.grown = None;
         self.hidden.retain(|other| other.from != part.from);
         self.hidden.push(part);
         part
@@ -187,7 +207,8 @@ impl Table {
         };
         self.hold = Hold::Returns;
         if let Some(open) = &mut self.open {
-            open.words |= open.thought && thoughts;
+            // A shot that waits is hidden too, and with it everything until then.
+            open.words |= open.thought && thoughts || self.shot_waits;
         }
         // Whoever is only thinking has said nothing that has to be hidden.
         let to = match &self.open {
@@ -203,7 +224,7 @@ impl Table {
 
     /// Is it over what the user has held back?
     pub fn may_go(&self, now: DateTime<Utc>) -> bool {
-        if !self.returns() {
+        if !self.returns() || self.shot_waits {
             return false;
         }
         let part = self.hidden.last().and_then(|part| part.to);
@@ -452,6 +473,66 @@ mod tests {
         trial.happens(EventPayload::SessionEnding {
             reason: hobha_domain::EndReason::UserStopped,
         });
+        assert!(trial.may_go());
+    }
+
+    /// The user has fired under the holding screen, and the shot waits for the end of the turn. The reason was typed while
+    /// the video was held back, so it stays hidden, also if the click on "Come back" was faster (the owner's decision).
+    #[test]
+    fn liv_07_elm_14_a_shot_of_the_user_that_waits_is_hidden_with_its_reason() {
+        for with_words in [true, false] {
+            let mut trial = Trial::new();
+            trial.says();
+            let turn = trial.begins();
+            if with_words {
+                trial.words(turn);
+            }
+            trial.held();
+            trial.table.shot_waits(true);
+            // Also if the agent has only thought so far: what it says now is under the holding screen.
+            assert!(trial.back() >= turn);
+            assert!(!trial.may_go());
+            trial.words(turn);
+            trial.ends();
+            assert!(!trial.may_go(), "the shot is not fired yet");
+            let fired = trial.happens(shot(Author::User));
+            trial.table.shot_waits(false);
+            let part = trial.table.hidden().last().copied().unwrap();
+            assert_eq!(part.to, Some(Seq(fired)));
+            assert_eq!(trial.table.grown(), Some(part), "it has to be saved");
+            assert_eq!(trial.table.grown(), None);
+            assert!(!trial.may_go(), "the scene goes on");
+            trial.now += SCENE;
+            assert!(trial.may_go());
+            trial.table.go();
+            // What comes now is seen, also a shot.
+            trial.says();
+            trial.happens(shot(Author::User));
+            assert_eq!(trial.table.hidden().last(), Some(&part));
+        }
+    }
+
+    #[test]
+    fn liv_07_elm_14_a_shot_does_not_end_the_hidden_part_before_the_user_comes_back() {
+        let mut trial = Trial::new();
+        trial.says();
+        trial.held();
+        trial.happens(shot(Author::User));
+        assert_eq!(trial.table.hidden()[0].to, None);
+        assert_eq!(trial.table.grown(), None);
+    }
+
+    #[test]
+    fn liv_07_elm_14_a_shot_that_is_taken_back_holds_nothing_up() {
+        let mut trial = Trial::new();
+        let turn = trial.begins();
+        trial.words(turn);
+        trial.held();
+        trial.table.shot_waits(true);
+        trial.back();
+        trial.ends();
+        assert!(!trial.may_go());
+        trial.table.shot_waits(false);
         assert!(trial.may_go());
     }
 

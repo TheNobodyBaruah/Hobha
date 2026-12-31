@@ -228,6 +228,15 @@ impl Studio {
         }
     }
 
+    /// A shot has made the hidden part longer.
+    async fn save_grown(&self, current: &Current) {
+        let _others_wait = current.holding.lock().await;
+        let grown = current.table().grown();
+        if let Some(part) = grown {
+            self.save_hidden(current, part).await;
+        }
+    }
+
     async fn view(&self) -> RecorderView {
         let current = self.state.borrow().current().cloned();
         let running = match current {
@@ -409,8 +418,12 @@ impl Current {
     }
 
     async fn catch_up(&self, rooms: &Rooms) -> Result<(), StoreError> {
+        // First the shot and then the events. If it does not wait any more, it is among them.
+        let waits = rooms.shot_waits(self.session).await;
         let events = rooms.store.events(self.session).await?;
-        self.table().catch_up(&events);
+        let mut table = self.table();
+        table.catch_up(&events);
+        table.shot_waits(waits);
         Ok(())
     }
 
@@ -660,6 +673,7 @@ async fn look_after(rooms: Arc<Rooms>, current: Arc<Current>) {
     if let Err(error) = current.catch_up(&rooms).await {
         eprintln!("The end of what a video may not show is not known exactly: {error}");
     }
+    rooms.studio.save_grown(&current).await;
     let others_wait = current.holding.lock().await; // a click that is still being saved
     let hidden = current.table().end();
     if let Some(part) = hidden {
@@ -730,11 +744,14 @@ async fn bring_back(rooms: &Rooms, current: &Current) {
     loop {
         current.returns.notified().await;
         while current.table().returns() {
+            let waits = rooms.shot_waits(current.session).await;
+            current.table().shot_waits(waits);
             // A shot is saved together with the last words, but announced after them. So the store is asked before it goes.
             if current.table().may_go(rooms.clock().now()) && current.catch_up(rooms).await.is_ok()
             {
                 current.go_if_over(rooms.clock().now());
             }
+            rooms.studio.save_grown(current).await;
             sleep(SOON).await;
         }
     }

@@ -13,7 +13,7 @@ use hobha_domain::*;
 use hobha_media::{CaptureProblem, RecordProblem, Why};
 use hobha_server::*;
 use hobha_store::{EventStore, Recordings, SavedRecording};
-use hobha_testkit::{MemoryStore, PretendRecorder};
+use hobha_testkit::{MemoryStore, MockReply, PretendRecorder};
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 use tokio::time::sleep;
@@ -56,16 +56,23 @@ impl Trial {
     }
 
     async fn on(store: Arc<MemoryStore>, folder: &Folder) -> Trial {
+        Trial::with(hangs("Tea is"), store.clone(), store, folder).await
+    }
+
+    /// `slow` is the same store, or one around it.
+    async fn with(
+        reply: MockReply,
+        slow: Arc<dyn EventStore>,
+        store: Arc<MemoryStore>,
+        folder: &Folder,
+    ) -> Trial {
         let recorder = Arc::new(PretendRecorder::default());
-        let mocks = Mocks {
-            reply: hangs("Tea is"),
-            times: 9,
-        };
+        let mocks = Mocks { reply, times: 9 };
         let options = Options {
             recorder: recorder.clone(),
             recordings: store.clone(),
             videos: folder.0.clone(),
-            ..options(store.clone(), Arc::new(mocks))
+            ..options(slow, Arc::new(mocks))
         };
         Trial {
             api: Api::start(options).await,
@@ -576,6 +583,66 @@ async fn liv_07_the_holding_screen_comes_at_once_and_goes_after_the_message() {
     // The way back changes nothing any more.
     let again = trial.come_back(screen.number).await;
     assert_eq!(again.status(), StatusCode::OK);
+}
+
+/// The user fires under the holding screen, and clicks "Come back" while the shot still waits for the speaker.
+#[tokio::test]
+async fn liv_07_elm_14_the_reason_of_a_shot_that_waits_is_never_in_the_video() {
+    let words = "One two three four five six seven eight nine ten";
+    // An agent that only thinks holds nothing up otherwise.
+    tokio::join!(
+        fires_and_comes_back("", words),
+        fires_and_comes_back(words, "Tea")
+    );
+}
+
+async fn fires_and_comes_back(thought: &str, text: &str) {
+    let folder = Folder::new();
+    let reply = MockReply {
+        thought: thought.into(),
+        word_time: Duration::from_millis(300),
+        ..says(text)
+    };
+    let store = Arc::new(MemoryStore::default());
+    let slow = Arc::new(SlowStore(store.clone()));
+    let trial = Trial::with(reply, slow, store, &folder).await;
+    let mut new = new_session(&["Sam", "Riya", "Tom"]);
+    new["settings"]["floor_policy"] = json!("round_robin");
+    new["settings"]["shots"] = json!({ "enabled": false, "user_may_fire": true, "rounds_without_shots": 2, "max_shots": null });
+    let new = trial.api.create(new).await;
+    let id = new.id;
+    // First the recording. Whoever has the turn when it begins counts as somebody who has spoken.
+    trial.record(id).await;
+    trial.api.done(&path(id, "/start"), json!(null)).await;
+    let begun = |update: &Update| matches!(update, Update::Text { .. } | Update::Thought { .. });
+    trial.api.watch(id, 0).await.wait_for(begun).await;
+    let screen = holding(&trial.hold().await.recorder).unwrap();
+    let shot = json!({ "target": new.agents[2].id, "reason": "You told a secret." });
+    trial.api.done(&path(id, "/shot"), shot).await;
+    let back = trial.come_back(screen.number).await;
+    assert_eq!(back.status(), StatusCode::OK);
+    let fired = |events: &[Event]| {
+        let is_it = |event: &&Event| matches!(event.payload, EventPayload::ShotFired { .. });
+        events.iter().find(is_it).map(|event| (event.seq, event.at))
+    };
+    let events = trial.store.events(id).await.unwrap();
+    assert_eq!(fired(&events), None, "it still waits");
+    // Known at the click, because the shot can still be taken back in the middle of the message.
+    let is_turn = |event: &&Event| matches!(event.payload, EventPayload::TurnStarted { .. });
+    let turn = events.iter().rfind(is_turn).unwrap().seq;
+    assert!(hidden(&trial.now().await)[0].to.unwrap() >= turn);
+    let now = trial.until(|now| holding(now).is_none()).await;
+    let events = trial.store.events(id).await.unwrap();
+    let (seq, at) = fired(&events).expect("the video came back before the shot");
+    assert!((chrono::Utc::now() - at).num_milliseconds() >= 3900);
+    let part = hidden(&now)[0];
+    assert!(
+        part.from < seq && part.to.unwrap() >= seq,
+        "{part:?} {seq:?}"
+    );
+    // Another recording knows it too.
+    let saved = trial.store.held_back(id).await.unwrap();
+    assert_eq!(saved[0].to, part.to);
 }
 
 /// The key only cuts. So a click on "Come back" that was on its way must not end the holding screen that came after it.

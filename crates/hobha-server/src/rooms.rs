@@ -264,6 +264,13 @@ impl Rooms {
         Ok(())
     }
 
+    /// Has the user fired in this conversation, and the shot still waits (ELM-14)? It never opens a conversation.
+    pub async fn shot_waits(&self, id: SessionId) -> bool {
+        let room = self.room(id);
+        let talk = room.talk.lock().await;
+        talk.as_ref().is_some_and(Conversation::shot_waits)
+    }
+
     fn room(&self, id: SessionId) -> Arc<Room> {
         let mut rooms = self.rooms.lock().unwrap();
         // Somebody may look at hundreds of old conversations, and each room takes some memory.
