@@ -982,6 +982,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 - M8.5 Automatic camera (STG-09).
 - M8.2 Holding screen, and on-air protection also for a stream.
 - M8.6 A summary is prepared while others still speak, so that nobody waits half a minute for it (CTX-03).
+- M8.7 A new look for the app, in the owner's colours and with the owner's pattern. First drafts to choose from, then the conversation screen, then the other screens.
 - M8.3 Streaming with a stream key; stream health; reconnecting.
 - M8.4 Google sign-in and creating broadcasts.
 

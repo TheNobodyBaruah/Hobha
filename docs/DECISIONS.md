@@ -2,6 +2,21 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31: A new look for the app, before streaming (planned for M8.7)
+
+**What the owner decided**
+
+- **The app gets a new look, in a milestone of its own before M8.3.** Viewers of a stream will see this window, and M8.3 adds new buttons and a screen of
+  its own. With the look first, these are built only once.
+- **Drafts first.** The owner chooses from pictures of the conversation screen before any code of the app changes. Then come the conversation screen and the
+  basic style, and then the other screens.
+- **The colours are red, black and white,** taken from a picture of the owner.
+- **The pattern of the owner is prominent,** and not only a small decoration. It is a woven one, red on white, with borders of lines and small triangles.
+- **The website e2b.dev is an inspiration** for the layout. Nothing of it is copied: no logo, text, picture or font.
+- **The "o" in "Hobha" becomes a round sign,** after a picture of the owner, but in the same colours as the rest.
+
+Everything else is still open, and the owner is asked before it is built.
+
 ## 2026-12-31: A summary is written while others still speak (M8.6, CTX-03, VOI-04)
 
 **What the owner decided**
