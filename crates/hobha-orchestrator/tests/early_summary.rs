@@ -601,11 +601,11 @@ async fn ctx_03_an_early_summary_is_only_about_what_was_saved() {
                 pass(Duration::from_millis(500)).await;
             }
             let events = talk.table.events().await;
-            let up_to = events.iter().filter_map(|event| match event.payload {
+            let up_to = events.iter().rev().find_map(|event| match event.payload {
                 EventPayload::SummaryCreated { up_to, .. } => Some(up_to),
                 _ => None,
             });
-            let up_to = up_to.last().unwrap();
+            let up_to = up_to.unwrap();
             assert!(
                 up_to <= saved,
                 "{sentences} sentences: {up_to:?} of {saved:?}"
