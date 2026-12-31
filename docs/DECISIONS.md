@@ -12,10 +12,11 @@ Newest first. Each entry says what was decided and why.
   basic style, and then the other screens.
 - **The colours are red, black and white,** taken from a picture of the owner.
 - **The pattern of the owner is prominent,** and not only a small decoration. It is a woven one, red on white, with borders of lines and small triangles.
-- **The website e2b.dev is an inspiration** for the layout. Nothing of it is copied: no logo, text, picture or font.
+- **The website e2b.dev can be an inspiration** for the screens.
 - **The "o" in "Hobha" becomes a round sign,** after a picture of the owner, but in the same colours as the rest.
 
-Everything else is still open, and the owner is asked before it is built.
+Everything else is still open, and the owner is asked before it is built. From STG-15 follows that nothing of that website is copied: no logo, text, picture
+or font.
 
 ## 2026-12-31: A summary is written while others still speak (M8.6, CTX-03, VOI-04)
 
