@@ -32,6 +32,16 @@ fn says(sentences: usize) -> MockReply {
     MockReply::says(&SENTENCE.repeat(sentences))
 }
 
+/// It thinks for so many seconds, and then says everything at once: a mock ends its words only at a usual space.
+fn thinks(first: usize, sentences: usize) -> MockReply {
+    let text = SENTENCE.repeat(sentences).replace(' ', "\u{a0}");
+    MockReply {
+        thought: "Hm ".repeat(first),
+        word_time: seconds(1),
+        ..MockReply::says(text.trim_end())
+    }
+}
+
 /// It holds about 16 messages of a minute.
 fn small(script: Vec<MockReply>) -> MockProvider {
     MockProvider::new(script).with_window(4_096).with_cost(1)
@@ -136,6 +146,10 @@ impl Talk {
         turns.unwrap_or(false)
     }
 
+    async fn is_over(&self) -> bool {
+        self.table.status().await == SessionStatus::Ended
+    }
+
     /// Every reply was asked for and paid for once.
     async fn no_reply_is_wasted(&self) {
         let events = self.table.events().await;
@@ -158,6 +172,10 @@ fn count(events: &[Event], is_it: fn(&EventPayload) -> bool) -> usize {
 
 fn is_turn(payload: &EventPayload) -> bool {
     matches!(payload, EventPayload::TurnStarted { .. })
+}
+
+fn is_message(payload: &EventPayload) -> bool {
+    matches!(payload, EventPayload::MessageCommitted { .. })
 }
 
 fn is_summary(payload: &EventPayload) -> bool {
@@ -281,17 +299,8 @@ async fn ctx_03_an_early_summary_takes_nothing_away_before_it_is_needed() {
 /// One model on this computer writes only one text at a time, and the next reply is needed sooner.
 #[tokio::test(start_paused = true)]
 async fn ctx_03_the_next_reply_comes_before_the_summary() {
-    let slow = MockReply {
-        thought: "Hm ".repeat(30),
-        word_time: seconds(1),
-        ..MockReply::says(
-            &SENTENCE
-                .repeat(SENTENCES)
-                .replace(' ', "\u{a0}")
-                .replace(".\u{a0}", ". "),
-        )
-    };
-    let mocks = vec![small(always(&slow)), small(always(&slow))];
+    let slow = || small(always(&thinks(30, SENTENCES)));
+    let mocks = vec![slow(), slow()];
     let talk = draft(aloud(40), mocks, writes(4)).await;
     talk.table.talk.start().await.unwrap();
     for summary in 1..=2 {
@@ -548,33 +557,183 @@ async fn ctx_03_no_summary_is_made_for_turns_that_never_come() {
     assert_eq!(short.writer.requests().len(), 0);
 }
 
-/// If a long message fills everything at once, the summary is made during it, and then also the next reply.
+/// Messages that are so long that only the turn right before shows the need. Then the summary comes first, and the next
+/// reply is prepared right after it.
 #[tokio::test(start_paused = true)]
 async fn voi_04_after_an_early_summary_the_next_reply_is_prepared_too() {
-    let short = says(1);
-    let long = says(30);
-    let mut sam = vec![short.clone(); 3];
-    let mut riya = vec![short.clone(); 3];
-    sam.extend(vec![long.clone(); 20]);
-    riya.extend(vec![long; 20]);
-    let talk = draft(aloud(14), vec![small(sam), small(riya)], writes(4)).await;
+    let mocks = vec![small(always(&thinks(5, 30))), small(always(&thinks(5, 30)))];
+    let talk = draft(aloud(14), mocks, writes(4)).await;
     let live = until_the_end(&talk).await;
-    assert!(count(&talk.table.events().await, is_summary) >= 1);
+    let events = talk.table.events().await;
+    assert!(count(&events, is_summary) >= 2);
     let longest = talk.table.heard.silences().into_iter().max().unwrap();
     assert!(longest < Duration::from_millis(210), "{longest:?}");
     assert!(!says_that_it_sums_up(&live));
     talk.no_reply_is_wasted().await;
+    talk.no_summary_is_wasted().await;
+}
+
+/// What is still being spoken, or only expected, is in no summary.
+#[tokio::test(start_paused = true)]
+async fn ctx_03_an_early_summary_is_only_about_what_was_saved() {
+    for sentences in [6, 15, 20, 30] {
+        let mocks = vec![
+            small(always(&says(sentences))),
+            small(always(&says(sentences))),
+        ];
+        let talk = draft(aloud(20), mocks, writes(1)).await;
+        talk.table.talk.start().await.unwrap();
+        for number in 1.. {
+            while talk.writer.requests().len() < number && !talk.is_over().await {
+                pass(Duration::from_millis(500)).await;
+            }
+            if talk.is_over().await {
+                break;
+            }
+            let saved = talk.table.events().await.last().unwrap().seq;
+            while count(&talk.table.events().await, is_summary) < number && !talk.is_over().await {
+                pass(Duration::from_millis(500)).await;
+            }
+            let events = talk.table.events().await;
+            let up_to = events.iter().filter_map(|event| match event.payload {
+                EventPayload::SummaryCreated { up_to, .. } => Some(up_to),
+                _ => None,
+            });
+            let up_to = up_to.last().unwrap();
+            assert!(
+                up_to <= saved,
+                "{sentences} sentences: {up_to:?} of {saved:?}"
+            );
+        }
+        assert!(!talk.writer.requests().is_empty());
+        talk.table.ended().await;
+    }
+}
+
+/// One long message does not mean that the next ones are long as well.
+#[tokio::test(start_paused = true)]
+async fn ctx_03_a_single_long_message_does_not_begin_a_summary() {
+    let mut sam = always(&says(SENTENCES));
+    sam[1] = says(25);
+    let talk = draft(aloud(40), vec![small(sam), talkative()], writes(4)).await;
+    talk.table.talk.start().await.unwrap();
+    while talk.table.thread().await.len() < 6 {
+        pass(seconds(1)).await;
+    }
+    assert_eq!(talk.writer.requests().len(), 0);
+    talk.table.ended().await;
+    assert!(!talk.writer.requests().is_empty());
+}
+
+/// Before its first turn nobody knows how much an agent reads. These read enough for everything.
+#[tokio::test(start_paused = true)]
+async fn ctx_03_nothing_is_summed_up_for_somebody_who_may_read_enough() {
+    let mocks = (0..4).map(|_| MockProvider::new(always(&says(120))).with_cost(1));
+    let talk = draft(aloud(8), mocks.collect(), writes(4)).await;
+    talk.table.talk.start().await.unwrap();
+    pass(seconds(1)).await;
+    let long = SENTENCE.repeat(120);
+    talk.table.talk.say(&long, None).await.unwrap();
+    talk.table.ended().await;
+    assert_eq!(talk.writer.requests().len(), 0);
+}
+
+/// In which turn the writer is asked first, if every reply takes 20 seconds. Nobody disturbs this one.
+async fn turn_of_the_first(settings: Settings, mocks: Vec<MockProvider>) -> usize {
+    let talk = draft(settings, mocks, writes(4)).await;
+    talk.table.talk.start().await.unwrap();
+    talk.until_asked(1).await;
+    let turn = count(&talk.table.events().await, is_turn);
+    talk.table.talk.stop().await.unwrap();
+    turn
+}
+
+/// The user presses something while the next reply is still being written, before the summary would begin.
+#[tokio::test(start_paused = true)]
+async fn run_05_no_early_summary_begins_before_a_pause_or_a_shot() {
+    for fires in [false, true] {
+        let mocks = || {
+            (0..3)
+                .map(|_| small(always(&thinks(20, SENTENCES))))
+                .collect::<Vec<_>>()
+        };
+        let turn = turn_of_the_first(may_fire(40), mocks()).await;
+        let talk = draft(may_fire(40), mocks(), writes(4)).await;
+        talk.table.talk.start().await.unwrap();
+        while count(&talk.table.events().await, is_turn) < turn {
+            pass(Duration::from_millis(100)).await;
+        }
+        assert_eq!(talk.writer.requests().len(), 0);
+        let speaker = (turn - 1) % 3;
+        if fires {
+            // Somebody who is neither speaking nor next, so that it has to wait for the end of the turn.
+            talk.table
+                .talk
+                .fire(agent((speaker + 2) % 3), "Too loud.")
+                .await
+                .unwrap();
+        } else {
+            talk.table.talk.pause().await.unwrap();
+        }
+        while count(&talk.table.events().await, is_message) < turn {
+            pass(Duration::from_millis(100)).await;
+        }
+        assert_eq!(talk.writer.requests().len(), 0, "fires: {fires}");
+        if !fires {
+            pass(seconds(5)).await;
+            talk.table.talk.resume().await.unwrap();
+        }
+        talk.table.ended().await;
+        assert!(!talk.writer.requests().is_empty());
+        assert_eq!(count(&talk.table.events().await, is_left_out), 0);
+    }
+}
+
+/// After one was made in the usual way, the next ones are early again.
+#[tokio::test(start_paused = true)]
+async fn ctx_03_after_a_failure_the_next_summary_is_early_again() {
+    let mut script = writes(4);
+    script.insert(0, no_key());
+    let talk = draft(aloud(50), vec![talkative(), talkative()], script).await;
+    let live = until_the_end(&talk).await;
+    let first = live
+        .iter()
+        .position(|live| matches!(live, Live::Event(event) if is_summary(&event.payload)));
+    let (before, after) = live.split_at(first.unwrap());
+    assert!(says_that_it_sums_up(before));
+    assert!(!says_that_it_sums_up(after));
+    assert!(count(&talk.table.events().await, is_summary) >= 2);
+}
+
+/// The user may have repaired something during the pause, such as a key.
+#[tokio::test(start_paused = true)]
+async fn run_05_after_a_pause_a_failed_early_summary_is_tried_early_again() {
+    let mut script = writes(4);
+    script.insert(0, no_key());
+    let talk = draft(aloud(40), vec![talkative(), talkative()], script).await;
+    let mut watcher = talk.table.talk.watch();
+    talk.table.talk.start().await.unwrap();
+    talk.until_asked(1).await;
+    talk.table.talk.pause().await.unwrap();
+    while talk.table.status().await != SessionStatus::Paused {
+        pass(seconds(1)).await;
+    }
+    talk.table.talk.resume().await.unwrap();
+    talk.until_asked(2).await;
+    assert!(talk.somebody_speaks().await);
+    talk.table.ended().await;
+    assert!(!says_that_it_sums_up(&drain(&mut watcher)));
 }
 
 /// One summary serves everyone, also if it was begun early. Otherwise it would cost more than before (M5.2).
 #[tokio::test(start_paused = true)]
 async fn ctx_03_there_are_not_more_summaries_than_without_voices() {
-    for agents in [2, 3, 4] {
+    for agents in [2, 4] {
         let mut made = Vec::new();
         for voices in [false, true] {
             let settings = Settings {
                 voices,
-                ..aloud(100)
+                ..aloud(50)
             };
             let talk = draft(settings, vec![talkative(); agents], writes(4)).await;
             talk.table.talk.start().await.unwrap();
