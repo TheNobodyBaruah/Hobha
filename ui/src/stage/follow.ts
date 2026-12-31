@@ -3,10 +3,16 @@
 
 import { BEATS, sceneAt, type Shot } from './scene'
 
-/** How long one move takes. Slower than the double-click, because nobody asked for this one. */
+/** How long one move takes at least. Slower than the double-click, because nobody asked for this one. */
 export const MOVE_MS = 1600
-/** At least this long from the beginning of one move to the next. Short answers and a fast replay would throw it around. */
-export const REST_MS = 4000
+/** The farther it goes around the table, the longer it takes: so many radians in a second, about 40 degrees. */
+const SPEED = 0.7
+const LONGEST_MS = 4000
+/** It stands still for at least this long after a move. Short answers and a fast replay would throw it around. */
+export const REST_MS = 2400
+
+/** How long a move takes that goes so far around the table, in radians. */
+export const moveTime = (turn: number): number => Math.min(LONGEST_MS, Math.max(MOVE_MS, (turn / SPEED) * 1000))
 
 /** What happens in the conversation, as far as the camera is concerned. */
 export interface Happens {
@@ -20,12 +26,13 @@ export interface Happens {
 export interface Move {
   /** Whom it goes to, or `null` for the whole table. */
   to: string | null
-  ms: number
+  /** In this time it has to be there. Otherwise it takes as long as the way needs. */
+  within: number | null
 }
 
 export class Follow {
   private to: string | null = null
-  private since = -Infinity
+  private free = -Infinity
 
   /** Whom it shows, or goes to right now. `null` for the whole table. */
   get shows(): string | null {
@@ -33,24 +40,26 @@ export class Follow {
   }
 
   /** Begins to follow. The camera can be anywhere before that. `jumps`: the room opens, and nothing was seen of it yet. */
-  begin(happens: Happens, now: number, jumps = false): Move {
-    const move = this.move(wanted(happens) ?? null, jumps ? 0 : MOVE_MS, now)
-    if (jumps) this.since = -Infinity // the first speaker does not have to wait
-    return move
+  begin(happens: Happens, jumps = false): Move {
+    return this.move(wanted(happens) ?? null, jumps ? 0 : null)
+  }
+
+  /** The stage knows how long the way is, and says when the camera is there. */
+  arrives(at: number): void {
+    this.free = at + REST_MS
   }
 
   /** What to do now. `wait`: there is somewhere to go, but it is too early. */
   next(happens: Happens, now: number): Move | 'wait' | null {
     const to = wanted(happens)
     if (to === undefined || to === this.to) return null
-    if (to === null) return this.move(to, happens.scene ? beforeTheShot(happens.scene, now) : MOVE_MS, now)
-    return now - this.since < REST_MS ? 'wait' : this.move(to, MOVE_MS, now)
+    if (to === null) return this.move(to, happens.scene ? beforeTheShot(happens.scene, now) : null)
+    return now < this.free ? 'wait' : this.move(to, null)
   }
 
-  private move(to: string | null, ms: number, now: number): Move {
+  private move(to: string | null, within: number | null): Move {
     this.to = to
-    this.since = now
-    return { to, ms }
+    return { to, within }
   }
 }
 

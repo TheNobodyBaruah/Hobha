@@ -33,8 +33,8 @@ let size: { width: number; height: number }
 let resized: () => void
 let now: number
 let next: FrameRequestCallback | null
-/** Longer than any wait and any move. */
-const LONG = REST_MS + MOVE_MS + 400
+/** Longer than any wait and any move together. */
+const LONG = MOVE_MS + REST_MS + 4000 + 400
 const steered = vi.fn()
 const picked = vi.fn()
 
@@ -51,6 +51,12 @@ function pass(ms: number) {
 }
 const at = () => (drawn.camera as PerspectiveCamera).position.clone()
 const moved = (from: Vector3) => at().distanceTo(from)
+/** From where the camera looks at the table, in degrees. */
+const side = () => {
+  const { x, z } = (drawn.camera as PerspectiveCamera).getWorldDirection(new Vector3())
+  return (Math.atan2(-x, -z) * 180) / Math.PI
+}
+const apart = (one: number, other: number) => Math.abs(((one - other + 540) % 360) - 180)
 
 async function open(view: Parameters<typeof Stage.open>[1]['view'] = null, calm = false) {
   stage = await Stage.open(canvas, {
@@ -108,7 +114,7 @@ test('stg-09 the camera goes to whoever speaks, slowly, and stands still while t
   pass(MOVE_MS / 2)
   const halfway = moved(whole)
   expect(halfway).toBeGreaterThan(0.2)
-  pass(MOVE_MS)
+  pass(LONG)
   const there = at()
   expect(moved(whole)).toBeGreaterThan(halfway)
   for (let said = 2; said < 200; said++) {
@@ -136,11 +142,11 @@ test('stg-09 whoever has to wait is shown even if the conversation stands still 
   stage.follow(true)
   pass(100)
   says('d')
-  pass(MOVE_MS + 100) // too soon for another move
+  pass(4100) // it is there, but it is too soon for another move
   const before = at()
   says('b')
   says('b', { runs: false })
-  pass(REST_MS + MOVE_MS + 200)
+  pass(LONG)
   expect(moved(before)).toBeGreaterThan(0.2)
   pass(2000)
   const pictures = drawn.times
@@ -188,7 +194,7 @@ test('stg-09 ui-05 a click on a figure picks it and does not stop the camera, al
   says('b')
   pass(MOVE_MS / 2)
   drag([102, 101])
-  pass(MOVE_MS)
+  pass(LONG)
   const there = at()
   expect(moved(quietly)).toBeGreaterThan(0.2)
   pass(3000)
@@ -232,23 +238,106 @@ test('stg-09 a new size of the window keeps the speaker in the picture', async (
   expect(moved(before)).toBeCloseTo(0)
 })
 
-test('stg-09 elm-07 a shot is seen with the whole table before it is fired', async () => {
+test('stg-09 elm-07 a shot is seen with the whole table before it is fired, from the side where the camera is', async () => {
   await open()
-  pass(16)
-  const whole = at()
+  stage.follow(true)
+  // `b` sits at the back, and `d` in front, so the camera has gone to the other side for `d`.
+  for (const [speaker, front] of [['b', true], ['d', false]] as const) { // prettier-ignore
+    says(speaker)
+    pass(LONG)
+    const [near, there] = [at(), side()]
+    expect(apart(there, 0) < 90, speaker).toBe(front)
+    const scene = { shooter: speaker, target: 'a', reason: '', at: 0, since: now, goes: true }
+    says(speaker, { scene })
+    pass(1150)
+    const whole = at()
+    expect(Math.hypot(whole.x, whole.z), 'it goes back').toBeGreaterThan(Math.hypot(near.x, near.z))
+    expect(apart(side(), there), 'but not around').toBeLessThan(0.1)
+    says(null, { scene })
+    pass(2850)
+    says(null)
+    pass(3000)
+    expect(moved(whole)).toBeCloseTo(0)
+  }
+})
+
+test('stg-09 elm-07 a shot in the middle of a move stops the turning', async () => {
+  await open()
   stage.follow(true)
   says('b')
   pass(LONG)
-  expect(moved(whole)).toBeGreaterThan(0.2)
-  const scene = { shooter: 'b', target: 'd', reason: '', at: 0, since: now, goes: true }
-  says('b', { scene })
+  says('d')
+  pass(1500)
+  const there = side()
+  says('d', { scene: { shooter: 'd', target: 'a', reason: '', at: 0, since: now, goes: true } })
   pass(1150)
+  const whole = at()
+  expect(apart(side(), there)).toBeLessThan(3)
+  pass(2000)
   expect(moved(whole)).toBeCloseTo(0)
-  says(null, { scene })
-  pass(2850)
-  says(null)
-  pass(3000)
-  expect(moved(whole)).toBeCloseTo(0)
+})
+
+test('stg-09 the camera turns the shorter way around, and only slowly', async () => {
+  await open()
+  stage.follow(true)
+  pass(16)
+  for (const speaker of ['a', 'b', 'c', 'd', 'a', 'c', 'a']) {
+    const start = side()
+    says(speaker)
+    let [way, before] = [0, start]
+    for (let i = 0; i < 80; i++) {
+      pass(100)
+      const step = apart(side(), before)
+      expect(step, 'in a tenth of a second').toBeLessThan(8)
+      way += step
+      before = side()
+    }
+    expect(way, `to ${speaker}`).toBeLessThan(181)
+    expect(way, `to ${speaker}`).toBeCloseTo(apart(start, side()), 0)
+  }
+})
+
+test('stg-09 stg-02 from the other side of the table, a new size changes only how far away it is, and the reset goes home', async () => {
+  await open()
+  pass(16)
+  const home = at()
+  stage.follow(true)
+  says('d')
+  pass(LONG)
+  const [there, before] = [side(), at()]
+  expect(apart(there, 0)).toBeGreaterThan(90)
+  size = { width: 500, height: 700 }
+  resized()
+  expect(moved(before)).toBeGreaterThan(0.5)
+  expect(apart(side(), there)).toBeLessThan(0.1)
+  size = { width: 1000, height: 700 }
+  resized()
+  expect(moved(before)).toBeCloseTo(0)
+  stage.reset()
+  for (let i = 0; i < 14; i++) {
+    const start = side()
+    pass(100)
+    expect(apart(side(), start), 'it does not whirl').toBeLessThan(20)
+  }
+  expect(moved(home)).toBeCloseTo(0)
+})
+
+test('stg-09 after every move the camera stands still for a while, however fast the speakers change', async () => {
+  await open()
+  stage.follow(true)
+  pass(16)
+  let [still, stops, before] = [0, 0, at()]
+  for (let i = 0; i < 2500; i++) {
+    if (i % 20 === 0) says(['a', 'd', 'b', 'c'][(i / 20) % 4]!)
+    pass(16)
+    if (moved(before) < 1e-6) still += 16
+    else if (still > 0) {
+      if (stops++) expect(still).toBeGreaterThan(REST_MS - 100)
+      still = 0
+    }
+    before = at()
+  }
+  expect(stops).toBeGreaterThan(4)
 })
 
 test('stg-02 without the automatic camera nothing moves by itself', async () => {

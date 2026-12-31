@@ -20,7 +20,7 @@ import type { Quality } from '../generated/Quality'
 import type { RoomTheme } from '../generated/RoomTheme'
 import type { Who } from './cast'
 import { Creature } from './creature'
-import { Follow, type Move } from './follow'
+import { Follow, type Move, moveTime } from './follow'
 import type { Furniture } from './furniture'
 import { towards } from './lives'
 import { loadModels } from './model'
@@ -34,7 +34,7 @@ import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Sho
 import { seats, USER_PLACE, type Place } from './seats'
 import { Shooting } from './shooting'
 import { type Theme, THEMES } from './theme'
-import { closeUp, type Kept, keepInside, nearerTo, TURN, turned, wholeTable, type View } from './view'
+import { between, closeUp, facing, type Kept, keepInside, nearerTo, type Shown, sideOf, TURN, turnBetween, turned, wholeTable, type View } from './view'
 
 export interface Person {
   id: string
@@ -125,6 +125,8 @@ export class Stage {
   private placed: View = { camera: new Vector3(), target: new Vector3() }
   /** The automatic camera, while it is on. */
   private follows: Follow | null = null
+  /** From which side of the table the automatic camera looks, or will look when it is there. */
+  private side = 0
   /** Nobody has moved the camera, so it goes on showing the whole table when the window changes. */
   private untouched = true
   private pressed: { x: number; y: number; held: boolean; far: boolean } | null = null
@@ -230,7 +232,7 @@ export class Stage {
     this.follows = on ? new Follow() : null
     if (!this.follows) return
     // Before the first picture there is nothing to glide away from.
-    this.lead(this.follows.begin(this.scenery, performance.now(), this.before === 0))
+    this.lead(this.follows.begin(this.scenery, this.before === 0), performance.now())
   }
 
   focus(id: string): void {
@@ -243,7 +245,9 @@ export class Stage {
   reset(): void {
     this.steer()
     this.untouched = true
-    this.goTo(this.whole())
+    const whole = this.whole()
+    // From the other side of the table, the usual time would be a whirl.
+    this.goTo(whole, GLIDE_MS * Math.max(1, turnBetween(this.here(), whole)))
   }
 
   dispose(): void {
@@ -288,8 +292,11 @@ export class Stage {
     this.draw()
   }
 
-  private whole(): View {
-    const { fov, ...view } = wholeTable(this.camera.aspect)
+  private whole(side = 0): View {
+    return this.seeing(wholeTable(this.camera.aspect, side))
+  }
+
+  private seeing({ fov, ...view }: Shown): View {
     this.camera.fov = fov
     this.camera.updateProjectionMatrix()
     return view
@@ -303,16 +310,25 @@ export class Stage {
     this.draw()
   }
 
-  /** The automatic camera goes somewhere. */
-  private lead({ to, ms }: Move): void {
-    this.goTo(this.framed(to), ms)
+  /** The automatic camera goes somewhere: to where it sees the speaker's face, or only back until it sees everyone. */
+  private lead({ to, within }: Move, now: number): void {
+    const here = this.here()
+    const one = to === null ? undefined : this.seated.get(to)
+    this.side = one ? facing(one.place, sideOf(here)) : sideOf(here)
+    const view = this.framed(to)
+    const ms = within ?? moveTime(turnBetween(here, view))
+    if (ms > 0) this.follows?.arrives(now + ms) // when the room opens, the first speaker does not have to wait
+    this.goTo(view, ms)
   }
 
-  /** What the automatic camera sees of somebody, or of the whole table. */
+  /** What the automatic camera sees of somebody, or of the whole table, from its side. */
   private framed(id: string | null): View {
-    const whole = this.whole()
     const one = id === null ? undefined : this.seated.get(id)
-    return one ? nearerTo(one.place, whole) : whole
+    return one ? this.seeing(nearerTo(one.place, this.camera.aspect, this.side)) : this.whole(this.side)
+  }
+
+  private here(): View {
+    return { camera: this.camera.position.clone(), target: this.controls.target.clone() }
   }
 
   private goTo(to: View, ms = GLIDE_MS): void {
@@ -321,8 +337,7 @@ export class Stage {
       this.put(to)
       return
     }
-    const from = { camera: this.camera.position.clone(), target: this.controls.target.clone() }
-    this.glide = { from, to, ms, start: null }
+    this.glide = { from: this.here(), to, ms, start: null }
     this.draw()
   }
 
@@ -336,7 +351,7 @@ export class Stage {
     this.before = now
     const move = this.follows?.next(this.scenery, now)
     if (move === 'wait') this.draw() // also if nothing else moves
-    else if (move) this.lead(move)
+    else if (move) this.lead(move, now)
     if (this.glide) this.step(now)
     this.act(now, seconds)
     const seen = this.canvas.clientWidth > 0
@@ -437,7 +452,7 @@ export class Stage {
     const part = Math.min(1, (now - start) / ms)
     const soft = part * part * (3 - 2 * part) // begins and ends slowly
     if (part === 1) this.glide = null
-    this.put({ camera: from.camera.clone().lerp(to.camera, soft), target: from.target.clone().lerp(to.target, soft) })
+    this.put(between(from, to, soft))
   }
 
   private placeNames(): void {
@@ -477,7 +492,7 @@ export class Stage {
     this.camera.updateProjectionMatrix()
     if (this.untouched || this.follows) {
       this.glide = null
-      this.put(this.framed(this.follows?.shows ?? null))
+      this.put(this.follows ? this.framed(this.follows.shows) : this.whole())
     }
     // A new size empties the picture. Without this, the room would be blank until the next one is drawn.
     if (this.seated.size) this.paint()
