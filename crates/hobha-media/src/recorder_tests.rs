@@ -4,6 +4,7 @@
 use std::env;
 use std::process::Command;
 use std::sync::atomic::AtomicI32;
+use std::sync::{Condvar, LazyLock, PoisonError};
 
 use super::*;
 use crate::window::Watching;
@@ -14,6 +15,13 @@ const RED: [u8; 3] = [220, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
 /// The cover, as red, green and blue.
 const COVERED: [u8; 3] = [24, 28, 38];
+
+/// The holding screen where [`Trial::colours`] looks, as red, green and blue. That is between its two lines of text.
+fn held() -> [u8; 3] {
+    let picture = holding().unwrap();
+    let middle = (570 * crate::fit::WIDTH + 990) as usize * 4;
+    [picture[middle + 2], picture[middle + 1], picture[middle]]
+}
 
 fn ms(ms: u64) -> Duration {
     Duration::from_millis(ms)
@@ -97,6 +105,32 @@ impl Speakers for Mixed {
     }
 }
 
+/// How many recordings may still begin at the same time. Each of them needs a part of the computer, and these tests measure
+/// tenths of a second. So a small computer, like those of GitHub, runs fewer: two with four cores, and eight with twelve.
+static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| {
+    let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
+    Mutex::new((cores * 2 / 3).clamp(1, 8))
+});
+static ONE_IS_OVER: Condvar = Condvar::new();
+
+/// One of those places. The next test gets it when this one is dropped.
+struct Place;
+
+impl Place {
+    fn wait() -> Place {
+        let free = ONE_IS_OVER.wait_while(lock(&FREE), |free| *free == 0);
+        *free.unwrap_or_else(PoisonError::into_inner) -= 1;
+        Place
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *lock(&FREE) += 1;
+        ONE_IS_OVER.notify_one();
+    }
+}
+
 struct Trial {
     folder: PathBuf,
     window: Arc<Pretended>,
@@ -105,6 +139,7 @@ struct Trial {
     free: Arc<AtomicI32>,
     recorder: Recorder,
     session: SessionId,
+    _place: Place,
 }
 
 fn ffmpeg() -> Arc<Ffmpeg> {
@@ -132,6 +167,7 @@ impl Trial {
             free,
             recorder,
             session: SessionId(uuid::Uuid::new_v4()),
+            _place: Place::wait(),
         }
     }
 
@@ -564,4 +600,133 @@ fn sec_02_the_sound_is_only_for_who_knows_the_address() {
     assert_eq!(ask("wrong"), (false, true));
     assert_eq!(ask(""), (false, true));
     assert_eq!(ask(path), (true, false));
+}
+
+/// The marks for LIV-07: the picture is there within 0.1 seconds after the click, and the sound is gone within 0.1.
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn liv_07_the_holding_screen_replaces_picture_and_sound_at_once() {
+    let held = held();
+    let trial = Trial::new(Pretended::new(GREEN));
+    let recording = trial.start();
+    recording.uncover();
+    let begun = Instant::now();
+    let lead = time_of(u64::from(LEAD)).as_secs_f64();
+    let at = || begun.elapsed().as_secs_f64() + lead;
+    let beeps_for = |tenths: u32| {
+        for _ in 0..tenths {
+            trial.sounds.beep(trial.session);
+            thread::sleep(ms(100));
+        }
+    };
+    beeps_for(10);
+    let clicked = at();
+    recording.hold();
+    trial.window.turns(RED); // what nobody may see
+    beeps_for(5);
+    // The page says that the conversation is on the screen, but the holding screen counts.
+    recording.uncover();
+    beeps_for(7);
+    // Before it comes back, the page has hidden the words and says so.
+    recording.cover();
+    trial.window.turns(WHITE);
+    recording.uncover();
+    thread::sleep(ms(300));
+    let back = at();
+    recording.come_back();
+    recording.come_back();
+    beeps_for(10);
+    let recorded = recording.stop();
+    let colours = trial.colours(&recorded.file, Some(RED));
+    let moment = |n: usize| n as f64 / f64::from(FPS);
+    let of = |colour| {
+        let mut those = (0..colours.len()).filter(|&n| near(colours[n], colour));
+        (
+            moment(those.next().unwrap()),
+            moment(those.next_back().unwrap()),
+        )
+    };
+    let ((from, to), (white, _)) = (of(held), of(WHITE));
+    println!(
+        "clicked {clicked:.2}, held from {from:.2} to {to:.2}, back {back:.2}, white {white:.2}"
+    );
+    // After a stall of the computer, the pictures that are missing are made up for with what counts now. So it can be too
+    // early in the video, which hides more, but never too late.
+    assert!(from - clicked < 0.1 + may_be_late());
+    assert!((white - to) < 0.05, "nothing else is between them");
+    assert!((-0.08..0.6 + may_be_late()).contains(&(white - back)));
+
+    let sound = trial.sound(&recorded.file);
+    let loud = |from: f64, to: f64| {
+        let place = |seconds: f64| ((seconds * RATE as f64) as usize).min(sound.len());
+        let part = &sound[place(from)..place(to)];
+        part.iter().fold(0.0_f32, |most, one| most.max(one.abs()))
+    };
+    assert!(loud(clicked - 0.4, clicked - 0.1) > 0.1);
+    assert!(
+        loud(clicked + 0.1, back) < 0.001,
+        "{}",
+        loud(clicked + 0.1, back)
+    );
+    assert!(loud(back + 0.2, back + 0.6) > 0.1);
+}
+
+/// If nobody speaks, the holding screen goes at once, and the page opens the video only after that. So the voice is back before
+/// the picture. The dark cover is not seen in between.
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn liv_07_on_the_way_back_the_picture_follows_the_sound_without_a_dark_moment() {
+    let held = held();
+    let trial = Trial::new(Pretended::new(GREEN));
+    let recording = trial.start();
+    recording.uncover();
+    thread::sleep(ms(700));
+    recording.hold();
+    recording.cover();
+    trial.window.turns(WHITE);
+    thread::sleep(ms(500));
+    recording.come_back();
+    trial.sounds.beep(trial.session);
+    thread::sleep(ms(50)); // the page draws, and asks
+    recording.uncover();
+    thread::sleep(ms(1000));
+    let recorded = recording.stop();
+    let colours = trial.colours(&recorded.file, Some(RED));
+    let first = colours.iter().position(|colour| near(*colour, held));
+    let first = first.unwrap();
+    let white = colours.iter().position(|colour| near(*colour, WHITE));
+    let white = white.unwrap();
+    assert!(
+        colours[first..white]
+            .iter()
+            .all(|colour| near(*colour, held)),
+        "something else is between them"
+    );
+    let sound = trial.sound(&recorded.file);
+    let heard = sound.iter().position(|value| value.abs() > 0.05).unwrap();
+    let later = white as f64 / f64::from(FPS) - heard as f64 / RATE as f64;
+    println!("the picture is back {later:.2} s after the sound");
+    assert!((0.3..0.55 + may_be_late()).contains(&later), "{later}");
+}
+
+/// If the user looks at something private when the holding screen goes, the cover takes its place.
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn liv_07_after_the_holding_screen_comes_the_cover_if_the_window_may_not_be_seen() {
+    let held = held(); // before the recording, because it takes a while
+    let trial = Trial::new(Pretended::new(GREEN));
+    let recording = trial.start();
+    recording.uncover();
+    thread::sleep(ms(700));
+    recording.cover();
+    trial.window.turns(RED);
+    thread::sleep(ms(200));
+    recording.hold();
+    thread::sleep(ms(300));
+    recording.come_back();
+    thread::sleep(ms(1400));
+    let recorded = recording.stop();
+    let colours = trial.colours(&recorded.file, Some(RED));
+    assert!(colours.iter().any(|colour| near(*colour, held)));
+    assert!(near(*colours.last().unwrap(), COVERED));
 }

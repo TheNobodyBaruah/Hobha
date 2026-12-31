@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 use hobha_domain::SessionId;
 
 use crate::ffmpeg::{FPS, Ffmpeg, Said, wait};
-use crate::fit::{BYTES, Fitter, cover};
+use crate::fit::{BYTES, Fitter, cover, holding};
 use crate::mixer::RATE;
 use crate::seen::{Came, Seen};
+use crate::tape::Gate;
 use crate::window::{CaptureProblem, WindowCapture};
 use crate::{Speakers, Tape, lock};
 
@@ -47,6 +48,9 @@ const REST: Duration = Duration::from_secs(5);
 const FINISH: Duration = Duration::from_secs(20);
 /// If ffmpeg takes no picture for so long, it hangs.
 const STUCK: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+/// After the holding screen, it takes a moment until the window can be seen again. So long its picture stays, instead of the
+/// dark cover for a blink. If something private is on the screen then, the cover comes after that.
+const RETURN: Duration = Duration::from_secs(1);
 /// How often the disk is looked at.
 const DISK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
 
@@ -157,6 +161,13 @@ pub trait Running: Send + Sync {
     /// The conversation is on the screen now, and nothing else.
     fn uncover(&self);
 
+    /// Puts the holding screen into the video, and silence (LIV-07). When this returns, nothing that comes from now on gets
+    /// into it, whatever `uncover` says.
+    fn hold(&self);
+
+    /// The holding screen goes. What is said from now on is heard, and the window is seen if it is not covered.
+    fn come_back(&self);
+
     /// Why no new picture comes, if that is so. The recording goes on with the last one.
     fn problem(&self) -> Option<CaptureProblem>;
 
@@ -181,9 +192,20 @@ pub struct Recording {
     worker: Mutex<Option<JoinHandle<Recorded>>>,
 }
 
+/// Whether the holding screen is on (LIV-07).
+#[derive(Clone, Copy)]
+enum Hold {
+    On,
+    /// Since then it is off, if it ever was on.
+    Off(Option<Instant>),
+}
+
 /// What the threads of one recording have in common.
 struct Shared {
     seen: Arc<Seen>,
+    hold: Mutex<Hold>,
+    /// Lets the sound into the recording.
+    gate: OnceLock<Gate>,
     child: Mutex<Child>,
     said: Said,
     stop: AtomicBool,
@@ -221,6 +243,7 @@ impl Recorder {
             return Err(RecordProblem::NoSpace);
         }
         let encoder = self.ffmpeg.encoder().map_err(RecordProblem::Video)?;
+        let holding = holding().map_err(RecordProblem::Video)?;
 
         let seen = Arc::new(Seen::default());
         let watching = self.window.watch(seen.clone())?;
@@ -241,9 +264,12 @@ impl Recorder {
             speakers: self.speakers.clone(),
             session,
             free_space: self.free_space.clone(),
+            holding,
         };
         let shared = Arc::new(Shared {
             seen,
+            hold: Mutex::new(Hold::Off(None)),
+            gate: OnceLock::new(),
             child: Mutex::new(child),
             said,
             stop: AtomicBool::new(false),
@@ -312,6 +338,24 @@ impl Running for Recording {
 
     fn uncover(&self) {
         self.shared.seen.uncover(Instant::now());
+    }
+
+    fn hold(&self) {
+        *lock(&self.shared.hold) = Hold::On;
+        if let Some(gate) = self.shared.gate.get() {
+            gate.close();
+        }
+    }
+
+    fn come_back(&self) {
+        let mut hold = lock(&self.shared.hold);
+        if let Hold::On = *hold {
+            let now = Instant::now();
+            *hold = Hold::Off(Some(now));
+            if let Some(gate) = self.shared.gate.get() {
+                gate.open(now);
+            }
+        }
     }
 
     fn problem(&self) -> Option<CaptureProblem> {
@@ -422,6 +466,8 @@ struct Sources {
     speakers: Arc<dyn Speakers>,
     session: SessionId,
     free_space: FreeSpace,
+    /// The holding screen, ready to be shown at once.
+    holding: Vec<u8>,
 }
 
 /// Writes the pictures, until somebody stops it or ffmpeg goes away. Tells `begins` when it really records.
@@ -432,6 +478,7 @@ fn record(shared: &Arc<Shared>, sources: Sources, file: &Path, begins: &Sender<(
         speakers,
         session,
         free_space,
+        holding,
     } = sources;
     let (give_tape, tape) = channel();
     let sound = {
@@ -450,9 +497,11 @@ fn record(shared: &Arc<Shared>, sources: Sources, file: &Path, begins: &Sender<(
             // From now on, both follow the clock. The covered pictures before it have silence.
             let now = Instant::now();
             started = now - time_of(u64::from(LEAD));
-            let _ = give_tape.send(speakers.record(session, now, PICTURE_DELAY));
+            let tape = speakers.record(session, now, PICTURE_DELAY);
+            let _ = shared.gate.set(tape.gate());
+            let _ = give_tape.send(tape);
             let _ = begins.send(());
-            write_pictures(shared, pipe, frame, started);
+            write_pictures(shared, pipe, frame, &holding, started);
         }
     }
     let length = time_of(shared.pictures.load(Ordering::Relaxed));
@@ -495,11 +544,23 @@ fn write_picture(shared: &Shared, pipe: &mut ChildStdin, frame: &[u8]) -> bool {
     false
 }
 
+/// What is in the picture that is written now.
+enum Shows {
+    Cover,
+    Holding,
+    Window(Came),
+}
+
 /// `frame` is covered at the beginning.
-fn write_pictures(shared: &Shared, mut pipe: ChildStdin, mut frame: Vec<u8>, started: Instant) {
+fn write_pictures(
+    shared: &Shared,
+    mut pipe: ChildStdin,
+    mut frame: Vec<u8>,
+    holding: &[u8],
+    started: Instant,
+) {
     let mut fitter = Fitter::default();
-    // What is in `frame`. Nothing means that it is covered.
-    let mut shows: Option<Came> = None;
+    let mut shows = Shows::Cover;
     // A picture that is too new for the moment that is written now.
     let mut next: Option<Came> = None;
     let mut stopped = None;
@@ -513,10 +574,25 @@ fn write_pictures(shared: &Shared, mut pipe: ChildStdin, mut frame: Vec<u8>, sta
         }
         // If it is late, it writes without waiting until it has caught up. So the file never gets shorter than the time.
         thread::sleep(due.saturating_duration_since(Instant::now()));
-        let visible = shared.seen.visible(Instant::now());
+        // First whether it is held, and then what can be seen. The other way round, an old picture could slip through.
+        let hold = *lock(&shared.hold);
+        let visible = match hold {
+            Hold::On => None,
+            Hold::Off(_) => shared.seen.visible(Instant::now()),
+        };
+        let returns = matches!(hold, Hold::Off(Some(since)) if since.elapsed() < RETURN);
         if visible.is_none() {
-            if shows.take().is_some() {
-                cover(&mut frame);
+            let holds = matches!(hold, Hold::On) || (returns && matches!(shows, Shows::Holding));
+            match (&shows, holds) {
+                (Shows::Holding, true) | (Shows::Cover, false) => {}
+                (_, true) => {
+                    frame.copy_from_slice(holding);
+                    shows = Shows::Holding;
+                }
+                (_, false) => {
+                    cover(&mut frame);
+                    shows = Shows::Cover;
+                }
             }
             next = None;
         } else if next.is_none() {
@@ -527,14 +603,13 @@ fn write_pictures(shared: &Shared, mut pipe: ChildStdin, mut frame: Vec<u8>, sta
         let until = due + time_of(1);
         let is_last = stopped.is_some_and(|stopped| until >= stopped);
         if let Some(new) = next.take_if(|new| is_last || new.at <= until) {
-            let same = |old: &Came| Arc::ptr_eq(&old.picture, &new.picture);
-            if !shows.as_ref().is_some_and(same)
-                && let Err(reason) = fitter.fit(&new.picture, &mut frame)
-            {
+            let is_same =
+                matches!(&shows, Shows::Window(old) if Arc::ptr_eq(&old.picture, &new.picture));
+            if !is_same && let Err(reason) = fitter.fit(&new.picture, &mut frame) {
                 eprintln!("A picture could not be recorded: {reason}");
                 cover(&mut frame);
             }
-            shows = Some(new);
+            shows = Shows::Window(new);
         }
         if !write_picture(shared, &mut pipe, &frame) {
             return;

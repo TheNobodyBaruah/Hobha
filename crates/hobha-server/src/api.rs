@@ -74,6 +74,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/recordings/discard", post(studio::discard))
         .route("/api/recordings/cover", post(studio::cover))
         .route("/api/recordings/uncover", post(studio::uncover))
+        .route("/api/recordings/holding-screen", post(studio::hold))
+        .route("/api/recordings/come-back", post(studio::come_back))
         .route("/api/tools", get(list_tools))
         .route("/api/sandbox", get(read_sandbox))
         .route("/api/sandbox/image", post(get_image))

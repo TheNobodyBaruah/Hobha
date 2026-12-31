@@ -26,6 +26,31 @@ pub(crate) struct Kept {
     /// Everything before this place was given away already.
     read: i64,
     sounds: Vec<Sound>,
+    /// When the holding screen came and went (LIV-07), oldest first. Before the first one, everything is heard.
+    turns: Vec<Turn>,
+}
+
+/// From this place on, the recording is heard, or it is silent.
+#[derive(Clone, Copy)]
+struct Turn {
+    at: i64,
+    heard: bool,
+    /// How loud it was just before, from 0 to 1. A fade can be interrupted.
+    before: f32,
+}
+
+/// From 0 to 1: what the holding screen leaves of the sound at this place. The newest turn counts, also if an older one lies later. Like the level of a sound, it depends only on the
+/// place.
+fn left(turns: &[Turn], place: i64) -> f32 {
+    let Some(turn) = turns.iter().rfind(|turn| turn.at <= place) else {
+        return 1.0;
+    };
+    let steps = (place - turn.at + 1) as f32 * FADE_STEP;
+    if turn.heard {
+        (turn.before + steps).min(1.0)
+    } else {
+        (turn.before - steps).max(0.0)
+    }
 }
 
 /// A copy of this is cheap, because the frames themselves are shared and not copied.
@@ -102,6 +127,34 @@ impl Kept {
             }
         }
     }
+
+    fn turn(&mut self, at: i64, heard: bool) {
+        let before = left(&self.turns, at - 1);
+        self.turns.push(Turn { at, heard, before });
+    }
+}
+
+/// Makes a recording silent while the holding screen is on (LIV-07). Nobody who listens on this computer notices it.
+pub(crate) struct Gate(ToTape);
+
+impl Gate {
+    /// Nothing more is heard, also of what was said just now and is still on its way into the recording.
+    pub fn close(&self) {
+        if let Some(kept) = self.0.upgrade() {
+            let mut kept = lock(&kept);
+            let at = kept.read;
+            kept.turn(at, false);
+        }
+    }
+
+    /// What is said from `now` on is heard again.
+    pub fn open(&self, now: Instant) {
+        if let Some(kept) = self.0.upgrade() {
+            let mut kept = lock(&kept);
+            let at = kept.place(now).max(kept.read);
+            kept.turn(at, true);
+        }
+    }
 }
 
 /// How the mixer reaches a tape. It does not keep the tape alive.
@@ -117,7 +170,12 @@ impl Tape {
             delay: frames_in(delay),
             read: 0,
             sounds: Vec::new(),
+            turns: Vec::new(),
         })))
+    }
+
+    pub(crate) fn gate(&self) -> Gate {
+        Gate(Arc::downgrade(&self.0))
     }
 
     pub(crate) fn kept(&self) -> &Arc<Mutex<Kept>> {
@@ -129,15 +187,19 @@ impl Tape {
     /// everything it missed by asking again. Where nothing is heard, there is silence.
     pub fn read(&mut self, out: &mut [Frame], now: Instant) -> usize {
         // The sound device may wait for the same lock for a moment. So the frames are added up after it is free again.
-        let (from, to, sounds) = {
+        let (from, to, sounds, turns) = {
             let mut kept = lock(&self.0);
             let from = kept.read;
             let due = frames_in(now.saturating_duration_since(kept.started));
             let to = due.clamp(from, from + out.len() as i64);
             let sounds = kept.sounds.clone();
+            let turns = kept.turns.clone();
             kept.read = to;
             kept.sounds.retain(|sound| sound.ends() > to);
-            (from, to, sounds)
+            // The newest one before this place still says how loud it is there.
+            let over = kept.turns.iter().rposition(|turn| turn.at < to);
+            kept.turns.drain(..over.unwrap_or(0));
+            (from, to, sounds, turns)
         };
         let out = &mut out[..(to - from) as usize];
         out.fill([0.0; 2]);
@@ -150,8 +212,9 @@ impl Tape {
                 sum[1] += frame[1] * level;
             }
         }
-        for frame in &mut *out {
-            *frame = frame.map(limited);
+        for (place, frame) in (from..).zip(&mut *out) {
+            let part = left(&turns, place);
+            *frame = frame.map(|one| limited(one) * part);
         }
         out.len()
     }
@@ -445,6 +508,87 @@ mod tests {
         heard.extend(read(&mut tape, after(now, 20_000), 1600));
         assert!(largest_step(&heard) < 0.002);
         assert_eq!(heard[10_000 + FADE_FRAMES as usize], [0.0; 2]);
+    }
+
+    /// The user hears everything. The video has silence from the click on, also for what is still on its way into it.
+    #[test]
+    fn liv_07_the_holding_screen_silences_only_the_recording() {
+        for delay in [NO_DELAY, Duration::from_millis(90)] {
+            let (now, session) = (Instant::now(), new_session());
+            let mut mixer = Mixer::default();
+            let mut tape = mixer.record(session, now, delay);
+            let gate = tape.gate();
+            plays(&mut mixer, Of::Speech(session), rising(0.5, 0.5), now);
+            let mut heard = read(&mut tape, after(now, RATE / 2), 1600);
+            gate.close();
+            gate.close(); // twice is the same as once
+            // This one begins while it is silent, and is still heard when that ends.
+            let second = after(now, RATE);
+            heard.extend(read(&mut tape, second, 1600));
+            plays(&mut mixer, Of::Speech(session), rising(0.4, 0.4), second);
+            heard.extend(read(&mut tape, after(now, RATE * 3 / 2), 1600));
+            gate.open(after(now, RATE * 3 / 2));
+            gate.open(after(now, RATE * 3 / 2 + 500));
+            heard.extend(read(&mut tape, after(now, RATE * 2), 1600));
+
+            let later = frames_in(delay) as usize;
+            assert!(close(heard[RATE / 2 - 1][0], 0.5));
+            let silent = RATE / 2 + FADE_FRAMES as usize..RATE * 3 / 2 + later;
+            assert!(heard[silent].iter().all(|frame| *frame == [0.0; 2]));
+            assert!(close(heard[RATE * 7 / 4 + later][0], 0.4));
+            assert!(largest_step(&heard) < 0.002, "a click");
+            // Whoever listens heard the second sentence all the time.
+            let listens = device_plays(&mut mixer, after(second, RATE / 4));
+            assert!(close(listens.last().unwrap()[0], 0.4));
+        }
+    }
+
+    #[test]
+    fn liv_07_the_silence_does_not_depend_on_how_much_is_read_at_once() {
+        let heard = |block: usize| {
+            let (now, session) = (Instant::now(), new_session());
+            let mut mixer = Mixer::default();
+            let mut tape = mixer.record(session, now, Duration::from_millis(90));
+            let gate = tape.gate();
+            plays(&mut mixer, Of::Speech(session), rising(0.2, 0.7), now);
+            let mut heard = read(&mut tape, after(now, 20_000), block);
+            gate.close();
+            // Back again in the middle of the fade, which takes 720 frames, and then away once more.
+            heard.extend(read(&mut tape, after(now, 20_300), block));
+            gate.open(after(
+                now,
+                20_300 - frames_in(Duration::from_millis(90)) as usize,
+            ));
+            heard.extend(read(&mut tape, after(now, 20_500), block));
+            gate.close();
+            heard.extend(read(&mut tape, after(now, 40_000), block));
+            heard
+        };
+        let at_once = heard(50_000);
+        assert!(largest_step(&at_once) < 0.002, "a click");
+        assert!(at_once == heard(1) && at_once == heard(333));
+        assert_eq!(at_once[21_500], [0.0; 2]);
+    }
+
+    /// The sound waits for the picture, so it comes back a little later. The user can want the holding screen again before.
+    #[test]
+    fn liv_07_a_second_click_counts_before_the_sound_is_back() {
+        let (now, session) = (Instant::now(), new_session());
+        let mut mixer = Mixer::default();
+        let mut tape = mixer.record(session, now, Duration::from_millis(90));
+        let gate = tape.gate();
+        gate.close();
+        read(&mut tape, after(now, 10_000), 1600);
+        plays(
+            &mut mixer,
+            Of::Speech(session),
+            rising(0.5, 0.5),
+            after(now, 10_000),
+        );
+        gate.open(after(now, 10_000));
+        gate.close();
+        let heard = read(&mut tape, after(now, RATE), 1600);
+        assert!(heard.iter().all(|frame| *frame == [0.0; 2]));
     }
 
     #[test]

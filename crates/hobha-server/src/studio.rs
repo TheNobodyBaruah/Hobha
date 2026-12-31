@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
@@ -19,7 +19,7 @@ use chrono::{DateTime, Local, Utc};
 use futures::StreamExt;
 use hobha_domain::{SessionId, SessionKind, SessionStatus};
 use hobha_media::{CaptureProblem, RecordProblem, RecordWindow, Recorded, Running, Why};
-use hobha_store::{Recordings, SavedRecording, StoreError};
+use hobha_store::{HeldBack, Recordings, SavedRecording, StoreError};
 use tokio::sync::{Notify, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
@@ -27,18 +27,21 @@ use uuid::Uuid;
 
 use crate::api::{App, Body, Done};
 use crate::closed;
+use crate::holding::{HeldAgain, Table};
 use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
 use crate::stream::follow;
 use crate::wire::{
-    Covered, LastRecording, RecordRequest, RecorderView, RecordingView, RunningView,
-    UncoverRequest, VideoState,
+    ComeBackRequest, Covered, Held, HiddenView, HoldingView, LastRecording, RecordRequest,
+    RecorderView, RecordingView, RunningView, UncoverRequest, VideoState,
 };
 
 /// So long a recording goes on after the conversation (REC-06).
 const AFTER_THE_END: Duration = Duration::from_secs(5);
 /// How often to look whether a recording has ended by itself.
 const LOOK: Duration = Duration::from_millis(500);
+/// How often to look whether the holding screen may go. Between two speakers there are 200 ms of silence.
+const SOON: Duration = Duration::from_millis(20);
 
 pub struct Studio {
     recorder: Arc<dyn RecordWindow>,
@@ -82,6 +85,11 @@ struct Current {
     unwanted: AtomicBool,
     /// The conversation is over, and the recording soon will be.
     lingers: AtomicBool,
+    table: Mutex<Table>,
+    /// What is hidden is worked out and saved by one request after the other.
+    holding: tokio::sync::Mutex<()>,
+    /// The user wants to come back from the holding screen.
+    returns: Notify,
 }
 
 impl Inside {
@@ -153,6 +161,80 @@ impl Studio {
             Reason::CoveredSince,
             "Something else was on the screen meanwhile.",
         ))
+    }
+
+    /// Puts the holding screen into the video at once, and only then works out what stays hidden (LIV-07). Without a recording
+    /// there is nothing to hide.
+    async fn hold(&self, rooms: &Rooms) -> Held {
+        let mut ticket = 0;
+        let mut held = None;
+        self.state.send_modify(|state| {
+            state.ticket += 1;
+            ticket = state.ticket;
+            if let Some(current) = state.current() {
+                let mut table = current.table();
+                current.running.hold();
+                current.running.cover();
+                table.cut();
+                held = Some(current.clone());
+            }
+        });
+        if let Some(current) = held {
+            let _others_wait = current.holding.lock().await;
+            if let Err(error) = current.catch_up(rooms).await {
+                eprintln!("What the holding screen hides is not known exactly: {error}");
+            }
+            let part = current.table().hides();
+            if let Some(part) = part {
+                self.save_hidden(&current, part).await;
+            }
+        }
+        let recorder = self.view().await;
+        Held { recorder, ticket }
+    }
+
+    /// The page covers nothing itself for this. It hides the messages first, and then opens the video with the new ticket.
+    async fn come_back(&self, rooms: &Rooms, asked: ComeBackRequest) -> Result<Held, Problem> {
+        let current = self.state.borrow().current().cloned();
+        if let Some(current) = current {
+            let _others_wait = current.holding.lock().await;
+            current.catch_up(rooms).await?;
+            let part = current.table().come_back(asked.number, asked.thoughts);
+            let part = part.map_err(|HeldAgain| {
+                Problem::new(
+                    Reason::HeldSince,
+                    "The holding screen has come again since then.",
+                )
+            })?;
+            if let Some(part) = part {
+                self.save_hidden(&current, part).await;
+            }
+            // The pictures until now can show what is hidden. So this comes before the holding screen goes.
+            let Covered { ticket } = self.cover();
+            current.go_if_over(rooms.clock().now());
+            current.returns.notify_one();
+            let recorder = self.view().await;
+            return Ok(Held { recorder, ticket });
+        }
+        let recorder = self.view().await;
+        let ticket = self.state.borrow().ticket;
+        Ok(Held { recorder, ticket })
+    }
+
+    async fn save_hidden(&self, current: &Current, part: HeldBack) {
+        if let Err(error) = self.recordings.hold_back(current.session, part).await {
+            // This recording knows it all the same.
+            eprintln!("What a video may not show could not be saved: {error}");
+        }
+    }
+
+    /// A shot has made the hidden part longer.
+    async fn save_grown(&self, current: &Current) {
+        let _others_wait = current.holding.lock().await;
+        let grown = current.table().grown();
+        if let Some(part) = grown {
+            self.save_hidden(current, part).await;
+        }
     }
 
     async fn view(&self) -> RecorderView {
@@ -330,17 +412,51 @@ impl Studio {
 }
 
 impl Current {
+    /// If somebody panicked while they had it, that is no reason to show what is hidden.
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn catch_up(&self, rooms: &Rooms) -> Result<(), StoreError> {
+        // First the shot and then the events. If it does not wait any more, it is among them.
+        let waits = rooms.shot_waits(self.session).await;
+        let events = rooms.store.events(self.session).await?;
+        let mut table = self.table();
+        table.catch_up(&events);
+        table.shot_waits(waits);
+        Ok(())
+    }
+
+    /// The table stays locked meanwhile, so that a new click cannot come between looking and going.
+    fn go_if_over(&self, now: DateTime<Utc>) {
+        let mut table = self.table();
+        if table.may_go(now) {
+            self.running.come_back();
+            table.go();
+        }
+    }
+
+    /// The holding screen, and what is hidden. Both are read under one lock: a second one would wait for the first forever.
+    fn held(&self) -> (Option<HoldingView>, Vec<HiddenView>) {
+        let table = self.table();
+        let part = |&HeldBack { from, to }: &HeldBack| HiddenView { from, to };
+        (table.holding(), table.hidden().iter().map(part).collect())
+    }
+
     async fn view(&self) -> RunningView {
         let running = self.running.clone();
         let left = spawn_blocking(move || running.time_left()).await;
         let length = self.began.elapsed().as_millis();
         let problem = self.running.problem();
+        let (holding, hidden) = self.held();
         RunningView {
             id: self.saved.id,
             session: self.session,
             length_ms: u64::try_from(length).unwrap_or(u64::MAX),
             seconds_left: left.ok().flatten().map(|left| left.as_secs()),
             problem: problem.map(|problem| problem.to_string()),
+            holding,
+            hidden,
         }
     }
 }
@@ -362,6 +478,7 @@ impl Rooms {
     /// What was not made into an MP4 before Hobha ended, also by a crash (REC-02). Only files that Hobha has noted, because
     /// the others in that folder are the user's.
     pub async fn recordings_left(&self) -> Result<Vec<SavedRecording>, StoreError> {
+        self.studio.recordings.end_held_back().await?;
         let left = self.studio.recordings.unfinished_recordings().await?;
         self.studio.state.send_modify(|state| {
             state.finishing.extend(left.iter().map(|saved| saved.id));
@@ -446,6 +563,17 @@ pub async fn uncover(State(rooms): App, Body(asked): Body<UncoverRequest>) -> Do
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn hold(State(rooms): App) -> Json<Held> {
+    Json(rooms.studio.hold(&rooms).await)
+}
+
+pub async fn come_back(
+    State(rooms): App,
+    Body(asked): Body<ComeBackRequest>,
+) -> Result<Json<Held>, Problem> {
+    Ok(Json(rooms.studio.come_back(&rooms, asked).await?))
+}
+
 async fn begin(rooms: &Arc<Rooms>, session: SessionId) -> Result<(), Problem> {
     let studio = &rooms.studio;
     if !studio.recorder.is_possible() {
@@ -481,6 +609,9 @@ async fn record(rooms: &Rooms, session: SessionId) -> Result<Arc<Current>, Probl
     let studio = &rooms.studio;
     let folder = rooms.videos_folder().await?;
     let topic = rooms.store.setup(session).await?.topic;
+    // Read before the recording begins. Without this, it could show what the user has hidden.
+    let hidden = studio.recordings.held_back(session).await?;
+    let table = Table::new(&rooms.store.events(session).await?, hidden);
     let started_at = rooms.clock().now();
     let day = started_at.with_timezone(&Local).format("%Y-%m-%d");
     let name = format!("{day} {topic}");
@@ -512,13 +643,16 @@ async fn record(rooms: &Rooms, session: SessionId) -> Result<Arc<Current>, Probl
         ends: Notify::new(),
         unwanted: AtomicBool::new(false),
         lingers: AtomicBool::new(false),
+        table: Mutex::new(table),
+        holding: tokio::sync::Mutex::default(),
+        returns: Notify::new(),
     }))
 }
 
 /// Waits for whatever ends this recording, and then saves it.
 async fn look_after(rooms: Arc<Rooms>, current: Arc<Current>) {
     let over = async {
-        conversation_ends(&rooms, current.session).await;
+        conversation_ends(&rooms, &current).await;
         current.lingers.store(true, Ordering::Relaxed);
         sleep(AFTER_THE_END).await;
     };
@@ -530,11 +664,22 @@ async fn look_after(rooms: Arc<Rooms>, current: Arc<Current>) {
     tokio::select! {
         () = over => {}
         () = breaks => {}
+        () = bring_back(&rooms, &current) => {}
         () = current.ends.notified() => {}
         () = closed(rooms.closing()) => {}
     }
     let running = current.running.clone();
     let recorded = spawn_blocking(move || running.stop()).await;
+    if let Err(error) = current.catch_up(&rooms).await {
+        eprintln!("The end of what a video may not show is not known exactly: {error}");
+    }
+    rooms.studio.save_grown(&current).await;
+    let others_wait = current.holding.lock().await; // a click that is still being saved
+    let hidden = current.table().end();
+    if let Some(part) = hidden {
+        rooms.studio.save_hidden(&current, part).await;
+    }
+    drop(others_wait);
     let recorded = recorded.unwrap_or_else(|crash| Recorded {
         file: current.running.file().to_owned(),
         length: Duration::ZERO,
@@ -594,17 +739,39 @@ async fn save(studio: &Studio, current: &Current, recorded: Recorded, is_closing
     }
 }
 
-/// Also if it was deleted.
-async fn conversation_ends(rooms: &Rooms, id: SessionId) {
+/// Takes the holding screen away as soon as what the user has hidden is over (LIV-07). It never ends.
+async fn bring_back(rooms: &Rooms, current: &Current) {
+    loop {
+        current.returns.notified().await;
+        while current.table().returns() {
+            let waits = rooms.shot_waits(current.session).await;
+            current.table().shot_waits(waits);
+            // A shot is saved together with the last words, but announced after them. So the store is asked before it goes.
+            if current.table().may_go(rooms.clock().now()) && current.catch_up(rooms).await.is_ok()
+            {
+                current.go_if_over(rooms.clock().now());
+            }
+            rooms.studio.save_grown(current).await;
+            sleep(SOON).await;
+        }
+    }
+}
+
+/// Also if it was deleted. Meanwhile, the table hears what happens.
+async fn conversation_ends(rooms: &Rooms, current: &Current) {
+    let id = current.session;
     loop {
         let session = rooms.store.session(id).await;
         match session {
             Ok(session) if session.status == SessionStatus::Ended => return,
             Err(StoreError::NotFound) => return,
-            Ok(session) => {
-                if let Ok(updates) = follow(rooms, id, session.last_seq).await {
+            Ok(_) => {
+                let last = current.table().last();
+                if let Ok(updates) = follow(rooms, id, last).await {
                     let mut updates = pin!(updates);
-                    while updates.next().await.is_some() {}
+                    while let Some(update) = updates.next().await {
+                        current.table().hear(&update);
+                    }
                 }
             }
             Err(_) => {}

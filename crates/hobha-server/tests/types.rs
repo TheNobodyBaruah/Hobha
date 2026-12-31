@@ -54,5 +54,7 @@ fn prd_10_the_typescript_types_are_written() {
     RecordRequest::export_all(&config).unwrap();
     Covered::export_all(&config).unwrap();
     UncoverRequest::export_all(&config).unwrap();
+    Held::export_all(&config).unwrap();
+    ComeBackRequest::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }

@@ -1,7 +1,7 @@
 //! A server that is started when somebody needs it, and ended when nobody does.
 
 use std::future::Future;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -50,6 +50,8 @@ struct Used {
     open: Open,
     last: Mutex<Instant>,
     listed: Mutex<Instant>,
+    /// A call has found out that nobody is there any more. The client itself says so only a moment later.
+    gone: AtomicBool,
 }
 
 impl Server {
@@ -109,6 +111,7 @@ impl Server {
     async fn connected(self: &Arc<Self>) -> Result<Arc<Used>, McpError> {
         let mut open = self.open.lock().await;
         if let Some(used) = &*open
+            && !used.gone.load(Ordering::Relaxed)
             && !used.open.client.is_closed()
             && !used.open.client.is_transport_closed()
         {
@@ -123,6 +126,7 @@ impl Server {
             open: connect(&connection).await?,
             last: Mutex::new(now),
             listed: Mutex::new(now),
+            gone: AtomicBool::new(false),
         });
         self.list(&used).await?;
         *open = Some(used.clone());
@@ -202,6 +206,10 @@ impl Server {
         let params = CallToolRequestParams::new(approved.name.clone()).with_arguments(input);
         let result = used.open.client.call_tool(params).await;
         *used.last.lock().unwrap() = Instant::now();
+        // The next use starts it again. This call is not repeated, because the tool may have done something already.
+        if let Err(ServiceError::TransportClosed | ServiceError::TransportSend(_)) = result {
+            used.gone.store(true, Ordering::Relaxed);
+        }
         let hide = |words: String| ToolError::Failed(used.open.secrets.hide(words));
         let result = result.map_err(|error| match error {
             ServiceError::McpError(error) => hide(error.message.into_owned()),

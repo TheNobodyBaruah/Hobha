@@ -4,11 +4,13 @@ import type { AftertalkRequest } from './generated/AftertalkRequest'
 import type { AgentId } from './generated/AgentId'
 import type { AppChoices } from './generated/AppChoices'
 import type { ApprovedTool } from './generated/ApprovedTool'
+import type { ComeBackRequest } from './generated/ComeBackRequest'
 import type { ConfirmRequest } from './generated/ConfirmRequest'
 import type { Connection } from './generated/Connection'
 import type { Covered } from './generated/Covered'
 import type { DocumentView } from './generated/DocumentView'
 import type { GrantMode } from './generated/GrantMode'
+import type { Held } from './generated/Held'
 import type { HttpToolRequest } from './generated/HttpToolRequest'
 import type { HttpToolView } from './generated/HttpToolView'
 import type { LibraryPage } from './generated/LibraryPage'
@@ -156,6 +158,10 @@ export class Api {
   /** `ticket` is from the last `cover`. */
   uncover = (ticket: number): Promise<void> =>
     this.#ask('POST', '/api/recordings/uncover', { ticket } satisfies UncoverRequest)
+  /** After the answer, the video shows the holding screen, and nothing is heard in it (LIV-07). */
+  hold = (): Promise<Held> => this.#ask('POST', '/api/recordings/holding-screen')
+  /** The holding screen goes when the message that is spoken now is over. */
+  comeBack = (asked: ComeBackRequest): Promise<Held> => this.#ask('POST', '/api/recordings/come-back', asked)
 
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)

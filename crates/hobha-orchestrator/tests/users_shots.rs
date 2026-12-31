@@ -192,6 +192,48 @@ async fn elm_14_a_shot_that_waits_can_be_taken_back_or_changed() {
     }
 }
 
+/// A recording asks for this, because the holding screen stays until the shot is over.
+#[tokio::test(start_paused = true)]
+async fn elm_14_liv_07_it_is_known_whether_a_shot_waits() {
+    for what in ["fired", "taken back", "stopped"] {
+        let table = Table::running(on(100), first(slowly("One two three four five"), 3)).await;
+        pass(seconds(2)).await;
+        assert!(!table.talk.shot_waits());
+        fire(&table, RIYA).await;
+        assert!(table.talk.shot_waits());
+        match what {
+            "taken back" => table.talk.take_back_shot().await.unwrap(),
+            "stopped" => table.talk.stop().await.unwrap(),
+            _ => {
+                // As long as it waits, it is not saved, and the other way round.
+                while shots(&table.events().await).is_empty() {
+                    assert!(table.talk.shot_waits());
+                    pass(std::time::Duration::from_millis(50)).await;
+                }
+                assert_eq!(shots(&table.events().await), ["User at Riya: Enough."]);
+            }
+        }
+        assert!(!table.talk.shot_waits(), "{what}");
+    }
+    // An agent was faster, and the shot has no effect any more.
+    let mut settings = on(100);
+    settings.shots.enabled = true;
+    settings.shots.rounds_without_shots = 0;
+    let sam = MockReply {
+        text: "One two three four five".into(),
+        word_time: seconds(1),
+        ..fires_at("Riya")
+    };
+    let slow = || vec![slowly("One two three four five")];
+    let scripts = vec![vec![sam], vec![], slow(), slow()];
+    let table = Table::running(settings, scripts).await;
+    pass(seconds(2)).await;
+    fire(&table, RIYA).await;
+    pass(seconds(9)).await;
+    assert_eq!(shots(&table.events().await), ["Sam at Riya: Too loud."]);
+    assert!(table.talk.is_open() && !table.talk.shot_waits());
+}
+
 /// Neither Stop nor the end of the time waits for a shot, and it is not fired after them.
 #[tokio::test(start_paused = true)]
 async fn elm_14_a_shot_that_waits_is_gone_when_the_conversation_ends() {

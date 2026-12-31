@@ -22,6 +22,9 @@ export function clock(milliseconds: number, up = false): string {
 export const NOT_IN_VIDEO = 
   'Something did not work. This can be seen in the video, so open “Change…” or stop the recording to read what it was.'
 
+/** Stands in the place of words that the user has held back from the video (LIV-07). */
+export const HELD_BACK = 'Not shown in the video'
+
 export const NO_RECORDING = 'Hobha can record only on Windows and on a Mac for now.'
 
 /** What the app says when it could not open something. It sends an `OpenProblem`. */

@@ -59,6 +59,7 @@ on_both_stores! {
     hist_05_aftertalks_run_beside_a_conversation
     rec_03_a_conversation_knows_its_recordings
     hist_08_a_recording_outlives_its_conversation
+    liv_07_what_was_held_back_is_remembered_with_its_conversation
     prd_8_saved_providers_can_be_changed_and_deleted
     prd_8_saved_agents_can_be_changed_and_deleted
     prd_8_an_agent_needs_a_provider_that_exists
@@ -833,6 +834,33 @@ async fn hist_08_a_recording_outlives_its_conversation(store: Store) {
     let left = store.recording(video.id).await.unwrap();
     assert_eq!((left.session, left.file), (None, video.file));
     assert_eq!(store.unfinished_recordings().await.unwrap().len(), 1);
+}
+
+async fn liv_07_what_was_held_back_is_remembered_with_its_conversation(store: Store) {
+    let (one, other) = (draft(2), draft(2));
+    let last = store.create(&one).await.unwrap().seq;
+    store.create(&other).await.unwrap();
+    let part = |from: u64, to: Option<u64>| HeldBack {
+        from: Seq(from),
+        to: to.map(Seq),
+    };
+    for new in [
+        part(9, None),
+        part(4, Some(6)),
+        part(9, Some(12)),
+        part(20, None),
+    ] {
+        store.hold_back(one.id, new).await.unwrap();
+    }
+    let mut parts = [part(4, Some(6)), part(9, Some(12)), part(20, None)];
+    assert_eq!(store.held_back(one.id).await.unwrap(), parts);
+    assert_eq!(store.held_back(other.id).await.unwrap(), []);
+    // After a crash.
+    store.end_held_back().await.unwrap();
+    parts[2].to = Some(last);
+    assert_eq!(store.held_back(one.id).await.unwrap(), parts);
+    store.delete(one.id).await.unwrap();
+    assert_eq!(store.held_back(one.id).await.unwrap(), []);
 }
 
 async fn prd_8_saved_providers_can_be_changed_and_deleted(store: Store) {

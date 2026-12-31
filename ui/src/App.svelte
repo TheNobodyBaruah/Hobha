@@ -57,7 +57,7 @@
       const on: Screen = parent === reading ? 'library' : 'talk'
       if (parent !== reading && parent !== talk) return // the user has gone on to something else
       after?.talk.leave()
-      after = { talk: new Talk(api, id), on }
+      after = { talk: new Talk(api, air!, id), on }
     } catch (error) {
       parent.problem = explain(error)
     }
@@ -87,8 +87,8 @@
       closeAfter('talk') // it would be in the place of what the user wants to see
       talk.startAt = message
       screen = 'talk'
-    } else if (session.status === 'ended' || talk?.runs) read(new Talk(api, session.id, message))
-    else watch(new Talk(api, session.id, message))
+    } else if (session.status === 'ended' || talk?.runs) read(new Talk(api, air!, session.id, message))
+    else watch(new Talk(api, air!, session.id, message))
   }
   /** Opens a private talk from the library, with its conversation behind it, where its way back leads. */
   function openPrivate(api: Api, session: SessionView, { id, message }: PrivateTalkView) {
@@ -100,7 +100,7 @@
     }
     open(api, session, null)
     after?.talk.leave()
-    after = { talk: new Talk(api, id, startAt), on: screen }
+    after = { talk: new Talk(api, air!, id, startAt), on: screen }
   }
   function goOn() {
     closeAfter('library')
@@ -127,14 +127,22 @@
   })
   $effect(() => {
     if (!air?.session) return
-    void (secret ? air.cover() : air.uncover(() => !secret))
+    // The holding screen covers the video by itself, and the user sees everything meanwhile (LIV-07).
+    void (secret || air.held ? air.cover() : air.uncover(() => !secret && !air.held))
   })
+  /** The key for the holding screen only cuts. A second press in a hurry must not bring the conversation back. */
+  function key(event: KeyboardEvent) {
+    const isH = event.code === 'KeyH' || event.key.toLowerCase() === 'h'
+    if (!air?.session || !isH || !event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return
+    event.preventDefault()
+    if (!event.repeat) void air.hold()
+  }
   /** As long as the video can see this window, the conversation stays on the screen, whatever the user has clicked. */
   const view = $derived<Screen>(air?.open ? 'talk' : screen)
 
   $effect(() => {
     if (!air?.busy) return
-    const timer = setInterval(() => void air.look(), 1000)
+    const timer = setInterval(() => void air.look(), air.returns ? 250 : 1000)
     return () => clearInterval(timer)
   })
   // No event tells that a video has begun or is finished, and it belongs to the conversation on the screen.
@@ -165,7 +173,7 @@
       const running = (await newest('running')) ?? (await newest('ending'))
       // Closing Hobha paused what was running. The newest one is offered here, the others in the library.
       const shown = running ?? (await newest('paused'))
-      if (shown) watch(new Talk(api, shown.id))
+      if (shown) watch(new Talk(api, air, shown.id))
       if (!running) screen = 'new'
       status = { is: 'ready', api, choices, air }
     } catch (error) {
@@ -185,6 +193,8 @@
 
   void start()
 </script>
+
+<svelte:window onkeydowncapture={key} />
 
 {#if status.is === 'ready'}
   {const ready = $derived(status.api)}
@@ -267,7 +277,7 @@
         air={status.air}
         bind:draft
         running={talk?.runs ? talk.session!.topic : null}
-        onstarted={(id) => watch(new Talk(ready, id))}
+        onstarted={(id) => watch(new Talk(ready, air!, id))}
         onsettings={() => (screen = 'settings')}
       />
     {/if}

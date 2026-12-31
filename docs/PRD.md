@@ -508,7 +508,11 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 - LIV-04 (P1) Recording and streaming can run together from one encoder.
 - LIV-05 (P0) Video H.264, constant bitrate, keyframe every 2 seconds; audio AAC. Always send an audio track, silent if voices are off, because YouTube rejects streams without one. Take bitrates from YouTube's current table; offer 720p for slow connections.
 - LIV-06 (P0) **On-air protection.** While live or recording, only the conversation that is on air is seen. Every other screen, such as those with keys, billing or account details, and also private talks, is covered in the captured picture, while the user sees it as always. If Hobha is not sure what is on the screen, it covers it. Agent thoughts stays hidden unless the user chooses to show it, and what the conversation costs is not seen (owner's decisions).
-- LIV-07 (P1) A **Cut to holding screen** button instantly replaces picture and sound, for when an agent says something the user does not want broadcast.
+- LIV-07 (P1) A **Cut to holding screen** button instantly replaces picture and sound, for when an agent says something the user does not want broadcast. It works for a recording and for a stream, which always show the same (owner's decisions):
+  - The conversation goes on, and the user still sees and hears everything. Only the video has the holding screen, a calm picture that never names the topic, and silence. The button is beside "Stop recording" on every screen. Ctrl+Shift+H (Cmd+Shift+H on a Mac) does the same while Hobha's window is active. The key only cuts, and never brings the picture back.
+  - Coming back needs a click. It happens when the message that is being spoken is over, and the scene of a shot too, also of one that still waits, or at once if nobody speaks.
+  - What was said meanwhile stays hidden in the video for good: the message that was spoken at the click, the last finished one before it, and all others until the user comes back. "Not shown in the video" stands in the chat instead. The user can open it, which covers the video. That counts also in a later recording of the same conversation, and in nothing else.
+  - It comes too late for words that were heard already.
 - LIV-08 (P1) Show stream health. Reconnect after a short network drop. If it cannot, tell the user and keep the conversation and recording going.
 - LIV-09 (P1) A setup checklist: the channel must be verified, with no live-streaming restriction in the past 90 days, and enabling live streaming for the first time can take 24 hours.
 - LIV-10 (P1) When creating a broadcast, default the audience setting to "not made for kids" and explain why: cute creatures can make a stream look like children's content, and YouTube does not allow violent or adult themes in cartoons aimed at young children. Also remind the user to use YouTube's AI disclosure setting where it applies.
@@ -844,7 +848,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `POST /api/sessions/{id}/aftertalks` | Open an after-talk with one agent |
 | `POST /api/sessions/{id}/read-on` | Let the agent of an after-talk read what happened after it was shot |
 | `PUT /api/sessions/{id}/model` | Another model for an after-talk |
-| `GET /api/recordings` · `POST /api/recordings/start` · `/stop` · `/discard` · `/cover` · `/uncover` | Recording, and what may be seen in it |
+| `GET /api/recordings` · `POST /api/recordings/start` · `/stop` · `/discard` · `/cover` · `/uncover` · `/holding-screen` · `/come-back` | Recording, and what may be seen in it (LIV-06, LIV-07) |
 | `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |
 
 The event stream uses server-sent events read with `fetch`, not the browser's `EventSource`, which cannot send the `Authorization` header.

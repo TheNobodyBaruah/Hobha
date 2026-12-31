@@ -28,7 +28,7 @@ pub use documents::{
 };
 pub use managed::{ManagedError, ManagedPostgres, PostgresHome};
 pub use postgres::PgStore;
-pub use recordings::{Recordings, SavedRecording, UNFINISHED_VIDEO};
+pub use recordings::{HeldBack, Recordings, SavedRecording, UNFINISHED_VIDEO};
 pub use saved::{ProviderKind, SavedAgent, SavedItems, SavedProvider};
 pub use secrets::Secrets;
 

@@ -22,7 +22,7 @@ pub struct PretendRecorder {
 
 #[derive(Default)]
 pub struct Shared {
-    /// What happened, in this order: `start`, `uncover`, `cover`, `stop`, `convert` and `give up`.
+    /// What happened, in this order: `start`, `uncover`, `cover`, `hold`, `come back`, `stop`, `convert` and `give up`.
     pub did: Mutex<Vec<&'static str>>,
     /// It ends by itself, for this reason.
     pub breaks: Mutex<Option<Why>>,
@@ -110,6 +110,14 @@ impl Running for PretendRecording {
 
     fn uncover(&self) {
         self.shared.did("uncover");
+    }
+
+    fn hold(&self) {
+        self.shared.did("hold");
+    }
+
+    fn come_back(&self) {
+        self.shared.did("come back");
     }
 
     fn problem(&self) -> Option<CaptureProblem> {

@@ -1,6 +1,7 @@
 // The conversation on the screen. It lives as long as the app, so that nothing is lost while the user
 // looks at another screen, and Stop always works (RUN-06).
 
+import type { Air } from './air.svelte'
 import { Refusal, explain, type Api } from './api'
 import type { AgentId } from './generated/AgentId'
 import type { AgentState } from './generated/AgentState'
@@ -26,6 +27,8 @@ import { ENDINGS, addressed, amount, authorName, costSoFar, settingChanged, type
 /** One line of the chat. Without an author it is a small line from Hobha (UI-04). */
 export interface Line {
   seq: number
+  /** What the holding screen hides it by: for the words of an agent the event that began its turn, otherwise `seq` (LIV-07). */
+  turn: number
   author: Author | null
   text: string
   to: AgentId | null
@@ -38,6 +41,8 @@ export interface Line {
   more: string
   /** What stands there in a recording instead of `text`, which can name costs or an account (LIV-06). */
   aired?: string
+  /** What stands there if the video may not show it (LIV-07). Without this, there is nothing in it to hide. */
+  held?: string
   /** For a small line about a tool that an agent uses. `text` is then what the agent said on the way. */
   call: Call | null
 }
@@ -89,6 +94,8 @@ export interface Turn {
 /** What stands in the speech bubble, and whose it is. */
 export interface Spoken {
   agent: AgentId
+  /** The event that began the turn. */
+  seq: number
   text: string
 }
 
@@ -101,6 +108,7 @@ const ONE_FRAME = 16
 export class Talk {
   readonly id: string
   readonly #api: Api
+  readonly #air: Air
   readonly #leaving = new AbortController()
 
   session = $state.raw<SessionView | null>(null)
@@ -122,7 +130,7 @@ export class Talk {
   nextModel = $state.raw<ModelChoice | null>(null)
   question = $state.raw<Question | null>(null)
   /** The shot whose scene can be seen right now (ELM-07). */
-  scene = $state.raw<Shot | null>(null)
+  scene = $state.raw<(Shot & { turn: number }) | null>(null)
   /** The user has fired, but somebody still speaks (ELM-14). It can be taken back until the shot itself arrives. */
   aimed = $state.raw<ShotRequest | null>(null)
   /** Agents that take part without tools, and why. */
@@ -169,11 +177,14 @@ export class Talk {
   #sceneEnds: ReturnType<typeof setTimeout> | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #turns = 0
+  /** The event that began the last turn, also if that is over. The words of a shot belong to it. */
+  #lastTurn = 0
   #asking = false
   #askAgain = false
 
-  constructor(api: Api, id: string, startAt: number | null = null) {
+  constructor(api: Api, air: Air, id: string, startAt: number | null = null) {
     this.#api = api
+    this.#air = air
     this.id = id
     this.startAt = startAt
     void this.#follow()
@@ -227,8 +238,13 @@ export class Talk {
 
   /** Who has the bubble. The last words stay for a moment, while the next agent already thinks. */
   get spoken(): Spoken | null {
-    return this.turn?.text ? this.turn : (this.#justSaid ?? this.turn)
+    const turn = this.turn && this.hides(this.turn.seq) ? { ...this.turn, text: '' } : this.turn
+    const last = this.#justSaid && this.hides(this.#justSaid.seq) ? null : this.#justSaid
+    return turn?.text ? turn : (last ?? turn)
   }
+
+  /** The user has held this back from the video that is being recorded (LIV-07). See `Line.turn`. */
+  hides = (turn: number): boolean => this.#air.hides(this.id, turn)
 
   /** What an agent is doing. Whoever is in the scene of a shot is out only when that is over. */
   mood(agent: { id: AgentId; state: AgentState }): Mood {
@@ -247,7 +263,7 @@ export class Talk {
     if (this.shows.change) return 'while “Change…” is open'
     if (this.shows.thoughts && !withThoughts) return 'while “Agent thoughts” is open'
     if (this.shows.dialog) return 'while you save a file'
-    if (this.details.length > 0) return 'while “Show more” is open'
+    if (this.details.length > 0) return 'while you read something in the chat that the video does not show'
     return ''
   }
 
@@ -465,11 +481,14 @@ export class Talk {
     const shot = line.shots.findLast(({ at }) => at <= position)
     const fired = shot && position - shot.at < SCENE ? this.#events[shot.index] : null
     const goes = this.replay?.playing ?? false
+    const turnOf = (seq: number) => this.lines.findLast((line) => line.seq === seq)?.turn ?? seq
     this.scene =
-      fired?.kind === 'ShotFired' ? { ...fired.payload, at: position - shot!.at, since: performance.now(), goes } : null
+      fired?.kind === 'ShotFired'
+        ? { ...fired.payload, turn: turnOf(fired.seq), at: position - shot!.at, since: performance.now(), goes }
+        : null
     // Gone when the bolt flies, and not back after the scene, also not in a fast replay.
     const flies = shot !== undefined && shot.index > last && position - shot.at >= BEATS.fires * 1000
-    this.#justSaid = author === 'user' || flies ? null : { agent: author.agent, text }
+    this.#justSaid = author === 'user' || flies ? null : { agent: author.agent, seq: turnOf(event!.seq), text }
   }
 
   /** Everything that comes from the events. What is new here has to be put back here as well. */
@@ -490,6 +509,7 @@ export class Talk {
     this.cost = 0
     this.withoutPrice = []
     this.#turns = 0
+    this.#lastTurn = 0
     this.#announcedEnd = null
     clearTimeout(this.#lingering)
     this.#justSaid = null
@@ -632,13 +652,14 @@ export class Talk {
   }
 
   #happened(event: Event) {
-    const note = (text: string, more = '', aired?: string) =>
-      this.lines.push({ seq: event.seq, author: null, text, aired, to: null, cutOff: false, sources: [], more, call: null })
+    const note = (text: string, more = '', aired?: string, held?: string, turn = event.seq) =>
+      this.lines.push({ seq: event.seq, turn, author: null, text, aired, held, to: null, cutOff: false, sources: [], more, call: null })
     // The user can say or change something while the summary is being written.
     if (!['MessageCommitted', 'SettingChanged', 'SpeakerPicked', 'TimeWarning', 'GrantChanged', 'ToldTheRest'].includes(event.kind)) this.summing = false
     switch (event.kind) {
       case 'TurnStarted':
         this.#turns += 1
+        this.#lastTurn = event.seq
         this.turn = {
           agent: event.payload.agent,
           seq: event.seq,
@@ -669,15 +690,16 @@ export class Talk {
           this.stuck = false
           this.#thought('not_available', '') // unless there is one
           this.#endTurn()
-          this.#linger({ agent: author.agent, text }, Date.now() - Date.parse(event.at))
+          this.#linger({ agent: author.agent, seq: this.#lastTurn, text }, Date.now() - Date.parse(event.at))
         }
-        this.lines.push({ seq: event.seq, author, text, to, cutOff: cut_off, sources, aside: left, more: '', call: null })
+        const turn = author === 'user' ? event.seq : this.#lastTurn
+        this.lines.push({ seq: event.seq, turn, author, text, to, cutOff: cut_off, sources, aside: left, more: '', call: null })
         return
       }
       case 'ToolCallRequested': {
-        const { agent, tool, input, said } = event.payload
+        const { agent, tool, input, said, turn } = event.payload
         const call: Call = { agent, tool, input: inputWords(input), is: 'running', by: null, output: '' }
-        this.lines.push({ seq: event.seq, author: null, text: said, to: null, cutOff: false, sources: [], more: '', call })
+        this.lines.push({ seq: event.seq, turn, author: null, text: said, to: null, cutOff: false, sources: [], more: '', call })
         // What it says next is another text, and `said` stays above.
         if (this.turn) Object.assign(this.turn, { text: '', missed: false, trouble: '', tool, voice: null })
         return
@@ -746,18 +768,21 @@ export class Talk {
       case 'ShotFired': {
         const { shooter, target, reason } = event.payload
         const whom = this.name({ agent: target })
+        const turn = shooter === 'user' ? event.seq : this.#lastTurn
         if (shooter === 'user') {
-          note(`You fired at ${whom}${reason ? `: “${reason}”` : '.'} ${whom} is out.`)
+          const held = reason ? `You fired at ${whom}. ${whom} is out.` : undefined
+          note(`You fired at ${whom}${reason ? `: “${reason}”` : '.'} ${whom} is out.`, '', undefined, held, turn)
         } else {
           const who = this.name({ agent: shooter })
-          note(`${who} fired at ${whom}: “${reason}” ${whom} is out, and ${who} only listens from now on.`)
+          const after = `${whom} is out, and ${who} only listens from now on.`
+          note(`${who} fired at ${whom}: “${reason}” ${after}`, '', undefined, `${who} fired at ${whom}. ${after}`, turn)
         }
         // Neither of them can speak any more, but the user can.
         const isOut = (agent: AgentId | null) => agent === shooter || agent === target
         if (this.aimed && isOut(this.aimed.target)) this.aimed = null // this was the shot, or an agent was faster
         this.laterPicks = this.laterPicks.filter((agent) => !isOut(agent))
         if (isOut(this.to)) this.to = null
-        this.#beginScene({ shooter, target, reason }, Date.now() - Date.parse(event.at))
+        this.#beginScene({ shooter, target, reason, turn }, Date.now() - Date.parse(event.at))
         return
       }
       case 'ToldTheRest':
@@ -839,7 +864,7 @@ export class Talk {
   }
 
   /** Shows a shot that was fired just now. A replay does this by itself. */
-  #beginScene(shot: Pick<Shot, 'shooter' | 'target' | 'reason'>, age: number) {
+  #beginScene(shot: Pick<Shot, 'shooter' | 'target' | 'reason'> & { turn: number }, age: number) {
     if (this.replay || !(age < SCENE)) return
     const at = Math.max(0, age)
     clearTimeout(this.#sceneEnds)

@@ -13,7 +13,7 @@ use hobha_domain::*;
 use hobha_media::{CaptureProblem, RecordProblem, Why};
 use hobha_server::*;
 use hobha_store::{EventStore, Recordings, SavedRecording};
-use hobha_testkit::{MemoryStore, PretendRecorder};
+use hobha_testkit::{MemoryStore, MockReply, PretendRecorder};
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 use tokio::time::sleep;
@@ -56,16 +56,23 @@ impl Trial {
     }
 
     async fn on(store: Arc<MemoryStore>, folder: &Folder) -> Trial {
+        Trial::with(hangs("Tea is"), store.clone(), store, folder).await
+    }
+
+    /// `slow` is the same store, or one around it.
+    async fn with(
+        reply: MockReply,
+        slow: Arc<dyn EventStore>,
+        store: Arc<MemoryStore>,
+        folder: &Folder,
+    ) -> Trial {
         let recorder = Arc::new(PretendRecorder::default());
-        let mocks = Mocks {
-            reply: hangs("Tea is"),
-            times: 9,
-        };
+        let mocks = Mocks { reply, times: 9 };
         let options = Options {
             recorder: recorder.clone(),
             recordings: store.clone(),
             videos: folder.0.clone(),
-            ..options(store.clone(), Arc::new(mocks))
+            ..options(slow, Arc::new(mocks))
         };
         Trial {
             api: Api::start(options).await,
@@ -117,6 +124,26 @@ impl Trial {
         answer.status()
     }
 
+    async fn hold(&self) -> Held {
+        let asked = self.api.post("/api/recordings/holding-screen", json!(null));
+        asked.await.json().await.unwrap()
+    }
+
+    async fn come_back(&self, number: u64) -> reqwest::Response {
+        let asked = json!({ "number": number, "thoughts": false });
+        self.api.post("/api/recordings/come-back", asked).await
+    }
+
+    /// Until somebody has said something that is not over yet.
+    async fn somebody_speaks(&self, id: SessionId) {
+        let mut stream = self.api.watch(id, 0).await;
+        while !matches!(
+            stream.next().await.unwrap(),
+            Update::Text { .. } | Update::Gap
+        ) {}
+        sleep(Duration::from_millis(100)).await; // the recording hears it in its own time
+    }
+
     async fn delete(&self, id: SessionId, also: &str) -> reqwest::Response {
         let request = self.api.request(Method::DELETE, &path(id, also));
         request.send().await.unwrap()
@@ -124,7 +151,8 @@ impl Trial {
 
     /// Waits until this is so, but not for ever.
     async fn until(&self, is_so: impl Fn(&RecorderView) -> bool) -> RecorderView {
-        for _ in 0..500 {
+        // Usually at once. But a slow computer may need its time, above all after the scene of a shot.
+        for _ in 0..1500 {
             let now = self.now().await;
             if is_so(&now) {
                 return now;
@@ -505,4 +533,172 @@ async fn hist_08_videos_are_kept_unless_the_user_wants_them_gone() {
     assert_eq!(folder.files().len(), 1);
     assert!(trial.store.recording(other).await.is_err());
     assert!(trial.store.session(gone).await.is_err());
+}
+
+fn holding(view: &RecorderView) -> Option<HoldingView> {
+    view.running.as_ref().unwrap().holding
+}
+
+fn hidden(view: &RecorderView) -> Vec<HiddenView> {
+    view.running.as_ref().unwrap().hidden.clone()
+}
+
+/// LIV-07: at once, and nothing opens it again before the user wants to come back and the speaker has finished.
+#[tokio::test]
+async fn liv_07_the_holding_screen_comes_at_once_and_goes_after_the_message() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    let id = trial.talk().await;
+    trial.record(id).await;
+    let before = trial.cover().await;
+    trial.somebody_speaks(id).await;
+    let _ = trial.recorder.did();
+    let held = trial.hold().await;
+    assert_eq!(trial.recorder.did(), ["hold", "cover"]);
+    let screen = holding(&held.recorder).unwrap();
+    assert!(!screen.returns);
+    assert_eq!(hidden(&held.recorder)[0].to, None);
+    assert_eq!(trial.uncover(before).await, StatusCode::CONFLICT);
+
+    let back = trial.come_back(screen.number).await;
+    assert_eq!(back.status(), StatusCode::OK);
+    let back: Held = back.json().await.unwrap();
+    assert!(back.ticket > held.ticket);
+    assert!(holding(&back.recorder).unwrap().returns);
+    // The page can say where the hidden part ends, before the video shows anything again.
+    assert!(hidden(&back.recorder)[0].to.is_some());
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        trial.recorder.did(),
+        ["cover"],
+        "somebody is still speaking"
+    );
+    let ticket = back.ticket;
+    assert_eq!(
+        trial.uncover(Covered { ticket }).await,
+        StatusCode::NO_CONTENT
+    );
+    trial.api.done(&path(id, "/stop"), json!(null)).await;
+    trial.until(|now| holding(now).is_none()).await;
+    assert_eq!(trial.recorder.did(), ["uncover", "come back"]);
+    // The way back changes nothing any more.
+    let again = trial.come_back(screen.number).await;
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
+/// The user fires under the holding screen, and clicks "Come back" while the shot still waits for the speaker.
+#[tokio::test]
+async fn liv_07_elm_14_the_reason_of_a_shot_that_waits_is_never_in_the_video() {
+    let words = "One two three four five six seven eight nine ten";
+    // An agent that only thinks holds nothing up otherwise.
+    tokio::join!(
+        fires_and_comes_back("", words),
+        fires_and_comes_back(words, "Tea")
+    );
+}
+
+async fn fires_and_comes_back(thought: &str, text: &str) {
+    let folder = Folder::new();
+    let reply = MockReply {
+        thought: thought.into(),
+        word_time: Duration::from_millis(300),
+        ..says(text)
+    };
+    let store = Arc::new(MemoryStore::default());
+    let slow = Arc::new(SlowStore(store.clone()));
+    let trial = Trial::with(reply, slow, store, &folder).await;
+    let mut new = new_session(&["Sam", "Riya", "Tom"]);
+    new["settings"]["floor_policy"] = json!("round_robin");
+    new["settings"]["shots"] = json!({ "enabled": false, "user_may_fire": true, "rounds_without_shots": 2, "max_shots": null });
+    let new = trial.api.create(new).await;
+    let id = new.id;
+    // First the recording. Whoever has the turn when it begins counts as somebody who has spoken.
+    trial.record(id).await;
+    trial.api.done(&path(id, "/start"), json!(null)).await;
+    let begun = |update: &Update| matches!(update, Update::Text { .. } | Update::Thought { .. });
+    trial.api.watch(id, 0).await.wait_for(begun).await;
+    let screen = holding(&trial.hold().await.recorder).unwrap();
+    let shot = json!({ "target": new.agents[2].id, "reason": "You told a secret." });
+    trial.api.done(&path(id, "/shot"), shot).await;
+    let back = trial.come_back(screen.number).await;
+    assert_eq!(back.status(), StatusCode::OK);
+    let fired = |events: &[Event]| {
+        let is_it = |event: &&Event| matches!(event.payload, EventPayload::ShotFired { .. });
+        events.iter().find(is_it).map(|event| (event.seq, event.at))
+    };
+    let events = trial.store.events(id).await.unwrap();
+    assert_eq!(fired(&events), None, "it still waits");
+    // Known at the click, because the shot can still be taken back in the middle of the message.
+    let is_turn = |event: &&Event| matches!(event.payload, EventPayload::TurnStarted { .. });
+    let turn = events.iter().rfind(is_turn).unwrap().seq;
+    assert!(hidden(&trial.now().await)[0].to.unwrap() >= turn);
+    let now = trial.until(|now| holding(now).is_none()).await;
+    let events = trial.store.events(id).await.unwrap();
+    let (seq, at) = fired(&events).expect("the video came back before the shot");
+    assert!((chrono::Utc::now() - at).num_milliseconds() >= 3900);
+    let part = hidden(&now)[0];
+    assert!(
+        part.from < seq && part.to.unwrap() >= seq,
+        "{part:?} {seq:?}"
+    );
+    // Another recording knows it too.
+    let saved = trial.store.held_back(id).await.unwrap();
+    assert_eq!(saved[0].to, part.to);
+}
+
+/// The key only cuts. So a click on "Come back" that was on its way must not end the holding screen that came after it.
+#[tokio::test]
+async fn liv_07_a_late_way_back_does_not_end_a_newer_holding_screen() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    let id = trial.api.create(new_session(&["Sam", "Riya"])).await.id;
+    trial.record(id).await;
+    let old = holding(&trial.hold().await.recorder).unwrap();
+    let new = holding(&trial.hold().await.recorder).unwrap();
+    let late = problem(trial.come_back(old.number).await, StatusCode::CONFLICT).await;
+    assert_eq!(late.reason, Reason::HeldSince);
+    assert!(holding(&trial.now().await).is_some());
+    // Nobody speaks, so it goes at once.
+    let back: Held = trial.come_back(new.number).await.json().await.unwrap();
+    assert_eq!(holding(&back.recorder), None);
+    assert_eq!(trial.recorder.did().last(), Some(&"come back"));
+}
+
+#[tokio::test]
+async fn liv_07_a_later_recording_hides_the_same_words_also_after_a_restart() {
+    let folder = Folder::new();
+    let store = Arc::new(MemoryStore::default());
+    let trial = Trial::on(store.clone(), &folder).await;
+    let id = trial.talk().await;
+    trial.record(id).await;
+    trial.somebody_speaks(id).await;
+    trial.hold().await;
+    // It ends while the holding screen is on.
+    assert_eq!(trial.stop().await.running, None);
+    trial.finished().await;
+    let begun = trial.record(id).await;
+    assert_eq!(holding(&begun), None);
+    let parts = hidden(&begun);
+    assert!(parts.len() == 1 && parts[0].to.is_some(), "{parts:?}");
+
+    // As after a crash: nobody noted where the last one ended.
+    let part = hobha_store::HeldBack {
+        from: Seq(2),
+        to: None,
+    };
+    store.hold_back(id, part).await.unwrap();
+    trial.api.server.shutdown().await;
+    let trial = Trial::on(store, &folder).await;
+    let parts = hidden(&trial.record(id).await);
+    assert!(parts.iter().all(|part| part.to.is_some()), "{parts:?}");
+    assert_eq!(parts[0].from, Seq(2));
+}
+
+#[tokio::test]
+async fn liv_07_without_a_recording_there_is_nothing_to_hold() {
+    let folder = Folder::new();
+    let trial = Trial::new(&folder).await;
+    assert_eq!(trial.hold().await.recorder.running, None);
+    assert_eq!(trial.come_back(1).await.status(), StatusCode::OK);
+    assert!(trial.recorder.did().is_empty());
 }

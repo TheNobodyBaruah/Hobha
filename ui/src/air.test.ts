@@ -5,7 +5,7 @@ import type { RecorderView } from './generated/RecorderView'
 
 const view = (id: string | null): RecorderView => ({
   is_possible: true,
-  running: id === null ? null : { id, session: 's1', length_ms: 0, seconds_left: null, problem: null },
+  running: id === null ? null : { id, session: 's1', length_ms: 0, seconds_left: null, problem: null, holding: null, hidden: [] },
   finishing: 0,
   last: null,
 })
@@ -92,4 +92,59 @@ test('rec-04 an old answer does not bring a stopped recording back', async () =>
   answer(view('v1'))
   await looks
   expect(air.session).toBeNull()
+})
+
+/** The holding screen with this number. */
+const holding = (number: number, returns = false, to: number | null = null): RecorderView => {
+  const now = view('v1')
+  return { ...now, running: { ...now.running!, holding: { number, returns }, hidden: [{ from: 4, to }] } }
+}
+
+test('liv-07 the holding screen waits for nothing, also not for a cover that hangs', async () => {
+  const { app, air } = pretend()
+  const hold = vi.fn(async () => ({ recorder: holding(1), ticket: 9 }))
+  Object.assign(app, { hold })
+  await air.look()
+  await air.uncover(() => true)
+  app.cover.mockReturnValue(new Promise(() => {}))
+  void air.cover()
+  await air.hold()
+  expect(hold).toHaveBeenCalledTimes(1)
+  expect([air.held, air.open]).toEqual([true, false])
+})
+
+test('liv-07 an answer that comes too late does not bring an old state back', async () => {
+  const { app, air } = pretend()
+  let late!: (held: object) => void
+  Object.assign(app, {
+    hold: vi.fn(() => new Promise((done) => (late = done))),
+    comeBack: vi.fn(async () => ({ recorder: holding(1, true, 6), ticket: 3 })),
+  })
+  app.recorder.mockResolvedValue(holding(1))
+  const holds = air.hold()
+  await air.look()
+  await air.comeBack()
+  expect(air.returns).toBe(true)
+  late({ recorder: holding(1), ticket: 2 })
+  await holds
+  expect([air.held, air.returns]).toEqual([false, true])
+})
+
+test('liv-07 only a part that has an end is hidden from the user, and only in its own conversation', async () => {
+  const { app, air } = pretend()
+  app.recorder.mockResolvedValue(holding(1))
+  await air.look()
+  expect(air.hides('s1', 5)).toBe(false)
+  app.recorder.mockResolvedValue(holding(1, true, 6))
+  await air.look()
+  expect([3, 4, 6, 7].map((seq) => air.hides('s1', seq))).toEqual([false, true, true, false])
+  expect(air.hides('s2', 5)).toBe(false)
+})
+
+test('liv-07 if the holding screen does not come, the user hears it at once', async () => {
+  const { app, air } = pretend()
+  Object.assign(app, { hold: vi.fn(async () => Promise.reject(new Error('lost'))) })
+  await air.look()
+  await air.hold()
+  expect(air.problem).toContain('The holding screen did not come, so the video goes on.')
 })

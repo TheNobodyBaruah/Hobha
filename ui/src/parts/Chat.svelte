@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { Air } from '../air.svelte'
   import type { AgentId } from '../generated/AgentId'
   import type { Author } from '../generated/Author'
@@ -18,7 +19,7 @@
   import type { Source } from '../generated/Source'
   import type { Talk } from '../talk.svelte'
   import { callState, toolName, type Call } from '../tools'
-  import { aside, NOT_IN_VIDEO, type Unsaid } from '../words'
+  import { aside, HELD_BACK, NOT_IN_VIDEO, type Unsaid } from '../words'
   import Creature from './Creature.svelte'
   import Question from './Question.svelte'
   import Videos from './Videos.svelte'
@@ -48,6 +49,10 @@
   const opens = (seq: number) => ({ currentTarget }: { currentTarget: HTMLDetailsElement }) => {
     const others = talk.details.filter((other) => other !== seq)
     talk.details = currentTarget.open ? [...others, seq] : others
+  }
+  /** Hidden words can go away while they are open, and then the browser says nothing. */
+  const closes = (seq: number) => () => () => {
+    talk.details = talk.details.filter((other) => other !== seq)
   }
   const readable = (seq: number) => !recorded || (talk.details.includes(seq) && !air.open)
   const open = $derived(
@@ -96,7 +101,18 @@
   }
 </script>
 
-{#snippet message(author: Author, text: string, more: { seq?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; aside?: Unsaid; state?: string })}
+<!--
+  In the place of words that the user has held back from the video (LIV-07). They can still be read, and that covers it.
+  `id` is the number of the line. For what an agent said before a tool it is less than 0, because that line has details of its own.
+-->
+{#snippet heldBack(id: number, words: Snippet)}
+  <details class="soft" ontoggle={opens(id)} {@attach closes(id)}>
+    <summary>{HELD_BACK}</summary>
+    {#if readable(id)}{@render words()}{/if}
+  </details>
+{/snippet}
+
+{#snippet message(author: Author, text: string, more: { seq?: number; turn?: number; to?: AgentId | null; cutOff?: boolean; sources?: Source[]; aside?: Unsaid; state?: string })}
   {const unsaid = $derived(more.aside ? aside(more.aside, recorded) : '')}
   {const agent = $derived(agentOf(author))}
   <!-- Its avatar is a button that does the same, for the keyboard. -->
@@ -111,15 +127,25 @@
     <div class="words">
       <strong>{talk.name(author)}</strong>
       {#if more.to}<span class="soft">to {talk.name({ agent: more.to })}</span>{/if}
-      {#if text}<p>{text}</p>{/if}
-      {#if more.sources?.length}
-        <ul class="soft" aria-label="Sources">
-          {#each more.sources as { number, name, page } (number)}
-            <li>[{number}] {name}{page === null ? '' : `, page ${page}`}</li>
-          {/each}
-        </ul>
+      {#snippet words()}
+        {#if text}<p>{text}</p>{/if}
+        {#if more.sources?.length}
+          <ul class="soft" aria-label="Sources">
+            {#each more.sources as { number, name, page } (number)}
+              <li>[{number}] {name}{page === null ? '' : `, page ${page}`}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if unsaid}<span class="soft">{unsaid}</span>{/if}
+      {/snippet}
+      {#if more.turn === undefined || !talk.hides(more.turn)}
+        {@render words()}
+      {:else if more.seq === undefined}
+        <!-- It is still being spoken. -->
+        <p class="soft">{HELD_BACK}</p>
+      {:else}
+        {@render heldBack(more.seq, words)}
       {/if}
-      {#if unsaid}<span class="soft">{unsaid}</span>{/if}
       {#if more.cutOff}<span class="soft">cut off</span>{/if}
       {#if more.state}<span class="soft">{more.state}</span>{/if}
     </div>
@@ -136,9 +162,10 @@
   </li>
 {/snippet}
 
-{#snippet tool(seq: number, call: Call, said: string)}
+{#snippet tool(seq: number, turn: number, call: Call, said: string)}
   <li class="small soft">
-    {#if said}<p>{talk.name({ agent: call.agent })}: “{said}”</p>{/if}
+    {#snippet words()}<p>{talk.name({ agent: call.agent })}: “{said}”</p>{/snippet}
+    {#if said && talk.hides(turn)}{@render heldBack(-seq, words)}{:else if said}{@render words()}{/if}
     {talk.name({ agent: call.agent })} uses “{toolName(call.tool)}”. {callState(call, recorded)}
     {#if call.input || call.output}
       <details ontoggle={opens(seq)}>
@@ -159,10 +186,16 @@
         {#if line.author}
           {@render message(line.author, line.text, line)}
         {:else if line.call}
-          {@render tool(line.seq, line.call, line.text)}
+          {@render tool(line.seq, line.turn, line.call, line.text)}
         {:else}
           <li class="small soft">
-            {recorded ? (line.aired ?? line.text) : line.text}
+            {#snippet words()}<p>{line.text}</p>{/snippet}
+            {#if line.held && talk.hides(line.turn)}
+              {line.held}
+              {@render heldBack(line.seq, words)}
+            {:else}
+              {recorded ? (line.aired ?? line.text) : line.text}
+            {/if}
             {#if line.more}
               <details ontoggle={opens(line.seq)}>
                 <summary>Read the summary</summary>
@@ -177,8 +210,9 @@
         {/if}
       {/each}
       {#if talk.turn}
-        {const { agent, text, missed, trouble, tool } = $derived(talk.turn)}
+        {const { agent, seq: turn, text, missed, trouble, tool } = $derived(talk.turn)}
         {@render message({ agent }, missed ? `… ${text}` : text, {
+          turn,
           aside: talk.turn,
           state: (trouble && recorded ? 'trying again…' : trouble) || (talk.question ? 'waiting for your answer' : tool ? 'using a tool…' : text || missed ? '' : 'thinking…'),
         })}

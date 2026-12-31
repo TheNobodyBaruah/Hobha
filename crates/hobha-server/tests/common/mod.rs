@@ -352,7 +352,7 @@ impl Stream {
 
 /// Its answers take a while to arrive, so there is time for something else to happen in between.
 #[derive(Default)]
-pub struct SlowStore(pub MemoryStore);
+pub struct SlowStore(pub Arc<MemoryStore>);
 
 #[async_trait::async_trait]
 impl EventStore for SlowStore {
@@ -366,7 +366,12 @@ impl EventStore for SlowStore {
         self.0.create(new).await
     }
 
+    /// Only a shot takes its time.
     async fn append(&self, events: &[Event]) -> Result<(), StoreError> {
+        let is_shot = |event: &Event| matches!(event.payload, EventPayload::ShotFired { .. });
+        if events.iter().any(is_shot) {
+            sleep(Duration::from_millis(300)).await;
+        }
         self.0.append(events).await
     }
 

@@ -102,6 +102,8 @@ pub enum Reason {
     StillRecording,
     /// The page has covered the recording since then, so it has to look again at what it shows (LIV-06).
     CoveredSince,
+    /// The user has asked for the holding screen again since then (LIV-07).
+    HeldSince,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.

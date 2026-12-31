@@ -2590,6 +2590,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "pinray",
+ "png",
  "thiserror 2.0.24",
  "uuid",
 ]

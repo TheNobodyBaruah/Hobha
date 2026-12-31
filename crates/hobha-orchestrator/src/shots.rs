@@ -3,6 +3,8 @@
 //! `fire_at` is offered to a model like a tool, because that is how models can act at all. But it is an action of
 //! the conversation: it needs no grant, `hobha-tools` does not know it, and the rules are in `hobha-domain`.
 
+use std::sync::atomic::Ordering;
+
 use hobha_domain::{
     AgentId, Author, EventPayload, SessionStatus, ShotRefused, check_shot, check_user_shot,
     may_fire, one_line,
@@ -133,7 +135,14 @@ impl Actor {
             target,
             reason: shorten(one_line(reason)),
         });
+        self.shot_waits.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// The shot of the user does not wait any more, for whatever reason.
+    pub(crate) fn forget_shot(&mut self) {
+        self.users_shot = None;
+        self.shot_waits.store(false, Ordering::Release);
     }
 
     /// Has the user fired at the agent that has the turn? Then it says nothing more.
@@ -150,6 +159,7 @@ impl Actor {
         };
         let rules = &self.log.setup.settings.shots;
         if check_user_shot(&self.log.session, rules, target).is_err() {
+            self.forget_shot();
             return Ok(false);
         }
         self.log
@@ -159,6 +169,7 @@ impl Actor {
                 reason,
             })
             .await?;
+        self.forget_shot(); // only now, because it is saved
         self.scene_begins(Author::User, target);
         Ok(true)
     }
