@@ -115,7 +115,7 @@
             disabled={calm}
             title={calm
               ? 'Off, because less movement is on, in Hobha or on your computer'
-              : 'The camera goes a little nearer to whoever speaks. It stops when you move it yourself.'}
+              : 'The camera goes around the table to the face of whoever speaks. It stops when you move it yourself.'}
             onclick={follow}>Automatic camera{calm ? ' (less movement)' : ''}</button
           >
         {/if}

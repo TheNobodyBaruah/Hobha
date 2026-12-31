@@ -40,6 +40,15 @@ Newest first. Each entry says what was decided and why.
   conversation in the window.
 - **The stage has tests of its own now** (`stage.test.ts`), with a pretended graphics card and the real mouse controls.
 
+**What was measured on the owner's Windows PC, on 2026-12-31**
+
+- **In the real window, with ten agents at the quality "High" and voices, it draws 60 pictures a second** (STG-07), standing still and moving, with and
+  without recording. The slowest picture took 33 ms. The window had 1600 x 1000 pixels, so the stage was smaller than 1080p.
+- **In the recorded video (75 seconds, 1080p, 30 pictures a second) 8 of 432 pictures were repeated while the camera moved,** about one in each move.
+- **Turning the wheel stopped the camera there too,** and it stayed where it was. The owner tried it in the app and found it calm.
+
+**What was not tried:** the Mac, a weaker computer, and the end of a conversation in a recorded video.
+
 ## 2026-12-30: The page with the Record button (M8.1, third step, REC-01 to REC-06, LIV-06, HIST-03, HIST-08)
 
 **The owner agreed** to these seven points: tokens are hidden while recording, as the cost is, also from the user. "Change…" shows both, and
