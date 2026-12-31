@@ -6,8 +6,8 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
-use super::{PgStore, found};
-use crate::{Recordings, SavedRecording, StoreError, UNFINISHED_VIDEO};
+use super::{PgStore, found, read_seq};
+use crate::{HeldBack, Recordings, SavedRecording, StoreError, UNFINISHED_VIDEO};
 
 fn recording(row: &PgRow) -> Result<SavedRecording, StoreError> {
     let bytes: Option<i64> = row.try_get("bytes")?;
@@ -87,5 +87,46 @@ impl Recordings for PgStore {
             .execute(&self.pool)
             .await?;
         found(&done)
+    }
+
+    async fn held_back(&self, session: SessionId) -> Result<Vec<HeldBack>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT from_seq, to_seq FROM held_back WHERE session_id = $1 ORDER BY from_seq",
+        )
+        .bind(session.0)
+        .fetch_all(&self.pool)
+        .await?;
+        let part = |row: &PgRow| -> Result<HeldBack, StoreError> {
+            let to: Option<i64> = row.try_get("to_seq")?;
+            Ok(HeldBack {
+                from: read_seq(row.try_get("from_seq")?),
+                to: to.map(read_seq),
+            })
+        };
+        rows.iter().map(part).collect()
+    }
+
+    async fn hold_back(&self, session: SessionId, part: HeldBack) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO held_back (session_id, from_seq, to_seq) VALUES ($1, $2, $3)
+             ON CONFLICT (session_id, from_seq) DO UPDATE SET to_seq = excluded.to_seq",
+        )
+        .bind(session.0)
+        .bind(part.from.0.cast_signed())
+        .bind(part.to.map(|to| to.0.cast_signed()))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn end_held_back(&self) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE held_back SET to_seq =
+               (SELECT max(seq) FROM events WHERE events.session_id = held_back.session_id)
+             WHERE to_seq IS NULL",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }

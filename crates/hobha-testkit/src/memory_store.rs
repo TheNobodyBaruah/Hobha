@@ -7,10 +7,10 @@ use hobha_domain::{
     AgentId, Event, EventPayload, Seq, Session, SessionId, SessionKind, SessionStatus, UNFINISHED,
 };
 use hobha_store::{
-    AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, McpServer, Meaning,
-    MessagePiece, NewDocument, NewSession, Outline, Piece, PrivateTalk, Recordings, SavedAgent,
-    SavedItems, SavedProvider, SavedRecording, Search, SearchIn, StoreError, ToolFrom, ToolRow,
-    Unread,
+    AddedTool, AddedTools, AppSettings, Document, Documents, EventStore, Found, HeldBack,
+    McpServer, Meaning, MessagePiece, NewDocument, NewSession, Outline, Piece, PrivateTalk,
+    Recordings, SavedAgent, SavedItems, SavedProvider, SavedRecording, Search, SearchIn,
+    StoreError, ToolFrom, ToolRow, Unread,
 };
 use uuid::Uuid;
 
@@ -32,6 +32,7 @@ pub struct MemoryStore {
     /// Pieces of messages. In `piece`, the title is empty.
     messages: Mutex<Vec<(SessionId, Seq, SavedPiece)>>,
     recordings: Mutex<Vec<SavedRecording>>,
+    held_back: Mutex<HashMap<SessionId, Vec<HeldBack>>>,
 }
 
 #[derive(Debug)]
@@ -247,6 +248,8 @@ impl EventStore for MemoryStore {
                 recording.session = None; // the video stays
             }
         }
+        let mut held_back = self.held_back.lock().unwrap();
+        held_back.retain(|id, _| !gone.iter().any(|gone| gone.id == *id));
         let used: Vec<Uuid> = gone.into_iter().flat_map(|gone| gone.documents).collect();
         documents.retain(|document| !used.contains(&document.id) || is_used(&saved, document.id));
         Ok(())
@@ -459,6 +462,31 @@ impl Recordings for MemoryStore {
         let mut recordings = self.recordings.lock().unwrap();
         let place = recordings.iter().position(|one| one.id == id);
         recordings.remove(place.ok_or(StoreError::NotFound)?);
+        Ok(())
+    }
+
+    async fn held_back(&self, session: SessionId) -> Result<Vec<HeldBack>, StoreError> {
+        let held_back = self.held_back.lock().unwrap();
+        Ok(held_back.get(&session).cloned().unwrap_or_default())
+    }
+
+    async fn hold_back(&self, session: SessionId, part: HeldBack) -> Result<(), StoreError> {
+        let mut held_back = self.held_back.lock().unwrap();
+        let parts = held_back.entry(session).or_default();
+        parts.retain(|other| other.from != part.from);
+        parts.push(part);
+        parts.sort_by_key(|part| part.from);
+        Ok(())
+    }
+
+    async fn end_held_back(&self) -> Result<(), StoreError> {
+        let saved = self.saved.lock().unwrap();
+        for (id, parts) in &mut *self.held_back.lock().unwrap() {
+            let last = saved.get(id).map(|saved| saved.session.last_seq);
+            for part in parts {
+                part.to = part.to.or(last);
+            }
+        }
         Ok(())
     }
 }
