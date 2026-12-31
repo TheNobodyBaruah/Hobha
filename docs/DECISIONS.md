@@ -36,7 +36,8 @@ Newest first. Each entry says what was decided and why.
 - **A shot of the user that waits under the holding screen is hidden with its reason,** also if the click on “Come back” comes before the shot (the owner's
   decision, 2026-12-31). The reason was typed while the video was held back. So coming back waits for the speaker, the shot and its scene. The conversation
   itself says whether a shot waits (`Conversation::shot_waits`), so one that was taken back or has no effect any more holds nothing up. If the recording ends
-  while the shot still waits, a later recording can show the reason.
+  while the shot still waits, a later recording can show the reason. If the user pauses while it waits, the holding screen stays until
+  they go on or take the shot back.
 - **Every holding screen has a number, and "Come back" names it.** So a click that arrives late cannot end a holding screen that came after it.
 - **The words of an agent are hidden by the event that began its turn,** so that a message, its words before a tool, its thoughts and the reason of its
   shot go together. Everything else, such as a message of the user, has its own number.

@@ -3480,6 +3480,32 @@ test('liv-07 elm-07 the reason of a shot and the words before a tool are held ba
   }
 })
 
+test('liv-07 elm-14 a shot of the user that begins after the click on “Come back” is held back with its reason', async () => {
+  const state = await holdable(2)
+  const { film, send } = state
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: [] }))
+  send({ type: 'text', agent: 'a1', turn: 2, text: 'A bad word' })
+  cut()
+  await vi.waitFor(() => expect(sign()).toContain('Back in a moment'))
+  state.to = 2
+  press('Come back')
+  await isSeen(film)
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+  send(event(3, 'MessageCommitted', { author: { agent: 'a1' }, text: 'A bad word', to: null, replying_to: null, cut_off: false, sources: [] }, now()))
+  send(event(4, 'ShotFired', { shooter: 'user', target: 'a2', reason: 'A bad reason' }, now()))
+  await vi.waitFor(() => expect(document.querySelector('.caption')?.textContent).toContain('fire'))
+  // Only the hidden part is longer now. The ticket is the same, and the holding screen stays until the scene is over.
+  film.runs({ holding: { number: 1, returns: true }, hidden: [{ from: 2, to: 4 }] })
+  await vi.waitFor(() => expect(document.body.innerHTML).not.toMatch(/bad/i), 2000)
+  expect(sign()).toContain('Back with the next message')
+  expect(chat()).toContain('You fired at Riya. Riya is out.')
+  expect(film.covered).toBe(false)
+  state.to = 4
+  state.over()
+  await vi.waitFor(() => expect(sign()).not.toContain('Back with'), 2000)
+  expect(document.body.innerHTML).not.toMatch(/bad/i)
+})
+
 test('liv-07 a look at the settings during the holding screen never opens the video', async () => {
   const { film } = await holdable(2)
   cut()

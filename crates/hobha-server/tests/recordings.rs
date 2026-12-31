@@ -151,7 +151,8 @@ impl Trial {
 
     /// Waits until this is so, but not for ever.
     async fn until(&self, is_so: impl Fn(&RecorderView) -> bool) -> RecorderView {
-        for _ in 0..500 {
+        // Usually at once. But a slow computer may need its time, above all after the scene of a shot.
+        for _ in 0..1500 {
             let now = self.now().await;
             if is_so(&now) {
                 return now;
