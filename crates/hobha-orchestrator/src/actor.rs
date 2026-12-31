@@ -426,6 +426,9 @@ impl Actor {
         }
         self.room.forget_sizes();
         self.early_has_failed = false; // the user may have repaired something
+        if matches!(self.early, Some(Early::Asking(_))) {
+            self.early = None; // it asks how much the writer reads, and that may be another one now
+        }
         self.choose_writer(&*self.connect.clone()).await?;
         if self.log.progress.settings.cost_limit_micros.is_some() {
             self.check_costs_are_known()?;

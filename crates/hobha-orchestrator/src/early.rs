@@ -69,9 +69,10 @@ impl Actor {
     /// computer writes only one text at a time, and the reply is needed sooner.
     pub(crate) fn begin_early_summary(&mut self, message: Option<&EventPayload>) {
         let reply_is_written = match &self.preparing {
-            None | Some(Preparing::WaitsForSummary { .. }) => true,
+            Some(Preparing::WaitsForSummary { .. }) => true,
             Some(Preparing::Asking(prepared)) => prepared.is_complete(),
-            Some(Preparing::Learning { .. }) => false,
+            // Also if it was thrown away, for example because the user wrote something: the answer to that goes first.
+            Some(Preparing::Learning { .. }) | None => false,
         };
         if !reply_is_written || self.early.is_some() || self.early_has_failed {
             return;
@@ -102,7 +103,7 @@ impl Actor {
     /// Goes through the next turns as if everybody said as much as usual. `None` if nobody will need a summary, or if the
     /// conversation is over before.
     fn summary_needed_soon(&self, message: &EventPayload) -> Option<SummaryTask> {
-        if self.is_aftertalk() || self.users_shot.is_some() || self.pause_after_turn {
+        if self.pause_after_turn {
             return None;
         }
         let saved = self.log.session.last_seq;

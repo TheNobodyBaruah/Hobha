@@ -2,6 +2,62 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2026-12-31: A summary is written while others still speak (M8.6, CTX-03, VOI-04)
+
+**What the owner decided**
+
+- **It begins about three messages before it is needed.** Beginning one turn before would be a smaller change. But in the trial of Phase 7 the summary
+  and the reply after it took 31 seconds, and a speech there only 12 to 28, so much of the silence would stay.
+- **The price is at most one summary that nobody needs,** if the conversation ends first. Its cost counts towards the limit.
+- **Only with voices.** Without them a model on this computer is always busy writing, so beginning early gains almost nothing. It can be added later
+  for models of other services.
+- **It is kept if the user writes, picks somebody or fires.** In M6.5 a summary for the next turn was dropped after a shot, because the shot had to wait for
+  it. Nothing waits for an early one.
+
+**How it works**
+
+- **The next reply goes first, and then the summary.** Ollama answers one request after the other on the owner's PC: a reply that was asked one second after a
+  summary had its first word after 18.9 seconds, and alone after 6.3.
+- **Hobha goes through the next turns in thought,** as if everybody said as much as usual, and asks the usual rule each time (`early.rs` in
+  `hobha-orchestrator`). So what stays beside the summary already has room for these messages. With a lower limit instead, the
+  summary would be used up when it is needed, and the next one would follow soon.
+- **It is not compared with what would be asked for later,** as a prepared reply is. Each new message changes that, and nearly every
+  summary would be thrown away. It covers only messages that are saved, and those never change, so it stays true.
+- **It is a task of its own,** because it may take longer than one speech. There are never two. If its turn comes first, Hobha waits for the
+  rest of it, and only then the page says that a summary is being written.
+- **It is saved between two turns.** Agents still read every message in full for as long as they fit. So saving it changes no prompt, and the
+  prepared reply is still of use.
+- **If the next turn itself needs it,** for example after a very long message, its reply is prepared as soon as the summary is ready.
+- **If the early try fails, nobody is told, and it is not tried early again** until one was made in the usual way, or the user goes on after a pause.
+  The early try asks only once.
+- **It never begins before the answer to the user.** If they write or pick somebody, the prepared reply is thrown away, and the summary waits for a later turn.
+- **A pause does not cancel it,** because it is paid for already. Stop, the end of the time and the end of the conversation do. Closing saves
+  one that is ready.
+- **Not begun early:** if the user picks each speaker, because nobody knows who comes next, and during the words before a tool or a shot of an agent.
+- **Known limits:** if a summary is already being written when the user writes, a model on this computer finishes it first, so the answer comes later.
+  A model that hangs is given up after three minutes, and then the usual way begins with three minutes of its own.
+
+**Measured on the owner's Windows PC,** without a window: ten local voices, `qwen3.5:4b` without thinking for replies and summaries, 35 turns in 12 minutes. The
+marks were written down first. It is one run with one model.
+
+| | Phase 7, 22 turns | Now, 35 turns | Mark |
+|---|---|---|---|
+| Summaries | 1 | 4, no message left out | at least 2 |
+| Silence because of them | 31 s | none, 11.8 s, none, and 21.6 s | |
+| **Longest silence** | 31 s | **21.6 s** | **8 s, so this one was missed** |
+| Silence between two speakers | 0.16 to 0.22 s in 20 of 21 | 0.16 to 0.21 s in 32 of 34 | under 1 s in 9 of 10 |
+| Gaps over 0.1 s inside a speech, two voices at once, failed voices | one of 0.12 s, none, none | none | |
+| Replies and summaries that were paid for | 22 and 1 | 35 and 4 | as many as were used |
+
+- **Why it is still silent sometimes:** the log of Ollama shows it. A reply took 12 to 14 seconds there and a speech 15 to 20, so only 3 to 11 seconds
+  of each speech were free. A summary took 18 to 32 seconds, and the reply that was asked meanwhile waited in line behind it. Where the speech was
+  long, nobody noticed the summary.
+- **Beginning earlier does not help against that,** because one model has to write everything. A model for summaries that runs somewhere else would, but it
+  was not tried. It reads the conversation then.
+- **The fault with the answer to the user** (it could wait behind the summary) was found by reading after this run. The run has no message of the user, so it was not
+  repeated.
+- **Not tried:** models of other services, and the Mac.
+
 ## 2026-12-31: The holding screen (M8.2, LIV-07, LIV-06)
 
 **What the owner agreed to,** before anything was built

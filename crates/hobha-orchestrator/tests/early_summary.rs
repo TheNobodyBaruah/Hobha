@@ -174,8 +174,14 @@ fn is_turn(payload: &EventPayload) -> bool {
     matches!(payload, EventPayload::TurnStarted { .. })
 }
 
-fn is_message(payload: &EventPayload) -> bool {
-    matches!(payload, EventPayload::MessageCommitted { .. })
+fn is_reply(payload: &EventPayload) -> bool {
+    matches!(
+        payload,
+        EventPayload::MessageCommitted {
+            author: Author::Agent(_),
+            ..
+        }
+    )
 }
 
 fn is_summary(payload: &EventPayload) -> bool {
@@ -610,30 +616,34 @@ async fn ctx_03_an_early_summary_is_only_about_what_was_saved() {
     }
 }
 
-/// One long message does not mean that the next ones are long as well.
+/// One long message does not mean that the next ones are long as well. So it does not matter when it was said.
 #[tokio::test(start_paused = true)]
-async fn ctx_03_a_single_long_message_does_not_begin_a_summary() {
-    let mut sam = always(&says(SENTENCES));
-    sam[1] = says(25);
-    let talk = draft(aloud(40), vec![small(sam), talkative()], writes(4)).await;
-    talk.table.talk.start().await.unwrap();
-    while talk.table.thread().await.len() < 6 {
-        pass(seconds(1)).await;
+async fn ctx_03_a_single_long_message_does_not_begin_a_summary_sooner() {
+    let mut turns = Vec::new();
+    for long in [0, 5] {
+        let mut sam = always(&says(SENTENCES));
+        sam[long] = says(2 * SENTENCES);
+        turns.push(turn_of_the_first(aloud(40), vec![small(sam), talkative()]).await);
     }
-    assert_eq!(talk.writer.requests().len(), 0);
-    talk.table.ended().await;
-    assert!(!talk.writer.requests().is_empty());
+    // The second time it was one of the last five.
+    assert!((13..=16).contains(&turns[1]), "{turns:?}");
+    assert_eq!(turns[0], turns[1]);
 }
 
 /// Before its first turn nobody knows how much an agent reads. These read enough for everything.
 #[tokio::test(start_paused = true)]
 async fn ctx_03_nothing_is_summed_up_for_somebody_who_may_read_enough() {
-    let mocks = (0..4).map(|_| MockProvider::new(always(&says(120))).with_cost(1));
+    let mocks = (0..4).map(|_| MockProvider::new(always(&says(SENTENCES))).with_cost(1));
     let talk = draft(aloud(8), mocks.collect(), writes(4)).await;
     talk.table.talk.start().await.unwrap();
     pass(seconds(1)).await;
-    let long = SENTENCE.repeat(120);
-    talk.table.talk.say(&long, None).await.unwrap();
+    for _ in 0..5 {
+        talk.table
+            .talk
+            .say(&SENTENCE.repeat(120), None)
+            .await
+            .unwrap();
+    }
     talk.table.ended().await;
     assert_eq!(talk.writer.requests().len(), 0);
 }
@@ -648,40 +658,35 @@ async fn turn_of_the_first(settings: Settings, mocks: Vec<MockProvider>) -> usiz
     turn
 }
 
-/// The user presses something while the next reply is still being written, before the summary would begin.
+/// The user does something while the next reply is still being written, before the summary would begin. If they write, the
+/// answer to that goes first: a model on this computer would let it wait behind the summary.
 #[tokio::test(start_paused = true)]
-async fn run_05_no_early_summary_begins_before_a_pause_or_a_shot() {
-    for fires in [false, true] {
-        let mocks = || {
-            (0..3)
-                .map(|_| small(always(&thinks(20, SENTENCES))))
-                .collect::<Vec<_>>()
-        };
-        let turn = turn_of_the_first(may_fire(40), mocks()).await;
-        let talk = draft(may_fire(40), mocks(), writes(4)).await;
-        talk.table.talk.start().await.unwrap();
+async fn run_04_no_early_summary_begins_before_a_pause_a_shot_or_an_answer() {
+    for what in ["pause", "shot", "message", "pick"] {
+        let mocks = || (0..3).map(|_| small(always(&thinks(20, SENTENCES))));
+        let turn = turn_of_the_first(may_fire(40), mocks().collect()).await;
+        let talk = draft(may_fire(40), mocks().collect(), writes(4)).await;
+        let user = &talk.table.talk;
+        user.start().await.unwrap();
         while count(&talk.table.events().await, is_turn) < turn {
             pass(Duration::from_millis(100)).await;
         }
         assert_eq!(talk.writer.requests().len(), 0);
-        let speaker = (turn - 1) % 3;
-        if fires {
-            // Somebody who is neither speaking nor next, so that it has to wait for the end of the turn.
-            talk.table
-                .talk
-                .fire(agent((speaker + 2) % 3), "Too loud.")
-                .await
-                .unwrap();
-        } else {
-            talk.table.talk.pause().await.unwrap();
+        // Neither speaking nor next.
+        let other = agent((turn + 1) % 3);
+        match what {
+            "pause" => user.pause().await.unwrap(),
+            "shot" => user.fire(other, "Too loud.").await.unwrap(),
+            "message" => user.say("What about cocoa?", None).await.unwrap(),
+            _ => user.pick(other).await.unwrap(),
         }
-        while count(&talk.table.events().await, is_message) < turn {
+        while count(&talk.table.events().await, is_reply) < turn {
             pass(Duration::from_millis(100)).await;
         }
-        assert_eq!(talk.writer.requests().len(), 0, "fires: {fires}");
-        if !fires {
+        assert_eq!(talk.writer.requests().len(), 0, "{what}");
+        if what == "pause" {
             pass(seconds(5)).await;
-            talk.table.talk.resume().await.unwrap();
+            user.resume().await.unwrap();
         }
         talk.table.ended().await;
         assert!(!talk.writer.requests().is_empty());
