@@ -46,6 +46,7 @@ Newest first. Each entry says what was decided and why.
 - **At most eight of the tests with the real ffmpeg record at the same time.** With two more of them, 5 of 9 runs failed on the owner's PC, because all
   together were too much for it and they measure tenths of a second. Since then, 17 of 17 runs passed. `png` and `fdeflate` are built with
   optimisation in development too, as the other code for pictures is.
+  A smaller computer runs fewer, two thirds of its cores. With eight on four cores, as at GitHub, 7 of 9 runs failed, and with two, none of 9.
 
 **What was measured, with the real ffmpeg and a pretended window, in WSL**
 

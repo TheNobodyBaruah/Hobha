@@ -3531,6 +3531,7 @@ test('liv-07 thk-01 thoughts that the user lets into the video are held back too
   await vi.waitFor(() => expect(sign()).toContain('Come back'))
   press('Come back')
   await vi.waitFor(() => expect(sent('POST /api/recordings/come-back').map((one) => one.thoughts)).toEqual([false, true]))
+  await isSeen(film) // or this page still asks while the next test runs
 })
 
 test('liv-06 if the video cannot be covered, nothing else is shown, and the recording can be stopped', async () => {

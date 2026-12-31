@@ -4,7 +4,7 @@
 use std::env;
 use std::process::Command;
 use std::sync::atomic::AtomicI32;
-use std::sync::{Condvar, PoisonError};
+use std::sync::{Condvar, LazyLock, PoisonError};
 
 use super::*;
 use crate::window::Watching;
@@ -106,8 +106,11 @@ impl Speakers for Mixed {
 }
 
 /// How many recordings may still begin at the same time. Each of them needs a part of the computer, and these tests measure
-/// tenths of a second.
-static FREE: Mutex<usize> = Mutex::new(8);
+/// tenths of a second. So a small computer, like those of GitHub, runs fewer: two with four cores, and eight with twelve.
+static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| {
+    let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
+    Mutex::new((cores * 2 / 3).clamp(1, 8))
+});
 static ONE_IS_OVER: Condvar = Condvar::new();
 
 /// One of those places. The next test gets it when this one is dropped.
