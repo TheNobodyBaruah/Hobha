@@ -3428,7 +3428,7 @@ test('liv-07 the key only cuts, and only during a recording', async () => {
   expect(film.covered).toBe(true)
   await new Promise((resolve) => setTimeout(resolve, 50)) // until the second answer is here, with its number
   press('Come back')
-  await vi.waitFor(() => expect(sent('POST /api/recordings/come-back')).toEqual([{ number: 2 }]))
+  await vi.waitFor(() => expect(sent('POST /api/recordings/come-back')).toEqual([{ number: 2, thoughts: false }]))
   press('Stop recording')
   await vi.waitFor(() => expect(sign()).toContain('The video is saved.'))
   expect(cut().defaultPrevented).toBe(false)
@@ -3526,6 +3526,11 @@ test('liv-07 thk-01 thoughts that the user lets into the video are held back too
   ;[...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Show thoughts in'))!.querySelector('input')!.click()
   await isSeen(film)
   expect(document.body.innerHTML).not.toMatch(/bad/i)
+  // The app has to know of it, because then an agent that only thinks has to be waited for.
+  cut()
+  await vi.waitFor(() => expect(sign()).toContain('Come back'))
+  press('Come back')
+  await vi.waitFor(() => expect(sent('POST /api/recordings/come-back').map((one) => one.thoughts)).toEqual([false, true]))
 })
 
 test('liv-06 if the video cannot be covered, nothing else is shown, and the recording can be stopped', async () => {

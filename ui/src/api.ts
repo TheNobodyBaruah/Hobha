@@ -160,9 +160,8 @@ export class Api {
     this.#ask('POST', '/api/recordings/uncover', { ticket } satisfies UncoverRequest)
   /** After the answer, the video shows the holding screen, and nothing is heard in it (LIV-07). */
   hold = (): Promise<Held> => this.#ask('POST', '/api/recordings/holding-screen')
-  /** `number` is that of the holding screen that the user sees. It goes when the message that is spoken now is over. */
-  comeBack = (number: number): Promise<Held> =>
-    this.#ask('POST', '/api/recordings/come-back', { number } satisfies ComeBackRequest)
+  /** The holding screen goes when the message that is spoken now is over. */
+  comeBack = (asked: ComeBackRequest): Promise<Held> => this.#ask('POST', '/api/recordings/come-back', asked)
 
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)

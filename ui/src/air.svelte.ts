@@ -128,7 +128,7 @@ export class Air {
     const number = this.now?.running?.holding?.number
     if (number === undefined) return
     try {
-      this.#keep(await this.#api.comeBack(number))
+      this.#keep(await this.#api.comeBack({ number, thoughts: this.showThoughts }))
       this.problem = ''
     } catch (error) {
       // The user has asked for the holding screen again meanwhile, and that counts.

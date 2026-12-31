@@ -194,12 +194,12 @@ impl Studio {
     }
 
     /// The page covers nothing itself for this. It hides the messages first, and then opens the video with the new ticket.
-    async fn come_back(&self, rooms: &Rooms, number: u64) -> Result<Held, Problem> {
+    async fn come_back(&self, rooms: &Rooms, asked: ComeBackRequest) -> Result<Held, Problem> {
         let current = self.state.borrow().current().cloned();
         if let Some(current) = current {
             let _others_wait = current.holding.lock().await;
             current.catch_up(rooms).await?;
-            let part = current.table().come_back(number);
+            let part = current.table().come_back(asked.number, asked.thoughts);
             let part = part.map_err(|HeldAgain| {
                 Problem::new(
                     Reason::HeldSince,
@@ -558,7 +558,7 @@ pub async fn come_back(
     State(rooms): App,
     Body(asked): Body<ComeBackRequest>,
 ) -> Result<Json<Held>, Problem> {
-    Ok(Json(rooms.studio.come_back(&rooms, asked.number).await?))
+    Ok(Json(rooms.studio.come_back(&rooms, asked).await?))
 }
 
 async fn begin(rooms: &Arc<Rooms>, session: SessionId) -> Result<(), Problem> {

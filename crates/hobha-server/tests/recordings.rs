@@ -123,7 +123,7 @@ impl Trial {
     }
 
     async fn come_back(&self, number: u64) -> reqwest::Response {
-        let asked = json!({ "number": number });
+        let asked = json!({ "number": number, "thoughts": false });
         self.api.post("/api/recordings/come-back", asked).await
     }
 

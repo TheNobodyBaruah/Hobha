@@ -585,6 +585,8 @@ pub struct Held {
 pub struct ComeBackRequest {
     /// Of the holding screen that the user sees.
     pub number: u64,
+    /// The user lets the thoughts of the agents into this video. Then they have to be hidden like words.
+    pub thoughts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

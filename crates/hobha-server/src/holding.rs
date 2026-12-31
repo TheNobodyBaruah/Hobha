@@ -35,6 +35,8 @@ struct Open {
     began: Seq,
     /// Something of it was heard or shown already.
     words: bool,
+    /// It has thought something that the user can read.
+    thought: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,11 @@ impl Table {
                     open.words = true;
                 }
             }
+            Update::Thought { turn, .. } => {
+                if let Some(open) = open.filter(|open| open.began == *turn) {
+                    open.thought = true;
+                }
+            }
             // Some words were missed, so there may have been some.
             Update::Gap => {
                 if let Some(open) = open {
@@ -102,8 +109,14 @@ impl Table {
                 self.open = Some(Open {
                     began: event.seq,
                     words: false,
+                    thought: false,
                 });
                 self.shot = None;
+            }
+            EventPayload::ThoughtRecorded { .. } => {
+                if let Some(open) = &mut self.open {
+                    open.thought = true;
+                }
             }
             EventPayload::ToolCallRequested { said, .. } if !said.is_empty() => {
                 if let Some(open) = &mut self.open {
@@ -160,8 +173,12 @@ impl Table {
     }
 
     /// The user wants to come back from the holding screen with this `number`. Says what stays hidden, or nothing if there
-    /// is nothing to do any more. It fails if the holding screen has come again since then.
-    pub fn come_back(&mut self, number: u64) -> Result<Option<HeldBack>, HeldAgain> {
+    /// is nothing to do any more. With `thoughts`, the video would show those of an agent too. It fails if the holding screen has come again since then.
+    pub fn come_back(
+        &mut self,
+        number: u64,
+        thoughts: bool,
+    ) -> Result<Option<HeldBack>, HeldAgain> {
         if number != self.number {
             return Err(HeldAgain);
         }
@@ -169,6 +186,9 @@ impl Table {
             return Ok(None);
         };
         self.hold = Hold::Returns;
+        if let Some(open) = &mut self.open {
+            open.words |= open.thought && thoughts;
+        }
         // Whoever is only thinking has said nothing that has to be hidden.
         let to = match &self.open {
             Some(open) if !open.words => Seq(open.began.0 - 1),
@@ -311,7 +331,13 @@ mod tests {
         /// Where the hidden part ends.
         fn back(&mut self) -> u64 {
             let number = self.table.holding().unwrap().number;
-            self.table.come_back(number).unwrap().unwrap().to.unwrap().0
+            self.table
+                .come_back(number, false)
+                .unwrap()
+                .unwrap()
+                .to
+                .unwrap()
+                .0
         }
 
         fn may_go(&self) -> bool {
@@ -460,11 +486,15 @@ mod tests {
         let from = trial.held();
         let old = trial.table.holding().unwrap().number;
         trial.back();
-        assert_eq!(trial.table.come_back(old), Ok(None), "twice is no fault");
+        assert_eq!(
+            trial.table.come_back(old, false),
+            Ok(None),
+            "twice is no fault"
+        );
         // The user presses the key again before it has gone. It is still the same part.
         trial.ends();
         assert_eq!(trial.held(), from);
-        assert_eq!(trial.table.come_back(old), Err(HeldAgain));
+        assert_eq!(trial.table.come_back(old, false), Err(HeldAgain));
         assert!(!trial.may_go());
         trial.says();
         let to = trial.back();
@@ -535,6 +565,40 @@ mod tests {
     }
 
     /// The store gives all of them each time, and the words of a turn are not in it before it is over.
+    /// Only if the user lets thoughts into the video. Otherwise nobody can see them there, and nobody has to wait.
+    #[test]
+    fn liv_07_thk_01_a_thought_that_the_video_would_show_is_hidden_with_its_turn() {
+        for in_video in [true, false] {
+            for saved in [true, false] {
+                let mut trial = Trial::new();
+                trial.says();
+                let turn = trial.begins();
+                if saved {
+                    trial.happens(EventPayload::ThoughtRecorded {
+                        agent: SAM,
+                        turn: Seq(turn),
+                        thought: hobha_domain::Thought::Raw("Bad".into()),
+                    });
+                } else {
+                    trial.table.hear(&Update::Thought {
+                        agent: SAM,
+                        turn: Seq(turn),
+                        text: "Bad".into(),
+                    });
+                }
+                trial.held();
+                let number = trial.table.holding().unwrap().number;
+                let part = trial.table.come_back(number, in_video);
+                let to = part.unwrap().unwrap().to.unwrap();
+                assert_eq!(to >= Seq(turn), in_video);
+                assert_eq!(trial.may_go(), !in_video);
+                trial.words(turn);
+                trial.ends();
+                assert!(trial.may_go());
+            }
+        }
+    }
+
     #[test]
     fn liv_07_events_that_are_read_again_change_nothing() {
         let mut trial = Trial::new();

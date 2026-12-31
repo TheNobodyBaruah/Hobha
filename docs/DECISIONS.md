@@ -29,7 +29,10 @@ Newest first. Each entry says what was decided and why.
   test. The recording listens to the conversation, and asks the store before it decides, because a shot is saved together with the last words but
   announced after them.
 - **A click does the important part first:** picture and sound are cut before anything is looked up or saved. Only then does it work out what is hidden.
-- **Whoever is only thinking has said nothing,** so coming back does not wait for them, and their message is not hidden.
+- **Whoever is only thinking has said nothing,** so coming back does not wait for them, and their message is not hidden. If the user lets thoughts into
+  the video, a thought counts as words: the turn is hidden, and coming back waits for its end.
+- **A message that the user writes while an agent is speaking under the holding screen is saved after that agent's message.** If the user comes back
+  meanwhile, their own message is in the video.
 - **Every holding screen has a number, and "Come back" names it.** So a click that arrives late cannot end a holding screen that came after it.
 - **The words of an agent are hidden by the event that began its turn,** so that a message, its words before a tool, its thoughts and the reason of its
   shot go together. Everything else, such as a message of the user, has its own number.
@@ -48,8 +51,8 @@ Newest first. Each entry says what was decided and why.
 
 - **From the click to the first held picture 0.02 to 0.03 seconds,** and silence within 0.1. Nothing of the window or of the sound was in the video until
   the way back.
-- **On the way back, the window was seen 0.11 seconds after the sound,** when the page had opened the video before. If it opens it only then, for example
-  because nobody is speaking, it should take about half a second, as after every cover. That is calculated and not measured.
+- **On the way back, the window was seen 0.11 seconds after the sound,** when the page had opened the video before. If it opens it only
+  after the way back, as when nobody is speaking, the picture follows 0.46 seconds after the sound. The holding screen stays until then, without a dark moment.
 - **After a stall of the computer, the holding screen can begin too early in the video, never too late.** The recorder makes up for missing pictures with
   what counts now.
 

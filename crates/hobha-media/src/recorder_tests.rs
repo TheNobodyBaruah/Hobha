@@ -668,6 +668,44 @@ fn liv_07_the_holding_screen_replaces_picture_and_sound_at_once() {
     assert!(loud(back + 0.2, back + 0.6) > 0.1);
 }
 
+/// If nobody speaks, the holding screen goes at once, and the page opens the video only after that. So the voice is back before
+/// the picture. The dark cover is not seen in between.
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn liv_07_on_the_way_back_the_picture_follows_the_sound_without_a_dark_moment() {
+    let held = held();
+    let trial = Trial::new(Pretended::new(GREEN));
+    let recording = trial.start();
+    recording.uncover();
+    thread::sleep(ms(700));
+    recording.hold();
+    recording.cover();
+    trial.window.turns(WHITE);
+    thread::sleep(ms(500));
+    recording.come_back();
+    trial.sounds.beep(trial.session);
+    thread::sleep(ms(50)); // the page draws, and asks
+    recording.uncover();
+    thread::sleep(ms(1000));
+    let recorded = recording.stop();
+    let colours = trial.colours(&recorded.file, Some(RED));
+    let first = colours.iter().position(|colour| near(*colour, held));
+    let first = first.unwrap();
+    let white = colours.iter().position(|colour| near(*colour, WHITE));
+    let white = white.unwrap();
+    assert!(
+        colours[first..white]
+            .iter()
+            .all(|colour| near(*colour, held)),
+        "something else is between them"
+    );
+    let sound = trial.sound(&recorded.file);
+    let heard = sound.iter().position(|value| value.abs() > 0.05).unwrap();
+    let later = white as f64 / f64::from(FPS) - heard as f64 / RATE as f64;
+    println!("the picture is back {later:.2} s after the sound");
+    assert!((0.3..0.55 + may_be_late()).contains(&later), "{later}");
+}
+
 /// If the user looks at something private when the holding screen goes, the cover takes its place.
 #[test]
 #[ignore = "needs HOBHA_FFMPEG_DIR"]

@@ -4,4 +4,8 @@ export type ComeBackRequest = {
 /**
  * Of the holding screen that the user sees.
  */
-number: number, };
+number: number, 
+/**
+ * The user lets the thoughts of the agents into this video. Then they have to be hidden like words.
+ */
+thoughts: boolean, };
