@@ -32,7 +32,7 @@ Newest first. Each entry says what was decided and why.
 - **Whoever is only thinking has said nothing,** so coming back does not wait for them, and their message is not hidden. If the user lets thoughts into
   the video, a thought counts as words: the turn is hidden, and coming back waits for its end.
 - **A message that the user writes while an agent is speaking under the holding screen is saved after that agent's message.** If the user comes back
-  meanwhile, their own message is in the video.
+  meanwhile, their own message is in the video. The same is true for a shot of the user that begins only after the click on “Come back”: its reason is seen.
 - **Every holding screen has a number, and "Come back" names it.** So a click that arrives late cannot end a holding screen that came after it.
 - **The words of an agent are hidden by the event that began its turn,** so that a message, its words before a tool, its thoughts and the reason of its
   shot go together. Everything else, such as a message of the user, has its own number.
@@ -57,7 +57,16 @@ Newest first. Each entry says what was decided and why.
 - **After a stall of the computer, the holding screen can begin too early in the video, never too late.** The recorder makes up for missing pictures with
   what counts now.
 
-**What was not tried:** the real window on Windows and on the Mac, real voices, and Ctrl+Shift+H in the real window.
+**The trial in the real window on Windows,** with real voices, a pretended model and a video of 87 seconds. The hidden sentences had purple squares, so that they
+could be counted in every picture, and all agents had the same voice, so that the sound of the hidden sentence could be searched for.
+
+- **Four times cut and back:** in the middle of a sentence, in a pause, in a thought that the video may show, and with a shot. After a cut, none of the hidden
+  words was in any of the 2601 pictures again, and the sound was silent until the way back. Without the holding screen, the same search found them.
+- **No piece of the hidden sentence was heard after a way back.** The most alike sound reached 0.70, and the real one 0.96. The next voice began 0.2 to 0.3
+  seconds after the way back when somebody spoke at once.
+- **If nobody speaks, the window was back about 0.44 seconds after the click.** No dark picture was between the holding screen and the window.
+
+**What was not tried:** the Mac, and real fingers on Ctrl+Shift+H. In the trial, the page got the key from the script.
 
 ## 2026-12-31: The automatic camera (M8.5, STG-09, UI-07)
 
