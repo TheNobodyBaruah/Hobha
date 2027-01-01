@@ -1,7 +1,8 @@
-<!-- The clear sign of a recording, on every screen (REC-04). It is in the video too. -->
+<!-- The clear sign of a recording or a stream, on every screen (REC-04, LIV-08). It is in the video too. -->
 <script lang="ts">
   import type { Air } from '../air.svelte'
   import { clock } from '../words'
+  import LiveSign from './LiveSign.svelte'
   import VideoButtons from './VideoButtons.svelte'
 
   interface Props {
@@ -23,16 +24,19 @@
   const running = $derived(air.now?.running)
   const left = $derived(running?.seconds_left ?? null)
   const last = $derived(air.now?.last ?? null)
+  const live = $derived(running?.live ?? null)
+  const broke = $derived(!running && !air.seenBroken ? (air.now?.stream_broke ?? null) : null)
+  const shows = $derived(live ? 'Your viewers see only “Back in a moment”, without sound.' : 'The video shows only “Back in a moment”, without sound.')
 </script>
 
-{#if running || (air.now && air.now.finishing > 0) || air.problem || (last && last.id !== air.seen)}
-  <div class="sign row" role="group" aria-label="Recording">
+{#if running || broke || (air.now && air.now.finishing > 0) || air.problem || (last && last.id !== air.seen)}
+  <div class="sign row" role="group" aria-label={live ? 'Stream' : 'Recording'}>
     {#if running}
-      <strong class="red"><span class="dot" aria-hidden="true"></span>Recording</strong>
+      <strong class="red"><span class="dot" aria-hidden="true"></span>{live ? 'Live' : 'Recording'}</strong>
       <span role="timer">{clock(air.length(Math.max(now, Date.now())))}</span>
       <span role="status">{covered && !air.held ? `Covered in the video ${covered}` : ''}</span>
       {#if air.held}
-        <span class="held" role="status">The video shows only “Back in a moment”, without sound.</span>
+        <span class="held" role="status">{shows}</span>
         <button class="main push" onclick={() => air.comeBack()}>Come back</button>
       {:else}
         {#if air.returns}<span class="held" role="status">Back with the next message</span>{/if}
@@ -46,7 +50,13 @@
       {#if left !== null && left < LITTLE}
         <span class="problem" role="alert">The disk is nearly full. There is space for about {Math.floor(left / 60)} more minutes.</span>
       {/if}
-      <button disabled={air.stopping} onclick={() => air.stop()}>{air.stopping ? 'Saving…' : 'Stop recording'}</button>
+      {#if live}<LiveSign {air} {live} />{/if}
+      {#if running.records && !live?.ends && !live?.rests}
+        <button disabled={air.stopping} onclick={() => air.stop()}>{air.stopping ? 'Saving…' : 'Stop recording'}</button>
+      {/if}
+    {:else if broke}
+      <span class="problem" role="alert">{broke}</span>
+      <button onclick={() => (air.seenBroken = true)}>Close</button>
     {:else if air.now && air.now.finishing > 0}
       <span role="status">The video is being finished…</span>
     {:else if last && last.id !== air.seen}

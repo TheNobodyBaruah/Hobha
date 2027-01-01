@@ -1,4 +1,5 @@
-// The recording, and what may be seen in it (REC-01 to REC-06, LIV-06, LIV-07).
+// The recording and the stream, and what may be seen in them (REC-01 to REC-06, LIV-01 to LIV-08). Here, “video” means
+// both.
 //
 // The recorder films this window. So nothing else than the recorded conversation may be drawn before the app has
 // covered the video. That is why the page asks `open` wherever it draws something else, instead of covering it wherever
@@ -6,6 +7,7 @@
 
 import { tick } from 'svelte'
 import { explain, Refusal, type Api } from './api'
+import type { GoLiveRequest } from './generated/GoLiveRequest'
 import type { Held } from './generated/Held'
 import type { RecorderView } from './generated/RecorderView'
 
@@ -31,6 +33,8 @@ export class Air {
   showThoughts = $state(false)
   /** The user has seen what became of the last one. */
   seen = $state<string | null>(null)
+  /** And that the last stream broke off. */
+  seenBroken = $state(false)
 
   /** The app has said that the video shows nothing of this window. It does so when a page opens, too. */
   #covered = $state(true)
@@ -55,6 +59,11 @@ export class Air {
 
   /** The conversation that is recorded. */
   readonly session = $derived(this.now?.running?.session ?? null)
+
+  /** The stream, if there is one. */
+  readonly live = $derived(this.now?.running?.live ?? null)
+  /** It is written into a file. */
+  readonly records = $derived(this.now?.running?.records ?? false)
 
   /** The holding screen is in the video, and the user does not want to come back yet (LIV-07). */
   readonly held = $derived(this.now?.running?.holding?.returns === false)
@@ -98,13 +107,41 @@ export class Air {
 
   /** Begins to record, covered. It fails with the reason. */
   async record(session: string): Promise<void> {
+    if (!this.live) this.showThoughts = false
+    await this.#begin(() => this.#api.record(session))
+  }
+
+  /** Begins a stream, covered. It fails with the reason (LIV-03). */
+  async goLive(asked: GoLiveRequest): Promise<void> {
+    this.showThoughts = false
+    await this.#begin(() => this.#api.goLive(asked))
+  }
+
+  async #begin(ask: () => Promise<RecorderView>): Promise<void> {
     this.starting = true
     this.problem = ''
-    this.showThoughts = false
     try {
-      this.#take(await this.#api.record(session))
+      this.#take(await ask())
     } finally {
       this.starting = false
+    }
+  }
+
+  /** What the viewers have not seen yet is still sent, and then the holding screen. */
+  async endStream(): Promise<void> {
+    await this.#tell(this.#api.endStream, 'The stream was not ended.')
+  }
+
+  async tryAgain(): Promise<void> {
+    await this.#tell(this.#api.tryStreamAgain, 'Hobha does not try again.')
+  }
+
+  async #tell(ask: () => Promise<RecorderView>, failed: string): Promise<void> {
+    try {
+      this.#take(await ask())
+      this.problem = ''
+    } catch (error) {
+      this.problem = `${failed} ${explain(error)}`
     }
   }
 
@@ -119,7 +156,7 @@ export class Air {
       this.#keep(await this.#api.hold())
       this.problem = ''
     } catch (error) {
-      this.problem = `The holding screen did not come, so the video goes on. Try again, or stop the recording. ${explain(error)}`
+      this.problem = `The holding screen did not come, so the video goes on. Try again, or end it. ${explain(error)}`
     }
   }
 
@@ -167,6 +204,7 @@ export class Air {
       // Each recording begins covered. This cannot wait for the answer to `record`, because `look` can hear of it first.
       this.#covered = true
       this.#ticket = null
+      if (view.running) this.seenBroken = false
     }
     this.now = view
   }

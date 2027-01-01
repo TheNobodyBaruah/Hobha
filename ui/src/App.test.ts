@@ -147,7 +147,8 @@ beforeEach(() => {
     'GET /api/mcp-servers': () => [],
     'GET /api/http-tools': () => [],
     'GET /api/search-model': () => ({ is_here: false, size: 135_000_000, so_far: null, problem: null }),
-    'GET /api/recordings': () => ({ is_possible: true, running: null, finishing: 0, last: null }),
+    'GET /api/recordings': () => ({ is_possible: true, running: null, finishing: 0, last: null, stream_broke: null }),
+    'GET /api/stream': () => noStream,
     'GET /api/sessions?state=running': () => library(),
     'GET /api/sessions?state=ending': () => library(),
     'GET /api/sessions?state=paused': () => library(),
@@ -256,17 +257,17 @@ test('sec-01 a key is sent once and then gone from the page', async () => {
   press('Open Settings')
   press('Add a provider')
   type('Key', 'test-SECRET')
-  const field = document.querySelector<HTMLInputElement>('input[type=password]')!
+  const field = document.querySelector<HTMLInputElement>('#providers input[type=password]')!
   expect(field.value).toBe('test-SECRET')
   press('Save provider')
   await see('Key saved')
   expect(asked.find((one) => one.what === 'POST /api/providers')!.body).toEqual({
     kind: 'nvidia', label: 'NVIDIA', address: null, key: 'test-SECRET',
   })
-  expect(document.querySelector('input[type=password]')).toBeNull()
+  expect(document.querySelector('#providers input[type=password]')).toBeNull()
 
   press('Change NVIDIA')
-  expect(document.querySelector<HTMLInputElement>('input[type=password]')!.value).toBe('')
+  expect(document.querySelector<HTMLInputElement>('#providers input[type=password]')!.value).toBe('')
   press('Save provider')
   await vi.waitFor(() => expect(times('PATCH /api/providers/p1')).toBe(1))
   expect(asked.find((one) => one.what.startsWith('PATCH'))!.body.key).toBeNull()
@@ -286,7 +287,7 @@ test('llm-01 every service can be added', async () => {
     flushSync()
   }
   const label = () => document.querySelector<HTMLInputElement>('form.new input')!
-  const key = () => document.querySelector<HTMLInputElement>('input[type=password]')
+  const key = () => document.querySelector<HTMLInputElement>('#providers input[type=password]')
   type('Key', 'test-SECRET')
   choose('anthropic')
   expect(label().value).toBe('Anthropic')
@@ -322,7 +323,7 @@ test('sec-01 a new provider whose key could not be kept is not added twice', asy
   press('Save provider')
   await see('it is locked')
   await see('No key')
-  expect(document.querySelector('input[type=password]')).toBeNull()
+  expect(document.querySelector('#providers input[type=password]')).toBeNull()
 })
 
 test('u1 a conversation is set up, started, watched and stopped', async () => {
@@ -1681,7 +1682,7 @@ test('ui-10 a long page has a list of its sections, and a click goes to one', as
   }
   open()
   await see('is sent to NVIDIA')
-  for (const [screen, count] of [['New conversation', 10], ['Settings', 11]] as const) {
+  for (const [screen, count] of [['New conversation', 10], ['Settings', 12]] as const) {
     press(screen)
     await vi.waitFor(() => expect(sections()).toHaveLength(count))
     went.length = 0
@@ -2175,7 +2176,7 @@ test('tool-10 sec-01 a search service is chosen, and its key is sent once', asyn
   await see('Saved. A paused conversation')
   const sent = () => asked.findLast((one) => one.what === 'PUT /api/web-search')!.body
   expect(sent()).toEqual({ service: { name: 'tavily' }, key: 'tvly-SECRET' })
-  expect(document.querySelector<HTMLInputElement>('input[type=password]')!.value).toBe('')
+  expect(document.querySelector<HTMLInputElement>('#web-search input[type=password]')!.value).toBe('')
   pick('searxng')
   type('Address of SearXNG', 'http://localhost:8080')
   press('Save search service')
@@ -3371,16 +3372,20 @@ test('voi-01 a private talk has its own switch, and its volume', async () => {
   await vi.waitFor(() => expect(sent('PATCH /api/sessions/s2/settings')).toEqual([{ name: 'voices', value: true }]))
 })
 
+const noStream = { has_key: false, address: '', size: 'p1080', delayed: true }
+const myStream = { ...noStream, has_key: true, address: 'rtmps://a.rtmps.youtube.com/live2' }
+const good = { link: 'good', why: null, speed: 14_000, delayed: true, rests: false, ends: false, no_video: null }
+
 /** The app's recorder. `covers` can be held back, and `did` says in which order things happened. */
 function studio() {
   let ticket = 0
   const film = {
     covered: true,
     did: [] as string[],
-    view: { is_possible: true, running: null as object | null, finishing: 0, last: null as object | null },
+    view: { is_possible: true, running: null as any, finishing: 0, last: null as object | null, stream_broke: null as string | null },
     /** Before a cover is answered. */
     covers: async () => {},
-    runs: (more = {}) => (film.view = { ...film.view, running: { id: 'v1', session: 's1', length_ms: 5000, seconds_left: null, problem: null, holding: null, hidden: [], ...more } }),
+    runs: (more = {}) => (film.view = { ...film.view, running: { id: 'v1', session: 's1', length_ms: 5000, records: true, live: null, seconds_left: null, problem: null, holding: null, hidden: [], ...more } }),
   }
   const does = (what: string, work: (body: any) => unknown) => {
     answers[`POST /api/recordings/${what}`] = (body) => {
@@ -3989,4 +3994,185 @@ test('rec-02 the user chooses the folder for videos', async () => {
   await vi.waitFor(() => expect(button.disabled).toBe(false))
   press('Choose another folder…')
   await see('Videos go to D:\\Films')
+})
+
+test('sec-01 liv-01 the stream key is sent once and then gone from the page', async () => {
+  let now: object = noStream
+  answers['GET /api/stream'] = () => now
+  answers['PUT /api/stream'] = () => (now = myStream)
+  answers['DELETE /api/stream/key'] = () => undefined
+  open()
+  await see('Settings')
+  press('Settings')
+  await see('Whoever has this key can stream on your channel')
+  const key = () => [...document.querySelectorAll<HTMLInputElement>('#streaming input[type=password]')][0]!
+  type("Address of YouTube's server", 'rtmps://a.rtmps.youtube.com/live2')
+  type('Stream key', 'test-SECR-ET')
+  const card = () => document.querySelector('#streaming')!.textContent
+  expect(card()).not.toContain('Key saved')
+  press('Save streaming')
+  await see('It counts from the next stream on.')
+  expect(asked.find((one) => one.what === 'PUT /api/stream')!.body).toEqual({
+    address: 'rtmps://a.rtmps.youtube.com/live2', key: 'test-SECR-ET', size: 'p1080', delayed: true,
+  })
+  expect(key().value).toBe('')
+  expect(card()).toContain('Key saved')
+  // Without a new one, the saved key stays.
+  press('Save streaming')
+  await vi.waitFor(() => expect(times('PUT /api/stream')).toBe(2))
+  expect(asked.filter((one) => one.what === 'PUT /api/stream')[1]!.body.key).toBeNull()
+  press('Delete the stream key')
+  press('Yes, delete')
+  await vi.waitFor(() => expect(times('DELETE /api/stream/key')).toBe(1))
+  await vi.waitFor(() => expect(card()).not.toContain('Key saved'))
+})
+
+const streamSign = () => document.querySelector('[aria-label="Stream"]')?.textContent!.replace(/\s+/g, ' ') ?? ''
+const check = () => document.querySelector('[aria-label="Go live on YouTube"]')
+const tick = (label: string) => {
+  const box = [...document.querySelectorAll('label')].find((one) => one.textContent!.includes(label))!
+  box.querySelector('input')!.click()
+  flushSync()
+}
+const named = (name: string) =>
+  [...document.querySelectorAll('button')].filter((one) => one.textContent!.trim() === name)
+
+/** The user has gone through the check screen, and the viewers can see the conversation. */
+async function streaming(more: object = {}) {
+  const film = studio()
+  answers['GET /api/stream'] = () => myStream
+  answers['POST /api/stream/start'] = () => {
+    film.did.push('live')
+    film.covered = true
+    return film.runs({ id: 'l1', live: good, records: false, ...more })
+  }
+  const talk = talking(session())
+  await see('Tea?')
+  press('Go live…')
+  await see('What your viewers will see and hear')
+  tick('I have looked in YouTube Studio')
+  press('Go live')
+  await isSeen(film)
+  return { film, ...talk }
+}
+
+test('liv-03 the check screen comes first, and says what Hobha cannot know', async () => {
+  const film = studio()
+  answers['GET /api/stream'] = () => myStream
+  answers['POST /api/stream/start'] = () => refuse('recording_failed', 'This computer could not make a stream.')
+  talking(session())
+  await see('Tea?')
+  press('Go live…')
+  await see('What your viewers will see and hear')
+  for (const words of ['channel', 'title', 'who can watch', 'public', '14 Mbit/s', '10 seconds late', 'holding screen', 'made for kids', 'made with AI']) {
+    expect(check()!.textContent).toContain(words)
+  }
+  const go = named('Go live').at(-1)! as HTMLButtonElement
+  expect(go.disabled, 'only after a look in YouTube Studio').toBe(true)
+  expect(times('POST /api/stream/start')).toBe(0)
+  tick('I have looked in YouTube Studio')
+  tick('Record it on this computer too')
+  expect(go.disabled).toBe(false)
+  press('Go live')
+  await see('This computer could not make a stream.')
+  expect(asked.find((one) => one.what === 'POST /api/stream/start')!.body).toEqual({ session: 's1', record: true, looked: true })
+  expect(check()).not.toBeNull()
+  press('Cancel')
+  expect(check()).toBeNull()
+  expect(film.did).toEqual([])
+})
+
+test('liv-01 without a key the check screen leads to Settings', async () => {
+  studio()
+  talking(session())
+  await see('Tea?')
+  press('Go live…')
+  await see('Hobha needs the address and your stream key')
+  press('Open Settings')
+  await see('Whoever has this key can stream on your channel')
+})
+
+test('liv-06 the video never shows the check screen, and a recording ends for the stream', async () => {
+  const { film } = await recording()
+  const answer = held()
+  film.covers = answer.wait
+  answers['GET /api/stream'] = () => myStream
+  press('Go live…')
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(check()).toBeNull()
+  answer.go()
+  await see('Your recording ends now, and a new one begins')
+  expect(film.covered).toBe(true)
+  expect(sign()).toContain('while you get ready to go live')
+  answers['POST /api/stream/start'] = () => {
+    film.covered = true
+    return film.runs({ id: 'l1', live: good })
+  }
+  answers['POST /api/recordings/uncover'] = () => {
+    expect(check()).toBeNull()
+    film.covered = false
+  }
+  tick('I have looked in YouTube Studio')
+  press('Go live')
+  await isSeen(film)
+  expect(asked.find((one) => one.what === 'POST /api/stream/start')!.body).toEqual({ session: 's1', record: true, looked: true })
+  expect(streamSign()).toMatch(/Live 0:/)
+  expect(streamSign()).toContain('Stop recording')
+})
+
+test('liv-08 the sign shows the state of the stream, and a lost one can be tried again', async () => {
+  const { film } = await streaming()
+  expect(streamSign()).toContain('Connection good, 14.0 Mbit/s')
+  expect(streamSign()).not.toContain('Stop recording')
+  expect(named('Go live…')).toEqual([])
+  expect(shown()).not.toContain('tokens')
+  film.runs({ id: 'l1', records: false, live: { ...good, link: 'lost', why: 'Nobody has the key.' } })
+  await see('YouTube cannot be reached. The conversation goes on')
+  // These are the words of YouTube. The viewers do not see them, but the user finds them.
+  expect(shown()).not.toContain('Nobody has the key.')
+  press('Settings')
+  await see('Nobody has the key.')
+  expect(film.covered).toBe(true)
+  answers['POST /api/stream/try-again'] = () => film.runs({ id: 'l1', records: false, live: { ...good, link: 'connecting' } })
+  press('Try again')
+  await see('Connecting to YouTube…')
+})
+
+test('liv-04 a stream can be recorded from the middle on', async () => {
+  const { film } = await streaming()
+  answers['POST /api/recordings/start'] = () => film.runs({ id: 'l1', live: good })
+  press('Record')
+  await vi.waitFor(() => expect(streamSign()).toContain('Stop recording'))
+  expect(film.covered, 'the stream goes on as it is').toBe(false)
+  expect(named('Record')).toEqual([])
+})
+
+test('liv-03 ending a stream asks once, and the last seconds are still sent', async () => {
+  const { film } = await streaming()
+  answers['POST /api/stream/end'] = () => film.runs({ id: 'l1', records: false, live: { ...good, ends: true } })
+  press('End stream')
+  expect(times('POST /api/stream/end')).toBe(0)
+  press('No')
+  press('End stream')
+  press('Yes, end it')
+  await see('The last seconds are still sent')
+  expect(named('End stream')).toEqual([])
+  film.view = { ...film.view, running: null }
+  await vi.waitFor(() => expect(streamSign()).toBe(''), 3000)
+})
+
+test('liv-03 after the conversation the sign says that the viewers see the holding screen', async () => {
+  const { film } = await streaming()
+  film.runs({ id: 'l1', records: false, live: { ...good, rests: true } })
+  await see('Your viewers see the holding screen until you end the stream')
+  expect(streamSign()).toContain('End stream')
+  expect(named('Record')).toEqual([])
+})
+
+test('liv-08 a stream that broke off says so until the user has read it', async () => {
+  const { film } = await streaming()
+  film.view = { ...film.view, running: null, stream_broke: 'The stream has ended.' }
+  await see('The stream has ended.')
+  press('Close')
+  expect(shown()).not.toContain('The stream has ended.')
 })

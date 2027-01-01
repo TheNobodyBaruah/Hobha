@@ -13,6 +13,7 @@
   import type { SearchService } from '../generated/SearchService'
   import type { Reason } from '../generated/Reason'
   import RecordingCard from '../parts/RecordingCard.svelte'
+  import StreamingCard from '../parts/StreamingCard.svelte'
   import CommandsCard from '../parts/CommandsCard.svelte'
   import VoicesCard from '../parts/VoicesCard.svelte'
   import VoiceSpeed from '../parts/VoiceSpeed.svelte'
@@ -181,6 +182,7 @@
     ['commands', 'Commands'],
     ['voices', 'Voices'],
     ['recording', 'Recording'],
+    ['streaming', 'Streaming'],
     ['conversations', 'Conversations'],
     ['sound', 'Sound'],
     ['summaries', 'Summaries'],
@@ -328,6 +330,7 @@
   <CommandsCard {api} />
   <VoicesCard {api} />
   <RecordingCard {air} />
+  <StreamingCard {api} {air} />
 
   <section class="part" id="conversations">
     <h2>Conversations</h2>

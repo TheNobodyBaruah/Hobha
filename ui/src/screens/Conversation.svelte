@@ -8,6 +8,7 @@
   import ChangePanel from '../parts/ChangePanel.svelte'
   import Chat, { type Reading } from '../parts/Chat.svelte'
   import ChatTools from '../parts/ChatTools.svelte'
+  import LiveCheck from '../parts/LiveCheck.svelte'
   import Question from '../parts/Question.svelte'
   import ReplayBar from '../parts/ReplayBar.svelte'
   import Sound from '../parts/Sound.svelte'
@@ -27,13 +28,14 @@
     /** Is the name of the app in the bar above? */
     named: boolean
     onleave: () => void
+    onsettings?: () => void
     reading?: Reading | null
     /** From an after-talk back to its conversation. */
     onback?: () => void
     /** Opens the after-talk with this agent, once the conversation is over (AFT-01). */
     onaftertalk?: (agent: AgentId) => void
   }
-  let { api, talk, choices, air, share = $bindable(), named, onleave, reading = null, onback, onaftertalk }: Props = $props()
+  let { api, talk, choices, air, share = $bindable(), named, onleave, onsettings, reading = null, onback, onaftertalk }: Props = $props()
 
   let tools = $state<ChatTools>()
   let focus = $state<AgentId | null>(null)
@@ -44,7 +46,7 @@
 
   onDestroy(() => {
     talk.replay?.pause() // nobody watches it any more
-    Object.assign(talk.shows, { change: false, thoughts: false })
+    Object.assign(talk.shows, { change: false, thoughts: false, live: false })
     talk.details = []
   })
 
@@ -57,6 +59,10 @@
   // It is closed for good, and does not come back with the next pause.
   $effect(() => {
     if (!canChange) talk.shows.change = false
+  })
+  const canGoLive = $derived(!back && !talk.partner && !air.live && (status === 'running' || status === 'paused'))
+  $effect(() => {
+    if (!canGoLive) talk.shows.live = false
   })
   const thoughts = $derived(talk.shows.thoughts && (!air.open || air.showThoughts))
 
@@ -91,6 +97,9 @@
   {#if talk.replay}<ReplayBar replay={talk.replay} onend={() => talk.endReplay()} />{/if}
   {#if talk.shows.change && canChange && talk.session && !air.open}
     <div class="over"><ChangePanel {api} {talk} {choices} settings={talk.session.settings} recorded={air.session === talk.id} onclose={() => (talk.shows.change = false)} /></div>
+  {/if}
+  {#if talk.shows.live && canGoLive && !air.open}
+    <div class="over"><LiveCheck {api} {talk} {air} onclose={() => (talk.shows.live = false)} onsettings={() => onsettings?.()} /></div>
   {/if}
   <!-- The chat shows it as well, but a narrow window may hide the chat. -->
   {#if half === 'stage' && talk.problem}<p class="problem hidden-chat" role="alert">{air.session === talk.id ? NOT_IN_VIDEO : talk.problem}</p>{/if}

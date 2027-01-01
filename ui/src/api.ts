@@ -9,6 +9,7 @@ import type { ConfirmRequest } from './generated/ConfirmRequest'
 import type { Connection } from './generated/Connection'
 import type { Covered } from './generated/Covered'
 import type { DocumentView } from './generated/DocumentView'
+import type { GoLiveRequest } from './generated/GoLiveRequest'
 import type { GrantMode } from './generated/GrantMode'
 import type { Held } from './generated/Held'
 import type { HttpToolRequest } from './generated/HttpToolRequest'
@@ -40,6 +41,8 @@ import type { SessionStatus } from './generated/SessionStatus'
 import type { SessionView } from './generated/SessionView'
 import type { ShotRequest } from './generated/ShotRequest'
 import type { SkipRequest } from './generated/SkipRequest'
+import type { StreamRequest } from './generated/StreamRequest'
+import type { StreamView } from './generated/StreamView'
 import type { Setting } from './generated/Setting'
 import type { ThinkingView } from './generated/ThinkingView'
 import type { ToolView } from './generated/ToolView'
@@ -162,6 +165,16 @@ export class Api {
   hold = (): Promise<Held> => this.#ask('POST', '/api/recordings/holding-screen')
   /** The holding screen goes when the message that is spoken now is over. */
   comeBack = (asked: ComeBackRequest): Promise<Held> => this.#ask('POST', '/api/recordings/come-back', asked)
+
+  /** How the user streams. The key is never in it (SEC-01). */
+  stream = (): Promise<StreamView> => this.#ask('GET', '/api/stream')
+  saveStream = (choices: StreamRequest): Promise<StreamView> => this.#ask('PUT', '/api/stream', choices)
+  deleteStreamKey = (): Promise<void> => this.#ask('DELETE', '/api/stream/key')
+  /** Begins a stream, with the holding screen (LIV-03). The answer comes when it runs, which can take some seconds. */
+  goLive = (asked: GoLiveRequest): Promise<RecorderView> => this.#ask('POST', '/api/stream/start', asked)
+  tryStreamAgain = (): Promise<RecorderView> => this.#ask('POST', '/api/stream/try-again')
+  /** The answer comes at once, and the last seconds are still sent. */
+  endStream = (): Promise<RecorderView> => this.#ask('POST', '/api/stream/end')
 
   previewPrompts = (setup: NewSessionRequest): Promise<PromptPreview[]> =>
     this.#ask('POST', '/api/prompt-preview', setup)

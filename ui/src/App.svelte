@@ -153,7 +153,7 @@
   $effect(() => {
     if (!air?.now) return
     const { running, finishing, last } = air.now
-    const now = [running?.id, finishing, last?.id].join()
+    const now = [running?.id, running?.records, finishing, last?.id].join()
     if (videos && videos !== now) untrack(() => void talk?.refresh())
     videos = now
   })
@@ -290,7 +290,7 @@
         />
       {:else if view === 'talk' && talk}
         {#key talk}
-          <Conversation api={status.api} {talk} {choices} air={status.air} bind:share named={!menu || over} onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
+          <Conversation api={status.api} {talk} {choices} air={status.air} bind:share named={!menu || over} onleave={() => (screen = 'new')} onsettings={() => (screen = 'settings')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
         {/key}
       {:else}
         <NewConversation
