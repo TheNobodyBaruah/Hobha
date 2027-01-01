@@ -15,6 +15,8 @@ use crate::seen::{Picture, Seen};
 const LOOK: Duration = Duration::from_millis(15);
 /// A window whose edge is being pulled has a new size all the time. It must stay the same for so long.
 const STEADY: Duration = Duration::from_millis(120);
+/// For so long, the system may show a window smaller than it is. Then pictures are taken all the same.
+const GROWS: Duration = Duration::from_secs(1);
 /// Before trying again after a fault.
 const PAUSE: Duration = Duration::from_millis(250);
 /// After so long without a good picture, a new session may help. After a window was in the Dock, only that did.
@@ -82,20 +84,44 @@ pub(crate) trait Session {
     fn again(&mut self) -> Result<(), CaptureProblem>;
 }
 
+/// How large the system shows the window at this moment. A Mac makes it larger step by step when it comes back from the side
+/// of the screen, and the app is not told.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Listed {
+    /// Width and height in points.
+    size: (f64, f64),
+    /// It is as large as the app knows it.
+    fits: bool,
+}
+
+/// What can be asked about the window, without asking the window itself.
+pub(crate) struct Window<'a> {
+    pub shown: &'a dyn Fn() -> Shown,
+    /// Nothing if the system has no such list.
+    pub listed: &'a dyn Fn() -> Option<Listed>,
+}
+
 /// Waits until the window has kept its size for a moment. Nothing if it is away.
-fn steady(shown: &dyn Fn() -> Shown, stop: &AtomicBool) -> Option<Shown> {
+fn steady(window: &Window, stop: &AtomicBool) -> Option<Shown> {
+    let Window { shown, listed } = window;
     let (mut size, mut since) = (shown(), Instant::now());
+    let (mut in_list, mut still) = (listed(), since);
     while !stop.load(Ordering::Relaxed) {
         if size == Shown::Away {
             return None;
         }
-        if since.elapsed() >= STEADY {
+        let is_whole = in_list.is_none_or(|listed| listed.fits) && still.elapsed() >= STEADY;
+        if since.elapsed() >= if is_whole { STEADY } else { GROWS } {
             return Some(size);
         }
         thread::sleep(LOOK);
         let now = shown();
         if now != size {
             (size, since) = (now, Instant::now());
+        }
+        let now = listed();
+        if now != in_list {
+            (in_list, still) = (now, Instant::now());
         }
     }
     None
@@ -104,10 +130,11 @@ fn steady(shown: &dyn Fn() -> Shown, stop: &AtomicBool) -> Option<Shown> {
 /// Takes pictures until `stop`. While the window is away or changes its size, the last good picture stays.
 pub(crate) fn look<S: Session>(
     open: impl Fn() -> Result<S, CaptureProblem>,
-    shown: &dyn Fn() -> Shown,
+    window: &Window,
     seen: &Seen,
     stop: &AtomicBool,
 ) {
+    let shown = window.shown;
     let mut first = true;
     // Opening a session can take seconds on a busy computer, and the picture stands still meanwhile. So one that works stays.
     let mut kept: Option<S> = None;
@@ -116,7 +143,7 @@ pub(crate) fn look<S: Session>(
         let here = if first {
             Some(shown())
         } else {
-            steady(shown, stop)
+            steady(window, stop)
         };
         first = false;
         let Some(here @ Shown::Here(..)) = here else {
@@ -127,6 +154,13 @@ pub(crate) fn look<S: Session>(
             session.again().map(|()| session)
         } else {
             last = None;
+            if cfg!(target_os = "macos") {
+                // For whoever looks for the reason of a black edge. Only a try on a Mac can show it.
+                eprintln!(
+                    "The window is filmed: {here:?}, in the list {:?}",
+                    (window.listed)()
+                );
+            }
             open()
         };
         let ended = begun.and_then(|mut session| {
@@ -182,6 +216,10 @@ fn while_here(
         } else if shown() == here {
             // Asked again, because the window may have shrunk while this picture was on its way.
             broken = None;
+            if cfg!(target_os = "macos") && last.is_none() {
+                let edge = picture.empty_edge();
+                eprintln!("Its first picture: {size:?}, {edge} pixels empty at the left");
+            }
             *last = Some((here, size));
             seen.show(picture, now);
         }
@@ -206,6 +244,16 @@ fn is_shrunk(listed: Option<(f64, f64)>, size: Size) -> Shown {
         Shown::Away
     } else {
         Shown::Here(width, height)
+    }
+}
+
+/// Whether the size that a Mac shows is the one that the window has. Both are rounded, so they can differ a little.
+#[cfg(any(test, target_os = "macos"))]
+fn compare((wide, high): (f64, f64), size: Size) -> Listed {
+    let near = |listed: f64, pixels: u32| (listed - f64::from(pixels) / size.scale).abs() <= 2.0;
+    Listed {
+        size: (wide, high),
+        fits: near(wide, size.pixels.0) && near(high, size.pixels.1),
     }
 }
 
@@ -260,8 +308,12 @@ impl WindowCapture for AppWindow {
                 pixels: (0, 0),
                 scale: 1.0,
             };
-            let shown = || system::shown(id, lock(&place).map_or(gone, |place| place.size));
-            look(|| system::Pinray::open(id), &shown, &seen, stop);
+            let size = || lock(&place).map_or(gone, |place| place.size);
+            let window = Window {
+                shown: &|| system::shown(id, size()),
+                listed: &|| system::listed(id, size()),
+            };
+            look(|| system::Pinray::open(id), &window, &seen, stop);
         })
     }
 }
@@ -281,6 +333,17 @@ mod system {
     #[cfg(target_os = "macos")]
     pub fn shown(id: isize, size: Size) -> Shown {
         is_shrunk(crate::mac::size_in_list(id), size)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn listed(id: isize, size: Size) -> Option<Listed> {
+        crate::mac::size_in_list(id).map(|listed| compare(listed, size))
+    }
+
+    /// Windows tells the app every new size.
+    #[cfg(windows)]
+    pub fn listed(_: isize, _: Size) -> Option<Listed> {
+        None
     }
 
     impl Pinray {
@@ -447,11 +510,28 @@ mod tests {
         shown: impl Fn(Duration) -> Shown,
         most: Duration,
     ) -> usize {
-        let (stop, time, opened) = (AtomicBool::new(false), Time::start(), Cell::new(0));
+        let times = run_listed(stays, seen, sessions, shown, |_| None, most);
+        times.len()
+    }
+
+    /// The same, with a system that shows the window as `listed` says. Gives back when each session began.
+    fn run_listed(
+        stays: bool,
+        seen: &Seen,
+        sessions: Vec<Vec<Result<Picture, CaptureProblem>>>,
+        shown: impl Fn(Duration) -> Shown,
+        listed: impl Fn(Duration) -> Option<Listed>,
+        most: Duration,
+    ) -> Vec<Duration> {
+        let (stop, time, opened) = (
+            AtomicBool::new(false),
+            Time::start(),
+            RefCell::new(Vec::new()),
+        );
         let lists: VecDeque<_> = sessions.into_iter().map(Pictures::from).collect();
         let lists = RefCell::new(lists);
         let open = || {
-            opened.set(opened.get() + 1);
+            opened.borrow_mut().push(time.now());
             let now = lists.borrow_mut().pop_front().unwrap_or_default();
             let lists = &lists;
             Ok(Pretended { lists, now, stays })
@@ -463,8 +543,12 @@ mod tests {
             }
             shown(now)
         };
-        look(open, &shown, seen, &stop);
-        opened.get()
+        let window = Window {
+            shown: &shown,
+            listed: &|| listed(time.now()),
+        };
+        look(open, &window, seen, &stop);
+        opened.into_inner()
     }
 
     fn open_long_ago() -> Seen {
@@ -501,6 +585,88 @@ mod tests {
             is_shrunk(Some((1249.0, 800.0)), retina),
             Shown::Here(2498, 1600)
         );
+    }
+
+    #[test]
+    fn rec_01_a_listed_size_fits_if_only_rounding_differs() {
+        let retina = Size {
+            pixels: (2498, 1601),
+            scale: 2.0,
+        };
+        for (listed, fits) in [
+            ((1249.0, 800.0), true),
+            ((1249.0, 801.0), true),
+            ((1210.0, 775.0), false), // the edge in the owner's video was about so thin
+            ((1249.0, 775.0), false),
+            ((158.0, 154.0), false),
+        ] {
+            let compared = compare(listed, retina);
+            assert_eq!((compared.size, compared.fits), (listed, fits));
+        }
+    }
+
+    /// The window is at the side of the screen from 200 to 400 ms.
+    fn strip(time: Duration) -> Shown {
+        match time.as_millis() {
+            200..400 => Shown::Away,
+            _ => HERE,
+        }
+    }
+
+    fn listed(wide: u128) -> Option<Listed> {
+        let (size, fits) = ((wide as f64, 600.0), wide == 800);
+        Some(Listed { size, fits })
+    }
+
+    #[test]
+    fn rec_01_a_window_that_still_grows_is_not_filmed_yet() {
+        // It counts as here from 400 ms on, and has its whole size only at 800. In the first case it rests on the way.
+        for rests in [true, false] {
+            let seen = open_long_ago();
+            let grows = |time: Duration| match time.as_millis() {
+                200..400 => listed(158),
+                400..800 if rests => listed(780),
+                now @ 400..800 => listed(now),
+                _ => listed(800),
+            };
+            let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+            let times = run_listed(false, &seen, pictures, strip, grows, ms(1300));
+            assert_eq!((times.len(), now(&seen)), (2, Some(60)));
+            assert!(times[1] >= ms(900), "rests: {rests}, filmed at {times:?}");
+        }
+    }
+
+    #[test]
+    fn rec_01_a_size_that_never_fits_does_not_stop_the_video() {
+        for jumps in [true, false] {
+            let seen = open_long_ago();
+            let never =
+                |time: Duration| listed(600 + if jumps { time.as_millis() % 90 } else { 0 });
+            let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+            let times = run_listed(false, &seen, pictures, strip, never, ms(2000));
+            assert_eq!((times.len(), now(&seen)), (2, Some(60)), "jumps: {jumps}");
+            assert!(times[1] < ms(1700), "filmed at {times:?}");
+        }
+    }
+
+    #[test]
+    fn rec_01_an_edge_that_is_pulled_does_not_count_as_away() {
+        // The system is 60 ms behind the app.
+        let wide = |now: u128| 800 + now.clamp(200, 400) - 200;
+        let pulled = |time: Duration| Shown::Here(wide(time.as_millis()) as u32, 600);
+        let late = |time: Duration| {
+            let now = time.as_millis();
+            let size = (wide(now.saturating_sub(60)) as f64, 600.0);
+            Some(Listed {
+                size,
+                fits: wide(now) == wide(now.saturating_sub(60)),
+            })
+        };
+        let seen = open_long_ago();
+        let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
+        let times = run_listed(false, &seen, pictures, pulled, late, ms(1000));
+        assert_eq!((times.len(), now(&seen)), (2, Some(60)));
+        assert!(times[1] < ms(900), "filmed at {times:?}");
     }
 
     #[test]

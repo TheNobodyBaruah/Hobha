@@ -2,6 +2,37 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-01: Before streaming: what the owner decided, and two repairs (M8.3, LIV-06, REC-01, RUN-06)
+
+**What the owner decided about streaming,** before anything of it was built
+
+- **A delay of about 10 seconds** for the viewers, as a choice that is on at first. So the holding screen can also take back words that were just heard.
+  The price: the user answers comments a little later, and Hobha keeps more in memory.
+- **A stream begins and ends with the holding screen.**
+- **The stream key goes only into the keychain,** and Hobha never shows it again. Going live is always a click of the user, and then a check screen.
+- **Automatic tests use a pretended YouTube** on the same computer, never the real one.
+
+**What the owner decided about the realistic room** (STG-16, later)
+
+- **Hobha stays with three.js** and does not use the game engine Bevy. Stage, creatures, faces, shots and camera exist in three.js already.
+- **The creatures need no fur.**
+
+**The thin black edge on the owner's Mac.** After the window came back from the strip of Stage Manager, the picture was about 30 of 1920 pixels too small on three
+sides, until the end of the video.
+
+- **The likely reason, not proven:** a window counted as back as soon as the Mac listed it with half of its real area. So filming began while the Mac still made it larger,
+  and a session on a Mac keeps its first size.
+- **Now the listed size has to stand still for 120 ms too, and to fit the real one** within 2 points. The window does not count as away meanwhile: the last picture
+  stays, as with every change of size.
+- **After 1 second, filming begins in any case.** A black edge is better than a video that stands still.
+- **Hobha writes the sizes and the width of an empty edge to the terminal** at each new session on a Mac. If the edge is still there, this shows whether the reason was
+  another one. Only a try on the Mac can prove the repair.
+
+**"End it for good?" and the list of videos are not in a video any more.**
+
+- **The question covers the video first, as everything else does.** But it waits for the cover at most 0.3 seconds, because nothing may hold up Stop. Nothing in it is private.
+- **The list of videos comes when the recording is over.** Before that, it was seen in the last 5 seconds.
+
 ## 2027-01-01: The new look of the other screens, and the holding screen (M8.7, second part, UI-10, UI-11, LIV-07)
 
 **What the owner decided,** after trying drafts of each choice in the browser

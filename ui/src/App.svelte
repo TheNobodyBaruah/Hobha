@@ -230,7 +230,7 @@
             {#if elsewhere.question}
               <button class="main" onclick={() => show('talk')}>{elsewhere.name({ agent: elsewhere.question.agent })} asks you something</button>
             {/if}
-            <StopButton talk={elsewhere} {choices} />
+            <StopButton talk={elsewhere} {choices} air={status.air} />
             {#if elsewhere.problem}<span class="problem" role="alert">{elsewhere.problem}</span>{/if}
           </span>
         {/if}

@@ -3830,6 +3830,57 @@ test('liv-06 if the video cannot be covered, nothing else is shown, and the reco
   expect(film.view.running).toBeNull()
 })
 
+test('liv-06 run-06 the question before Stop comes when the video is covered, and the video opens after a no', async () => {
+  const { film } = await recording()
+  const answer = held()
+  film.covers = answer.wait
+  press('Stop')
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(shown()).not.toContain('End it for good?')
+  answer.go()
+  await see('End it for good?')
+  expect(film.covered).toBe(true)
+  expect(sign()).toContain('Covered in the video while Hobha asks about Stop')
+  press('No')
+  await isSeen(film)
+  expect(shown()).not.toContain('End it for good?')
+  expect(stops()).toBe(1)
+})
+
+test('run-06 a video that cannot be covered does not hold up Stop', async () => {
+  const { film } = await recording()
+  const answer = held()
+  film.covers = answer.wait
+  press('Stop')
+  await see('End it for good?')
+  expect(film.covered).toBe(false)
+  press('Yes, stop')
+  await vi.waitFor(() => expect(times('POST /api/sessions/s1/stop')).toBe(1))
+  answer.go()
+  await isSeen(film)
+})
+
+test('liv-06 a conversation that ends while Hobha asks about Stop is seen again', async () => {
+  const { film, send, now } = await recording()
+  press('Stop')
+  await see('End it for good?')
+  await vi.waitFor(() => expect(film.covered).toBe(true))
+  now({ status: 'ended', end_reason: 'time_limit' })
+  send(event(2, 'SessionEnded', { reason: 'time_limit' }))
+  await see('This conversation is over')
+  await isSeen(film)
+})
+
+test('liv-06 rec-03 the list of videos comes only after the recording', async () => {
+  const { film, send, now } = await recording()
+  now({ status: 'ended', end_reason: 'user_stopped', recordings: [video()] })
+  send(event(2, 'SessionEnded', { reason: 'user_stopped' }))
+  await see('This conversation is over')
+  expect(document.querySelector('[aria-label="Videos"]')).toBeNull()
+  film.view = { ...film.view, running: null, last: { id: 'v1', session: 's1', problem: null } }
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Videos"]')).not.toBeNull(), 3000)
+})
+
 test('rec-04 rec-05 the sign says what is wrong, and when the disk is nearly full', async () => {
   const { film } = await recording()
   film.runs({ seconds_left: 300, problem: 'There are no new pictures.' })

@@ -148,7 +148,7 @@
             <button onclick={() => talk.pause()}>Pause</button>
           {/if}
         {/if}
-        <StopButton {talk} {choices} />
+        <StopButton {talk} {choices} {air} />
       {/if}
     </div>
   </div>

@@ -31,6 +31,14 @@ impl Picture {
         pixels.all(|pixel| pixel[..3].iter().all(|colour| *colour < 12))
     }
 
+    /// How many pixels are empty at the left, in the middle of the height.
+    pub(crate) fn empty_edge(&self) -> usize {
+        let width = self.width as usize;
+        let row = self.height as usize / 2 * width;
+        let empty = |x: &usize| self.bgra.get((row + x) * 4 + 3) == Some(&0);
+        (0..width).take_while(empty).count()
+    }
+
     /// Is there nothing where the window should be? A Mac draws a window that it is putting away small and tilted, in a
     /// picture of the usual size. The round corners of a window are empty, and its outermost pixels can be too. So this
     /// looks at the middle of each side, a little further in.
@@ -237,6 +245,7 @@ mod tests {
             clear(x, y);
         }
         assert!(!picture.has_holes());
+        assert_eq!(picture.empty_edge(), 1);
         for (x, y) in [(3, 40), (96, 40), (50, 2), (50, 77)] {
             let mut shrunk = picture.clone();
             shrunk.bgra[(y * 100 + x) * 4 + 3] = 0;

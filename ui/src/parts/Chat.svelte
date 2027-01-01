@@ -258,7 +258,8 @@
       <p class="soft">This is a replay. No model is asked, and nothing is changed.</p>
     {:else if session && talk.over}
       <p class="soft">This conversation is over, and can only be read.</p>
-      <Videos videos={session.recordings} />
+      <!-- It would be in the last seconds of the video itself. -->
+      {#if !recorded}<Videos videos={session.recordings} />{/if}
       {#if onaftertalk}
         <div class="row" role="group" aria-label="Private talks">
           <span class="soft">Talk in private with</span>

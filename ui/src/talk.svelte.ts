@@ -148,7 +148,7 @@ export class Talk {
   typed = $state('')
   to = $state<AgentId | null>(null)
   /** What else the user has opened on this screen. Each of them is covered in a recording (LIV-06). */
-  shows = $state({ change: false, thoughts: false, dialog: false })
+  shows = $state({ change: false, thoughts: false, dialog: false, stop: false })
   /** The lines of the chat whose details are open, by their number. */
   details = $state<number[]>([])
   /** Everything from before the window opened it is here. */
@@ -263,6 +263,7 @@ export class Talk {
     if (this.shows.change) return 'while “Change…” is open'
     if (this.shows.thoughts && !withThoughts) return 'while “Agent thoughts” is open'
     if (this.shows.dialog) return 'while you save a file'
+    if (this.shows.stop) return 'while Hobha asks about Stop'
     if (this.details.length > 0) return 'while you read something in the chat that the video does not show'
     return ''
   }
