@@ -48,6 +48,7 @@
     </span>
   {:else}
     <button
+      class="quiet"
       aria-expanded={asking}
       disabled={status !== 'running' || talk.speakers.length === 0}
       title={status === 'paused' ? 'Continue the conversation first' : undefined}
@@ -88,9 +89,9 @@
 <style>
   .waits {
     padding: 0.1rem 0.2rem 0.1rem 0.7rem;
-    border: 2px solid var(--ink);
-    border-radius: 0.9rem;
-    background: var(--page);
+    border: 1px solid var(--edge);
+    border-radius: 0.5rem;
+    background: var(--lift);
   }
 
   .ask {
@@ -102,9 +103,10 @@
     box-sizing: border-box;
     width: 20rem;
     padding: 0.8rem;
-    border: 2px solid var(--ink);
-    border-radius: 0.9rem;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
     background: var(--page);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
   }
 
   label {

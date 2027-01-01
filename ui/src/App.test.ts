@@ -123,7 +123,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', automatic_camera: false, summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', automatic_camera: false, menu_open: true, summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
 /** What the computer says about movement. */
 const computer = (matches: boolean) => Object.assign(new EventTarget(), { matches })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
@@ -1601,6 +1601,94 @@ test('ui-01 the chat can be made wider with the keyboard', async () => {
   divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   flushSync()
   expect(divider.getAttribute('aria-valuenow')).toBe('32')
+})
+
+const menu = () => document.querySelector<HTMLButtonElement>('[aria-label="Menu"]')!
+const screens = () => document.querySelector('nav[aria-label="Screens"]')
+/** A window that is not wider than 1100 pixels. */
+const smallWindow = () => vi.stubGlobal('matchMedia', (query: string) => computer(query.includes('1100px')))
+
+test('ui-08 the menu at the side closes and opens, and Hobha remembers it', async () => {
+  talking()
+  await see('Tea?')
+  expect(menu().getAttribute('aria-expanded')).toBe('true')
+  menu().focus()
+  press('Menu')
+  expect(screens()).toBeNull()
+  expect(menu().getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(menu())
+  // The name goes into the bar above the conversation, and is there only once.
+  expect(document.querySelectorAll('[aria-label="Hobha"]')).toHaveLength(1)
+  expect(document.querySelector('.bar [aria-label="Hobha"]')).not.toBeNull()
+  await vi.waitFor(() => expect(saves().at(-1)).toMatchObject({ menu_open: false }))
+  press('Menu')
+  expect(screens()).not.toBeNull()
+  expect(document.querySelectorAll('[aria-label="Hobha"]')).toHaveLength(1)
+  await vi.waitFor(() => expect(saves().at(-1)).toMatchObject({ menu_open: true }))
+})
+
+test('ui-08 run-06 with the menu closed, Stop stays on every screen', async () => {
+  answers['GET /api/settings'] = () => chosen({ menu_open: false })
+  talking()
+  await see('Tea?')
+  expect(screens()).toBeNull()
+  for (const screen of ['Settings', 'Agents', 'Tools', 'Library', 'New conversation']) {
+    press('Menu')
+    press(screen)
+    press('Menu')
+    expect(screens()).toBeNull()
+    expect(document.querySelector('header')!.textContent, screen).toContain('Stop')
+    expect(document.querySelectorAll('[aria-label="Hobha"]'), screen).toHaveLength(1)
+  }
+})
+
+test('ui-08 in a small window the menu begins closed, goes away after a choice, and is not saved', async () => {
+  smallWindow()
+  talking()
+  await see('Tea?')
+  expect(screens()).toBeNull()
+  press('Menu')
+  press('Agents')
+  await see('New agent')
+  expect(screens()).toBeNull()
+  // Escape closes it as well, and the keyboard is then on the icon.
+  press('Menu')
+  screens()!.querySelector('button')!.focus()
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  flushSync()
+  expect(screens()).toBeNull()
+  expect(document.activeElement).toBe(menu())
+  // So does a click beside it.
+  press('Menu')
+  screens()!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  flushSync()
+  expect(screens()).not.toBeNull()
+  document.querySelector('main')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  flushSync()
+  expect(screens()).toBeNull()
+  expect(saves()).toEqual([])
+})
+
+test('ui-06 thoughts, files and the sound stay, whichever half a narrow window shows', async () => {
+  talking(session({ files_written: 2 }))
+  await see('Open folder (2)')
+  const halves = 'section.chat, section.stage .view, section.stage .tools, section.stage .says'
+  for (const name of ['Agent thoughts', 'Open folder (2)', 'Mute']) {
+    const button = [...document.querySelectorAll('.body button')].find((one) => one.textContent!.trim() === name)
+    expect(button, name).toBeDefined()
+    expect(button!.closest(halves), name).toBeNull()
+  }
+})
+
+test('rec-04 ui-08 the sign of a recording does not depend on the menu', async () => {
+  await recording()
+  for (const open of ['false', 'true']) {
+    press('Menu')
+    expect(menu().getAttribute('aria-expanded')).toBe(open)
+    expect(sign()).toMatch(/Recording 0:0\d/)
+    expect(sign()).not.toContain('Covered')
+    expect(sign()).toContain('Stop recording')
+  }
 })
 
 /** An old conversation with these messages, which has ended or is paused. */

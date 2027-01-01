@@ -156,10 +156,11 @@
     top: 0;
     max-width: 8rem;
     overflow: hidden;
-    padding: 0 0.5rem;
-    border: 2px solid transparent;
-    border-radius: 0.6rem;
-    background: var(--card);
+    padding: 0.08rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: var(--label);
+    font-size: 0.86rem;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -172,10 +173,11 @@
     box-sizing: border-box;
     width: max-content;
     max-width: min(22rem, 90%);
-    padding: 0.6rem 0.8rem;
-    border: 2px solid var(--ink);
-    border-radius: 0.9rem;
+    padding: 0.7rem 0.95rem;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
     background: var(--page);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
     overflow-wrap: anywhere;
   }
 
@@ -195,8 +197,8 @@
     bottom: -0.5rem;
     width: 0.8rem;
     height: 0.8rem;
-    border: solid var(--ink);
-    border-width: 0 2px 2px 0;
+    border: solid var(--edge);
+    border-width: 0 1px 1px 0;
     background: inherit;
     content: '';
     transform: translateX(-50%) rotate(45deg);
@@ -206,14 +208,20 @@
     pointer-events: auto;
   }
 
-  .speaking {
-    border-color: var(--ink);
-    background: var(--note);
-    font-weight: 700;
+  button.name:hover {
+    background: var(--page);
+  }
+
+  button.speaking,
+  button.speaking:hover {
+    background: var(--ink);
+    color: var(--page);
+    font-weight: 600;
   }
 
   .chosen {
     border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
   }
 
   /* The sign below it stays readable. */

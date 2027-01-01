@@ -111,17 +111,17 @@
     top: 31%;
     width: 60%;
     height: 40%;
-    border: 2px solid var(--line);
+    border: 1px solid var(--edge);
     border-radius: 50%;
-    background: var(--note);
+    background: var(--lift);
   }
 
   .string {
     position: absolute;
     width: 100%;
     height: 100%;
-    stroke: var(--ink);
-    stroke-width: 2;
+    stroke: var(--edge);
+    stroke-width: 1.5;
   }
 
   .laser {
@@ -161,13 +161,14 @@
   }
 
   .speaking {
-    border-color: var(--ink);
-    background: var(--note);
-    box-shadow: 0 0 1.5rem 0.5rem var(--note);
+    border-color: var(--edge);
+    background: var(--lift);
   }
 
   .speaking .name {
-    font-weight: 700;
+    background: var(--ink);
+    color: var(--page);
+    font-weight: 600;
   }
 
   .chosen {
@@ -184,10 +185,11 @@
     box-sizing: border-box;
     width: max-content;
     max-width: 16rem;
-    padding: 0.6rem 0.8rem;
-    border: 2px solid var(--ink);
-    border-radius: 0.9rem;
+    padding: 0.7rem 0.95rem;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
     background: var(--page);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
     overflow-wrap: anywhere;
     transform: translate(-50%, -50%);
     pointer-events: none;

@@ -279,7 +279,7 @@
   }
 
   mark {
-    background: var(--note);
+    background: var(--cloth);
     color: inherit;
     font-weight: 600;
   }

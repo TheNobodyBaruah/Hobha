@@ -29,10 +29,10 @@
 {#if asking}
   <span class="row" role="group" aria-label="Stop the conversation?">
     <span>End it for good?</span>
-    <button class="main" onclick={stop}>Yes, stop</button>
+    <button class="stop" onclick={stop}>Yes, stop</button>
     <button onclick={() => (asking = false)}>No</button>
     <label class="soft"><input type="checkbox" bind:checked={never} /> Don't ask again</label>
   </span>
 {:else}
-  <button class="main" disabled={talk.stopping} onclick={press}>{talk.stopping ? 'Stopping…' : 'Stop'}</button>
+  <button class="stop" disabled={talk.stopping} onclick={press}>{talk.stopping ? 'Stopping…' : 'Stop'}</button>
 {/if}

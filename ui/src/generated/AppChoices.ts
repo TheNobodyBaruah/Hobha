@@ -23,6 +23,10 @@ confirm_stop: boolean, look: StageLook, quality: Quality, movement: Movement, ro
  */
 automatic_camera: boolean, 
 /**
+ * Are the words of the menu at the side seen (UI-08)? A small window does not ask this.
+ */
+menu_open: boolean, 
+/**
  * Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
  */
 summary_model: ModelChoice | null, 

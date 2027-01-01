@@ -33,11 +33,12 @@
       <span role="status">{covered && !air.held ? `Covered in the video ${covered}` : ''}</span>
       {#if air.held}
         <span class="held" role="status">The video shows only “Back in a moment”, without sound.</span>
-        <button class="main" onclick={() => air.comeBack()}>Come back</button>
+        <button class="main push" onclick={() => air.comeBack()}>Come back</button>
       {:else}
         {#if air.returns}<span class="held" role="status">Back with the next message</span>{/if}
         <button
           title="Ctrl+Shift+H, or ⌘⇧H on a Mac. The video then shows only “Back in a moment”, without sound. It never shows the last message, or what is said until you come back."
+          class="push"
           onclick={() => air.hold()}>Cut to holding screen</button
         >
       {/if}
@@ -62,12 +63,16 @@
 
 <style>
   .sign {
-    padding: 0.35rem 1.5rem;
+    flex: none;
+    box-sizing: border-box;
+    min-height: 46px;
+    padding: 0.3rem 1.5rem;
     border-bottom: 1px solid var(--line);
-    background: var(--card);
+    font-size: 0.92rem;
   }
 
   .sign [role='timer'] {
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
@@ -85,6 +90,6 @@
     height: 0.75rem;
     margin-right: 0.4rem;
     border-radius: 50%;
-    background: #d92626;
+    background: var(--red);
   }
 </style>

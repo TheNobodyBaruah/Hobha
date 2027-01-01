@@ -90,7 +90,7 @@
   aside {
     position: absolute;
     z-index: 1;
-    inset: 0 1rem 1rem auto;
+    inset: 0 1.5rem 1rem auto;
     display: flex;
     flex-direction: column;
     gap: 0.7rem;
@@ -98,7 +98,7 @@
     width: min(32rem, 100% - 2rem);
     padding: 1rem;
     border: 1px solid var(--line);
-    border-radius: 0.9rem;
+    border-radius: 14px;
     background: var(--card);
     box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 30%);
   }

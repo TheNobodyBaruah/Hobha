@@ -149,6 +149,8 @@ pub struct AppSettings {
     pub room: RoomTheme,
     /// Does the camera of the 3D room go to whoever speaks (STG-09)?
     pub automatic_camera: bool,
+    /// Are the words of the menu at the side seen (UI-08)? A small window does not ask this.
+    pub menu_open: bool,
     /// Which model writes summaries (CTX-03). Without one, it is the cheapest that is in the conversation.
     pub summary_model: Option<ModelChoice>,
     /// Without one, agents cannot search the web (TOOL-10).
@@ -236,6 +238,7 @@ impl Default for AppSettings {
             movement: Movement::default(),
             room: RoomTheme::default(),
             automatic_camera: false,
+            menu_open: true,
             summary_model: None,
             web_search: None,
             volume: 80,

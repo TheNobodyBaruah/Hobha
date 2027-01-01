@@ -3,11 +3,11 @@
   import type { Air } from '../air.svelte'
   import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
-  import { exportConversation, openFolder } from '../tauri'
+  import { exportConversation } from '../tauri'
   import { clock, opening, turnCount } from '../words'
+  import Name from './Name.svelte'
   import RecordButton from './RecordButton.svelte'
   import StopButton from './StopButton.svelte'
-  import Volume from './Volume.svelte'
 
   interface Props {
     talk: Talk
@@ -15,8 +15,8 @@
     air: Air
     /** Are the limits open below? */
     changing: boolean
-    /** Are the agents' thoughts open? */
-    thoughts: boolean
+    /** Is the name of the app here? The open menu has it otherwise (UI-08). */
+    named: boolean
     onleave: () => void
     /** To the library, where there is no way to change anything (HIST-03), or from an after-talk to its conversation. */
     onback?: () => void
@@ -26,13 +26,10 @@
     choices,
     air,
     changing = $bindable(),
-    thoughts = $bindable(),
+    named,
     onleave,
     onback,
   }: Props = $props()
-
-  let opener = $state<HTMLButtonElement>()
-  export const focusThoughts = () => opener?.focus()
 
   let now = $state(Date.now())
   $effect(() => {
@@ -47,7 +44,7 @@
   const left = $derived(talk.left(Math.max(now, Date.now())))
   const elapsed = $derived(talk.elapsed(Math.max(now, Date.now())))
 
-  /** What became of the last export, or why the folder did not open. */
+  /** What became of the last export. */
   let saved = $state({ busy: false, text: '', failed: false })
   async function save() {
     saved = { busy: true, text: '', failed: false }
@@ -60,15 +57,6 @@
       saved = { busy: false, text: opening(error, 'The file could not be saved.'), failed: true }
     } finally {
       talk.shows.dialog = false
-    }
-  }
-
-  async function showFiles() {
-    saved = { busy: false, text: '', failed: false }
-    try {
-      await openFolder(talk.id)
-    } catch (error) {
-      saved = { busy: false, text: opening(error, 'The folder could not be opened.'), failed: true }
     }
   }
 
@@ -100,7 +88,8 @@
 
 {#if session}
   <div class="bar">
-    {#if onback}<button onclick={onback}>{talk.partner ? '← Back to the conversation' : '← Library'}</button>{/if}
+    {#if named}<span class="name"><Name /></span>{/if}
+    {#if onback}<button class="quiet" onclick={onback}>{talk.partner ? '← Back to the conversation' : '← Library'}</button>{/if}
     <div class="topic">
       <h1>{talk.partner ? `Private talk with ${talk.partner.name}` : session.topic}</h1>
       {#if talk.partner}<p class="soft">About “{session.topic}”</p>{/if}
@@ -111,7 +100,7 @@
       <p class="soft" role="status">{talk.replay ? `Replay: ${doing}` : doing}</p>
       {#if saved.text}<p class={saved.failed ? 'problem' : 'soft'} role="status">{saved.text}</p>{/if}
     </div>
-    <div class="row">
+    <div class="row push">
       {#if !talk.partner}
       <span class="numbers">
         {#if !talk.replay}
@@ -132,28 +121,15 @@
         </span>
       </span>
       {/if}
-      <!-- What is opened from the library to be read has no sound, and neither has a replay yet. -->
-      {#if (!onback || talk.partner) && !talk.replay}
-        {#if session.settings.voices && !talk.over}
-          <!-- Always there, so that nothing beside it moves with every turn (VOI-06). -->
-          <button disabled={!talk.isHeard} onclick={() => talk.skip()}>Skip this speech</button>
-        {/if}
-        <Volume {choices} />
-      {/if}
-      <!-- Also for a conversation that has ended, or can only be read (THK-02). -->
-      <button bind:this={opener} aria-expanded={thoughts} onclick={() => (thoughts = !thoughts)}>Agent thoughts</button>
-      {#if session.files_written > 0}
-        <button title="The files that agents wrote" onclick={showFiles}>Open folder ({session.files_written})</button>
-      {/if}
       {#if talk.over && !talk.replay}
-        <button disabled={saved.busy} onclick={save}>Export</button>
-        <button disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>
+        <button class="quiet" disabled={saved.busy} onclick={save}>Export</button>
+        <button class="quiet" disabled={!talk.complete} onclick={() => talk.startReplay()}>Replay</button>
       {/if}
       {#if talk.partner}
-        {#if session.status !== 'draft'}<button disabled={saved.busy} onclick={save}>Export</button>{/if}
-        <button aria-expanded={changing} onclick={() => (changing = !changing)}>Model, voice and tools…</button>
+        {#if session.status !== 'draft'}<button class="quiet" disabled={saved.busy} onclick={save}>Export</button>{/if}
+        <button class="quiet" aria-expanded={changing} onclick={() => (changing = !changing)}>Model, voice and tools…</button>
         <!-- It only cuts off the answer, so there is nothing to ask before (AFT-05). -->
-        {#if talk.answers}<button class="main" disabled={talk.stopping} onclick={() => talk.stop()}>Stop</button>{/if}
+        {#if talk.answers}<button class="stop" disabled={talk.stopping} onclick={() => talk.stop()}>Stop</button>{/if}
       {:else if onback}
         <!-- Nothing else to press. -->
       {:else if talk.over}
@@ -164,8 +140,8 @@
       {:else}
         <RecordButton {talk} {air} />
         {#if session.status !== 'ending'}
-          {#if left !== null}<button onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}
-          <button aria-expanded={changing} onclick={() => (changing = !changing)}>Change…</button>
+          {#if left !== null}<button class="quiet" onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}
+          <button class="quiet" aria-expanded={changing} onclick={() => (changing = !changing)}>Change…</button>
           {#if session.status === 'paused' || talk.pausing}
             <button onclick={() => talk.resume()}>Continue</button>
           {:else}
@@ -181,11 +157,19 @@
 <style>
   .bar {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 0.5rem 1.5rem;
+    box-sizing: border-box;
+    min-height: 84px;
     padding: 0.6rem 1.5rem;
+  }
+
+  .name {
+    padding-right: 1.5rem;
+    border-right: 1px solid var(--line);
+    font-size: 1.75rem;
   }
 
   .topic {
@@ -193,17 +177,57 @@
     min-width: 0;
   }
 
+  .topic p {
+    font-size: 0.87rem;
+  }
+
   h1 {
     overflow: hidden;
+    font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
     font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    line-height: 1.35;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .numbers {
     display: grid;
-    text-align: right;
+    margin-right: 0.6rem;
+    font-size: 0.95rem;
     font-variant-numeric: tabular-nums;
-    line-height: 1.25;
+    line-height: 1.3;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .numbers .soft {
+    font-size: 0.82rem;
+  }
+
+  @media (max-width: 1100px) {
+    .bar {
+      gap: 0.5rem 1rem;
+      padding: 0.6rem 1rem;
+    }
+
+    .name {
+      padding-right: 1rem;
+      font-size: 1.5rem;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .topic {
+      flex-basis: 9rem;
+    }
+  }
+
+  @media (max-height: 600px) {
+    .bar {
+      min-height: 0;
+      padding-block: 0.4rem;
+    }
   }
 </style>

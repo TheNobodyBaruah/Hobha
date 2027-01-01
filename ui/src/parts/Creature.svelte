@@ -17,6 +17,7 @@
   src={pictures[`../../../assets/heads/${avatar}.png`]}
   width={size}
   height={size}
+  class={{ user: avatar === 'user' }}
   alt={avatar === 'user' ? 'You' : avatarName(avatar)}
 />
 
@@ -26,11 +27,11 @@
     display: block;
   }
 
-  /* Dark outlines and dark hair would not be seen on a dark page. */
+  /* Dark hair would not be seen on a dark page. */
   @media (prefers-color-scheme: dark) {
-    img {
+    .user {
       border-radius: 25%;
-      background: #d9cdbf;
+      background: #4a4851;
     }
   }
 </style>

@@ -250,7 +250,7 @@
   form {
     position: absolute;
     z-index: 1;
-    inset: 0 1rem auto;
+    inset: 0 1.5rem auto;
     max-height: 70vh;
     overflow: auto;
     box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 30%);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import { Api, explain } from './api'
   import { Choices } from './choices.svelte'
   import type { AgentId } from './generated/AgentId'
@@ -8,6 +9,8 @@
   import { newDraft } from './draft'
   import type { SessionStatus } from './generated/SessionStatus'
   import type { SessionView } from './generated/SessionView'
+  import Name from './parts/Name.svelte'
+  import Side from './parts/Side.svelte'
   import StopButton from './parts/StopButton.svelte'
   import Agents from './screens/Agents.svelte'
   import Conversation from './screens/Conversation.svelte'
@@ -155,7 +158,20 @@
     videos = now
   })
 
+  /** There the menu begins closed, and lies over the screen when it is open (UI-08). */
+  const small = new MediaQuery('(max-width: 1100px)')
+  /** The menu is open in a small window. This is never saved. */
+  let over = $state(false)
+  $effect(() => {
+    if (!small.current) over = false // or it would be open when the window gets small again
+  })
+  function toggleMenu(choices: Choices) {
+    if (small.current) over = !over
+    else void choices.choose({ menu_open: !choices.now.menu_open })
+  }
+
   function show(name: Screen) {
+    over = false
     if (name === 'library' && screen === 'library') read(null) // back to the list
     screen = name
   }
@@ -198,93 +214,99 @@
 
 {#if status.is === 'ready'}
   {const ready = $derived(status.api)}
-  <header>
-    <strong>Hobha</strong>
-    <nav aria-label="Screens">
-      {#each tabs as [name, title] (name)}
-        <button aria-current={view === name ? 'page' : undefined} onclick={() => show(name)}>{title}</button>
-      {/each}
-    </nav>
-    {#if talk?.session && !talk.over && talk.session.status !== 'draft' && view !== 'talk'}
-      <span class="row push">
-        <span class="soft">{talk.session.topic}</span>
-        {#if talk.question}
-          <button class="main" onclick={() => show('talk')}>{talk.name({ agent: talk.question.agent })} asks you something</button>
+  {const choices = $derived(status.choices)}
+  {const menu = $derived(small.current ? over : choices.now.menu_open)}
+  {const inConversation = $derived(view === 'talk' || (view === 'library' && (reading !== null || after?.on === 'library')))}
+  {const elsewhere = $derived(talk?.session && !talk.over && talk.session.status !== 'draft' && view !== 'talk' ? talk : null)}
+  <Side screens={tabs} now={view} open={menu} {over} onshow={show} ontoggle={() => toggleMenu(choices)} onaway={() => (over = false)} />
+  <div class={['window', { beside: over }]}>
+    <RecordingSign air={status.air} covered={secret} />
+    {#if elsewhere || ((!menu || over) && !inConversation)}
+      <header>
+        {#if (!menu || over) && !inConversation}<span class="name"><Name /></span>{/if}
+        {#if elsewhere}
+          <span class="running row push">
+            <span class="topic soft">{elsewhere.session!.topic}</span>
+            {#if elsewhere.question}
+              <button class="main" onclick={() => show('talk')}>{elsewhere.name({ agent: elsewhere.question.agent })} asks you something</button>
+            {/if}
+            <StopButton talk={elsewhere} {choices} />
+            {#if elsewhere.problem}<span class="problem" role="alert">{elsewhere.problem}</span>{/if}
+          </span>
         {/if}
-        <StopButton {talk} choices={status.choices} />
-        {#if talk.problem}<span class="problem" role="alert">{talk.problem}</span>{/if}
-      </span>
+      </header>
     {/if}
-  </header>
-  <RecordingSign air={status.air} covered={secret} />
-  <main>
-    {#if status.air.open && talk?.id !== status.air.session}
-      <!-- This should never happen. If it does, nothing is seen. -->
-      <p role="status">One moment…</p>
-    {:else if view === 'settings'}
-      <!-- A draft that was saved before has the old name in it. -->
-      <Settings api={status.api} choices={status.choices} air={status.air} onname={() => (draft.saved = null)} />
-    {:else if view === 'agents'}
-      <Agents api={status.api} />
-    {:else if view === 'tools'}
-      <Tools api={status.api} />
-    {:else if after?.on === view && !status.air.open}
-      {const { talk: aside, on } = $derived(after)}
-      {#key aside}
-        <Conversation
+    <main>
+      {#if status.air.open && talk?.id !== status.air.session}
+        <!-- This should never happen. If it does, nothing is seen. -->
+        <p role="status">One moment…</p>
+      {:else if view === 'settings'}
+        <!-- A draft that was saved before has the old name in it. -->
+        <Settings api={status.api} {choices} air={status.air} onname={() => (draft.saved = null)} />
+      {:else if view === 'agents'}
+        <Agents api={status.api} />
+      {:else if view === 'tools'}
+        <Tools api={status.api} />
+      {:else if after?.on === view && !status.air.open}
+        {const { talk: aside, on } = $derived(after)}
+        {#key aside}
+          <Conversation
+            api={status.api}
+            talk={aside}
+            {choices}
+            air={status.air}
+            bind:share
+            named={!menu || over}
+            onleave={() => closeAfter(on)}
+            onback={() => closeAfter(on)}
+          />
+        {/key}
+      {:else if view === 'library' && reading}
+        {#key reading}
+          <Conversation
+            api={status.api}
+            talk={reading}
+            {choices}
+            air={status.air}
+            bind:share
+            named={!menu || over}
+            onleave={() => read(null)}
+            onaftertalk={(agent) => openAfter(ready, reading!, agent)}
+            reading={{
+              blockedBy: talk?.runs ? talk.session!.topic : null,
+              ongoon: goOn,
+              onback: () => read(null),
+            }}
+          />
+        {/key}
+      {:else if view === 'library'}
+        <Library
           api={status.api}
-          talk={aside}
-          choices={status.choices}
-          air={status.air}
-          bind:share
-          onleave={() => closeAfter(on)}
-          onback={() => closeAfter(on)}
+          bind:search
+          {talk}
+          onopen={(session, message) => open(ready, session, message)}
+          onprivate={(session, aside) => openPrivate(ready, session, aside)}
+          ondeleted={deleted}
         />
-      {/key}
-    {:else if view === 'library' && reading}
-      {#key reading}
-        <Conversation
+      {:else if view === 'talk' && talk}
+        {#key talk}
+          <Conversation api={status.api} {talk} {choices} air={status.air} bind:share named={!menu || over} onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
+        {/key}
+      {:else}
+        <NewConversation
           api={status.api}
-          talk={reading}
-          choices={status.choices}
           air={status.air}
-          bind:share
-          onleave={() => read(null)}
-          onaftertalk={(agent) => openAfter(ready, reading!, agent)}
-          reading={{
-            blockedBy: talk?.runs ? talk.session!.topic : null,
-            ongoon: goOn,
-            onback: () => read(null),
-          }}
+          bind:draft
+          running={talk?.runs ? talk.session!.topic : null}
+          onstarted={(id) => watch(new Talk(ready, air!, id))}
+          onsettings={() => (screen = 'settings')}
         />
-      {/key}
-    {:else if view === 'library'}
-      <Library
-        api={status.api}
-        bind:search
-        {talk}
-        onopen={(session, message) => open(ready, session, message)}
-        onprivate={(session, aside) => openPrivate(ready, session, aside)}
-        ondeleted={deleted}
-      />
-    {:else if view === 'talk' && talk}
-      {#key talk}
-        <Conversation api={status.api} {talk} choices={status.choices} air={status.air} bind:share onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
-      {/key}
-    {:else}
-      <NewConversation
-        api={status.api}
-        air={status.air}
-        bind:draft
-        running={talk?.runs ? talk.session!.topic : null}
-        onstarted={(id) => watch(new Talk(ready, air!, id))}
-        onsettings={() => (screen = 'settings')}
-      />
-    {/if}
-  </main>
+      {/if}
+    </main>
+  </div>
 {:else}
   <main class="start">
-    <h1>Hobha</h1>
+    <h1><Name /></h1>
     {#if status.is === 'failed'}
       <div role="alert">
         <p>{status.problem.message}</p>
@@ -310,36 +332,49 @@
     overflow: auto;
   }
 
+  .window {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* The place of the closed menu, while the open one lies over it. */
+  .beside {
+    margin-left: 57px;
+  }
+
   header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 1.5rem;
+    gap: 0.5rem 1.5rem;
     padding: 0.6rem 1.5rem;
     border-bottom: 1px solid var(--line);
-    background: var(--card);
   }
 
-  header strong {
-    font-size: 1.2rem;
+  .name {
+    font-size: 1.75rem;
   }
 
-  nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
+  /* The open menu covers it, and has the name as well. */
+  .beside :global(.name) {
+    visibility: hidden;
   }
 
-  nav button {
-    border-color: transparent;
+  .running {
+    min-width: 0;
   }
 
-  nav button[aria-current] {
-    background: var(--note);
-    font-weight: 600;
+  .topic {
+    overflow: hidden;
+    max-width: 28rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .start {
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -350,9 +385,20 @@
     text-align: center;
   }
 
+  .start::before {
+    position: absolute;
+    z-index: -1;
+    inset: 64% 0 0; /* below the words */
+    background: linear-gradient(transparent, var(--cloth) 70%);
+    -webkit-mask: url('../../assets/pictures/pattern.png') 50% 0 / 290px auto;
+    mask: url('../../assets/pictures/pattern.png') 50% 0 / 290px auto;
+    content: '';
+  }
+
   h1 {
     margin: 0;
-    font-size: 2.5rem;
+    font-size: 4rem;
+    line-height: 1;
   }
 
   [role='alert'] {
@@ -363,7 +409,8 @@
     max-height: 40vh;
     overflow: auto;
     padding: 1rem;
-    border: 1px solid;
+    border: 1px solid var(--line);
+    background: var(--page);
     text-align: left;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

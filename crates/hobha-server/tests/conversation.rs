@@ -231,7 +231,7 @@ async fn stg_07_stg_08_stg_09_stg_10_ui_07_how_the_stage_looks_is_remembered() {
     ] {
         let chosen = json!({
             "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
-            "room": room, "automatic_camera": automatic, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
+            "room": room, "automatic_camera": automatic, "menu_open": true, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
             "voice_speed": "1.2",
         });
         let request = api.request(Method::PUT, "/api/settings").json(&chosen);
@@ -239,6 +239,21 @@ async fn stg_07_stg_08_stg_09_stg_10_ui_07_how_the_stage_looks_is_remembered() {
         assert_eq!(answer.status(), StatusCode::NO_CONTENT);
         let saved: Value = api.get("/api/settings").await.json().await.unwrap();
         assert_eq!(saved, chosen);
+    }
+}
+
+#[tokio::test]
+async fn ui_08_the_menu_stays_as_the_user_left_it() {
+    let (api, _) = Api::new(says("Tea")).await;
+    let mut choices: Value = api.get("/api/settings").await.json().await.unwrap();
+    assert_eq!(choices["menu_open"], true);
+    for open in [false, true] {
+        choices["menu_open"] = json!(open);
+        let request = api.request(Method::PUT, "/api/settings").json(&choices);
+        let answer = request.send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
+        let saved: Value = api.get("/api/settings").await.json().await.unwrap();
+        assert_eq!(saved, choices);
     }
 }
 
@@ -327,7 +342,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let mut all = json!({
         "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
-        "room": "simple", "automatic_camera": false, "volume": 80, "muted": false, "sound_effects": true,
+        "room": "simple", "automatic_camera": false, "menu_open": true, "volume": 80, "muted": false, "sound_effects": true,
         "voice_speed": "1.2",
     });
     let save = |choices: &Value| {
@@ -358,6 +373,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
         "movement",
         "room",
         "automatic_camera",
+        "menu_open",
         "volume",
         "muted",
         "sound_effects",

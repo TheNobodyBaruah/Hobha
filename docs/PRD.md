@@ -244,24 +244,23 @@ Streaming text, audio levels and animation hints are sent live but **not stored*
 
 ### 6.1 Main screen
 
-Based on the owner's sketch (`docs/wireframe.png`).
+Based on the owner's sketch (`docs/wireframe.png`), and since M8.7 on the draft that the owner chose.
 
 ```
-┌───────────────────────────────────────────────────────────────────────────┐
-│ [Agent thoughts]   Topic title      ⏱ 12:41 left   $0.38   [Pause] [STOP] │
-│ ┌───────────────────┐ ┌─────────────────────────────────────────────────┐ │
-│ │ ┌─────────────┐ ◉ │ │            ┌──────────────┐                     │ │
-│ │ │ message     │   │ │            │ speaking ... │                     │ │
-│ │ └─────────────┘   │ │            └──────┬───────┘                     │ │
-│ │ ┌─────────────┐ ◉ │ │        ◉     ◉    ◉     ◉                       │ │
-│ │ │ message     │   │ │  ☺  (═══════════ table ═══════════)             │ │
-│ │ └─────────────┘   │ │        ◉     ◉     ◉    ◉                       │ │
-│ │ ☺ ┌─────────────┐ │ │                                                 │ │
-│ │   │ my message  │ │ │        3D stage: drag to turn, scroll to zoom   │ │
-│ │   └─────────────┘ │ │                                                 │ │
-│ │ [ type message  ] │ │ [Reset view]           [● Record] [Go live]     │ │
-│ └───────────────────┘ └─────────────────────────────────────────────────┘ │
-└───────────────────────────────────────────────────────────────────────────┘
+┌─────────────┬─────────────────────────────────────────────────────────────┐
+│ ☰  Hobha    │ Topic title   ⏱ 12:41 left  $0.38  Record  [Pause] [STOP]   │
+│             │ Agent thoughts        ┌───────────────────────────────────┐ │
+│ Conversation│                       │       ┌──────────────┐            │ │
+│ New conv.   │  message            ◉ │       │ speaking ... │            │ │
+│ Library     │                       │       └──────┬───────┘            │ │
+│ Agents      │  message            ◉ │    ◉    ◉    ◉    ◉               │ │
+│ Tools       │                       │ ☺ (═════════ table ═════════)     │ │
+│ Settings    │ ☺  my message         │    ◉    ◉    ◉    ◉               │ │
+│             │                       │ 3D stage: drag to turn, scroll to │ │
+│ ░ pattern ░ │                       │ zoom                              │ │
+│ ░░░░░░░░░░░ │ ───────────────────── └───────────────────────────────────┘ │
+│ ░░░░░░░░░░░ │ [ type message      ]  [3D|Flat] Reset view   Fire…    Mute │
+└─────────────┴─────────────────────────────────────────────────────────────┘
 ```
 
 - UI-01 (P0) Chat column about 30% of the width, stage about 70%, with a draggable divider.
@@ -271,6 +270,8 @@ Based on the owner's sketch (`docs/wireframe.png`).
 - UI-05 (P0) Clicking a message highlights its speaker on the stage; clicking an avatar on the stage filters or jumps to that agent's latest message.
 - UI-06 (P1) Below 900 px wide, show the chat with a tab for the stage.
 - UI-07 (P1) Keyboard access for every control, visible focus, names on all avatars, and a reduced-motion setting that turns off camera moves and large animations.
+- UI-08 (P1) The screens are in a menu at the side. A button with three lines closes and opens it with the mouse or the keyboard, and stays in the same place. Closed, a narrow strip stays, and the name of the app goes into the bar above. Hobha remembers whether it is open. In a window up to 1100 px wide it begins closed and lies over the screen when it is open; a choice, Escape or a click beside it closes it. Stop and the sign of a recording do not depend on it.
+- UI-09 (P2) The look is red, black and white, dark or light as the computer says. The pattern at the side is quiet and never lies behind words. Stop is the only solid red button.
 
 ### 6.2 Other screens
 
@@ -982,7 +983,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 - M8.5 Automatic camera (STG-09).
 - M8.2 Holding screen, and on-air protection also for a stream.
 - M8.6 A summary is prepared while others still speak, so that nobody waits half a minute for it (CTX-03).
-- M8.7 A new look for the app, in the owner's colours and with the owner's pattern. First drafts to choose from, then the conversation screen, then the other screens.
+- M8.7 A new look for the app, in the owner's colours and with the owner's pattern (UI-08, UI-09). First drafts to choose from, then the conversation screen, then the other screens.
 - M8.3 Streaming with a stream key; stream health; reconnecting.
 - M8.4 Google sign-in and creating broadcasts.
 
