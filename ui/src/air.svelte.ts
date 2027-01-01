@@ -79,6 +79,9 @@ export class Air {
     return hidden.some(({ from, to }) => to !== null && from <= seq && seq <= to)
   }
 
+  /** The sign asks whether the stream shall end. */
+  asksEnd = $state(false)
+
   /** Whatever is drawn now can be seen in the video. */
   get open(): boolean {
     return this.session !== null && !this.#covered

@@ -79,6 +79,8 @@
     return talk.waiting ? 'Waiting for you' : 'Running'
   })
 
+  /** The stream would begin without the holding screen, and only "Come back" may end that (LIV-07). */
+  const heldBack = $derived(recorded && (air.held || air.returns))
   const streams = $derived(session?.status === 'running' || session?.status === 'paused')
 
   const turns = $derived.by(() => {
@@ -145,8 +147,12 @@
           <button
             class="quiet"
             aria-expanded={talk.shows.live}
-            disabled={!air.now.is_possible || (air.session !== null && !recorded)}
-            title={air.now.is_possible ? 'Shows this conversation on your YouTube channel. Hobha asks you to check everything first.' : NO_STREAM}
+            disabled={!air.now.is_possible || (air.session !== null && !recorded) || heldBack}
+            title={!air.now.is_possible
+              ? NO_STREAM
+              : heldBack
+                ? 'Come back from the holding screen first'
+                : 'Shows this conversation on your YouTube channel. Hobha asks you to check everything first.'}
             onclick={() => Object.assign(talk.shows, { live: !talk.shows.live, change: false })}>Go live…</button
           >
         {/if}

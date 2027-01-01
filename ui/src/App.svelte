@@ -126,6 +126,7 @@
   const secret = $derived.by(() => {
     if (!air?.session) return ''
     if (screen !== 'talk' || after?.on === 'talk' || talk?.id !== air.session) return 'while you look at something else'
+    if (air.asksEnd) return 'while Hobha asks about the end of the stream'
     return talk.secret(air.showThoughts)
   })
   $effect(() => {

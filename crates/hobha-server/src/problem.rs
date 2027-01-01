@@ -104,6 +104,8 @@ pub enum Reason {
     CoveredSince,
     /// The user has asked for the holding screen again since then (LIV-07).
     HeldSince,
+    /// The holding screen is on, and only "Come back" may end it (LIV-07).
+    StillHeld,
     /// There is no stream key yet (LIV-01).
     NoStreamKey,
     /// The user has not looked in YouTube Studio first (LIV-03).

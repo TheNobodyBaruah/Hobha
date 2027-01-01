@@ -122,10 +122,13 @@ impl Trial {
             .await
     }
 
-    async fn hold(&self) -> RunningView {
+    async fn post_hold(&self) -> Held {
         let asked = self.api.post("/api/recordings/holding-screen", json!(null));
-        let held: Held = asked.await.json().await.unwrap();
-        held.recorder.running.unwrap()
+        asked.await.json().await.unwrap()
+    }
+
+    async fn hold(&self) -> RunningView {
+        self.post_hold().await.recorder.running.unwrap()
     }
 
     fn files(&self) -> usize {
@@ -234,6 +237,45 @@ async fn liv_04_a_stream_that_does_not_begin_leaves_the_recording_going() {
     let running = trial.live(id, true).await;
     assert!(!running.records);
     assert!(running.live.unwrap().no_video.is_some());
+}
+
+/// A stream begins with a new table, and that one knows nothing of a holding screen from before.
+#[tokio::test]
+async fn liv_07_going_live_does_not_end_the_holding_screen() {
+    let trial = Trial::new().await;
+    let id = trial.talk().await;
+    trial.record(id).await;
+    trial.hold().await;
+    assert_eq!(trial.refused(id).await, Reason::StillHeld);
+    let now = trial.now().await.running.unwrap();
+    assert!(now.records && now.live.is_none() && now.holding.is_some());
+    assert_eq!(trial.recorder.did(), ["start", "hold", "cover"]);
+}
+
+#[tokio::test]
+async fn liv_07_the_holding_screen_counts_also_while_a_stream_is_being_made() {
+    let trial = Trial::new().await;
+    let id = trial.talk().await;
+    let hold = async || {
+        sleep(Duration::from_millis(400)).await;
+        trial.post_hold().await;
+    };
+    *trial.recorder.shared.takes.lock().unwrap() = Duration::from_millis(800);
+    let (live, ()) = tokio::join!(trial.live(id, false), hold());
+    assert!(live.holding.is_some_and(|holding| !holding.returns));
+    assert_eq!(trial.recorder.did(), ["go live", "hold", "cover"]);
+    trial.post("/api/stream/end").await;
+    trial.finished().await;
+
+    // The stream fails, and the recording from before goes on.
+    *trial.recorder.shared.takes.lock().unwrap() = Duration::ZERO;
+    trial.record(id).await;
+    *trial.recorder.shared.takes.lock().unwrap() = Duration::from_millis(300);
+    *trial.recorder.refuses_streams.lock().unwrap() = Some(RecordProblem::Video("x".into()));
+    let (why, ()) = tokio::join!(trial.refused(id), hold());
+    assert_eq!(why, Reason::RecordingFailed);
+    let now = trial.now().await.running.unwrap();
+    assert!(now.records && now.holding.is_some());
 }
 
 /// LIV-08, and REC-05: each of both can fail alone.

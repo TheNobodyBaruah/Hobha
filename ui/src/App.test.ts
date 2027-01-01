@@ -4141,6 +4141,30 @@ test('liv-08 the sign shows the state of the stream, and a lost one can be tried
   await see('Connecting to YouTube…')
 })
 
+test('liv-03 a cover that does not come does not hold up the end of a stream', async () => {
+  const { film } = await streaming()
+  answers['POST /api/stream/end'] = () => film.runs({ id: 'l1', records: false, live: { ...good, ends: true } })
+  film.covers = held().wait
+  press('End stream')
+  await see('End the stream?')
+  expect(film.covered).toBe(false)
+  press('Yes, end it')
+  await see('The last seconds are still sent')
+})
+
+test('liv-07 nobody goes live while the holding screen is on', async () => {
+  const { film } = await recording()
+  const button = () => named('Go live…')[0] as HTMLButtonElement
+  expect(button().disabled).toBe(false)
+  for (const returns of [false, true]) {
+    film.runs({ holding: { number: 1, returns } })
+    await vi.waitFor(() => expect(button().disabled).toBe(true), 5000)
+    expect(button().title).toContain('Come back from the holding screen first')
+    film.runs()
+    await vi.waitFor(() => expect(button().disabled).toBe(false), 5000)
+  }
+})
+
 test('liv-04 a stream can be recorded from the middle on', async () => {
   const { film } = await streaming()
   answers['POST /api/recordings/start'] = () => film.runs({ id: 'l1', live: good })
@@ -4153,10 +4177,20 @@ test('liv-04 a stream can be recorded from the middle on', async () => {
 test('liv-03 ending a stream asks once, and the last seconds are still sent', async () => {
   const { film } = await streaming()
   answers['POST /api/stream/end'] = () => film.runs({ id: 'l1', records: false, live: { ...good, ends: true } })
+  const answer = held()
+  film.covers = answer.wait
   press('End stream')
+  await vi.waitFor(() => expect(film.did.at(-1)).toBe('cover'))
+  expect(shown(), 'the viewers could read it').not.toContain('End the stream?')
+  answer.go()
+  await see('End the stream?')
+  expect(film.covered).toBe(true)
+  expect(streamSign()).toContain('while Hobha asks about the end of the stream')
   expect(times('POST /api/stream/end')).toBe(0)
   press('No')
+  await isSeen(film)
   press('End stream')
+  await see('End the stream?')
   press('Yes, end it')
   await see('The last seconds are still sent')
   expect(named('End stream')).toEqual([])

@@ -21,6 +21,9 @@ Newest first. Each entry says what was decided and why.
   comes out of the encoder later, and what waits for the network.
 - **The chat hides by the real unsent time,** plus 1 second, because the page shows a message a moment after it was written down. Messages of the user count as well.
 - **After the conversation, the way back from the holding screen never shows the window again.**
+- **Nobody goes live while the holding screen is on.** A stream begins anew and would not know of it, so the conversation would be seen without "Come back". If the user
+  asks for the holding screen while the stream is being made, it is on as soon as the stream is there.
+- **"End the stream?" covers the video first,** as the question before Stop does, and waits at most 0.3 seconds for that.
 
 **What is sent**
 

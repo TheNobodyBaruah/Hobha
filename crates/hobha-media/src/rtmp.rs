@@ -573,6 +573,8 @@ pub(crate) mod server {
         pub commands: Vec<(String, String)>,
         /// Pictures, sounds and all that belongs to them.
         pub got: Vec<Message>,
+        /// Such as the answers to "Are you there?".
+        pub controls: Vec<Vec<u8>>,
     }
 
     impl Server {
@@ -584,6 +586,7 @@ pub(crate) mod server {
                 out: Vec::new(),
                 commands: Vec::new(),
                 got: Vec::new(),
+                controls: Vec::new(),
             }
         }
 
@@ -614,6 +617,7 @@ pub(crate) mod server {
                 match message.kind {
                     COMMAND => self.answer(&read_values(&message.body)),
                     8 | 9 | INFO => self.got.push(message),
+                    CONTROL => self.controls.push(message.body),
                     _ => {}
                 }
             }
@@ -720,6 +724,8 @@ mod tests {
             ];
             assert_eq!(names, wanted);
             assert_eq!(server.commands[1].1, KEY);
+            // Whoever does not answer "Are you there?" is cut off after a while.
+            assert_eq!(server.controls, [[0, 7, 1, 2, 3, 4]]);
 
             let sent = [
                 (tag(Kind::PictureSetup, 40), 0),

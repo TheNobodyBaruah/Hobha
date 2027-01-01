@@ -65,6 +65,8 @@ struct Inside {
     now: Now,
     /// How often the recording was covered. Whoever wants to open it has to know the newest number.
     ticket: u64,
+    /// How often the user asked for the holding screen.
+    holds: u64,
     /// Videos that are being made into an MP4, or wait for that.
     finishing: HashSet<Uuid>,
     last: Option<LastRecording>,
@@ -213,6 +215,7 @@ impl Studio {
         let mut held = None;
         self.state.send_modify(|state| {
             state.ticket += 1;
+            state.holds += 1;
             ticket = state.ticket;
             if let Some(current) = state.current() {
                 let mut table = current.table();
@@ -264,6 +267,14 @@ impl Studio {
         let recorder = self.view().await;
         let ticket = self.state.borrow().ticket;
         Ok(Held { recorder, ticket })
+    }
+
+    /// The user asked for the holding screen while something new was being made, which could not know that.
+    async fn hold_if_asked_since(&self, rooms: &Rooms, holds: u64) {
+        let asked = self.state.borrow().holds != holds;
+        if asked {
+            self.hold(rooms).await;
+        }
     }
 
     async fn save_hidden(&self, current: &Current, part: HeldBack) {
@@ -767,8 +778,19 @@ async fn begin_stream(rooms: &Arc<Rooms>, asked: GoLiveRequest) -> Result<(), Pr
     let target = youtube::target(rooms).await?;
     let delayed = target.delayed;
     // One encoder makes both (LIV-04), so a recording ends here and a new one begins together with the stream.
-    let before = studio.state.borrow().current().cloned();
+    let (before, holds) = {
+        let state = studio.state.borrow();
+        (state.current().cloned(), state.holds)
+    };
     let before = before.filter(|now| now.live.is_none() && now.session == session);
+    // The stream would begin without the holding screen, and only the user may end that (LIV-07).
+    let is_held = |now: &Arc<Current>| now.table().holding().is_some();
+    if before.as_ref().is_some_and(is_held) {
+        return Err(Problem::new(
+            Reason::StillHeld,
+            "The holding screen is on. Come back from it first, and then go live.",
+        ));
+    }
     if let Some(video) = before.as_ref().and_then(|now| now.video()) {
         studio.stop(&video).await;
     }
@@ -803,9 +825,11 @@ async fn begin_stream(rooms: &Arc<Rooms>, asked: GoLiveRequest) -> Result<(), Pr
             {
                 eprintln!("The recording does not go on: {also:?}");
             }
+            studio.hold_if_asked_since(rooms, holds).await;
             return Err(problem);
         }
     };
+    studio.hold_if_asked_since(rooms, holds).await;
     if record
         && let Err(problem) = add_video(rooms, &current).await
         && let Some(live) = &current.live

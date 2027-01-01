@@ -275,6 +275,12 @@ struct Shared {
     pictures: AtomicU64,
 }
 
+/// Either the pictures or the sound can be further on than the other, and from before the click both have to go.
+fn safe_from(pictures: u64, lead: u32, sound: Duration) -> Duration {
+    // The next picture may have been chosen already. The one after it asks again, and has to wait for the lock of `hold`.
+    time_of(pictures + 1).max(time_of(lead.into()) + sound)
+}
+
 impl Shared {
     fn stop(&self, why: Why) {
         let _ = self.why.set(why); // there was a reason before
@@ -290,11 +296,9 @@ impl Shared {
     fn hold(&self) -> Duration {
         let mut hold = lock(&self.hold);
         *hold = Hold::On;
-        // The next picture may have been chosen already. The one after it asks again, and has to wait for this lock.
-        let picture = time_of(self.pictures.load(Ordering::Relaxed) + 1);
+        let pictures = self.pictures.load(Ordering::Relaxed);
         let sound = self.gate.get().map(Gate::close).unwrap_or_default();
-        // Each of them can be ahead of the other.
-        picture.max(time_of(self.lead.into()) + sound)
+        safe_from(pictures, self.lead, sound)
     }
 
     fn come_back(&self) {
@@ -846,6 +850,13 @@ mod tests {
         assert_eq!(file_name("a\nb\0c"), "a b c");
         assert_eq!(file_name(&"ö".repeat(300)).chars().count(), 60);
         assert_eq!(file_name("The end..."), "The end");
+    }
+
+    #[test]
+    fn liv_07_a_cut_counts_from_the_later_one_of_picture_and_sound() {
+        let seconds = Duration::from_secs;
+        assert_eq!(safe_from(149, 30, seconds(1)), seconds(5));
+        assert_eq!(safe_from(149, 30, seconds(5)), seconds(6));
     }
 
     #[test]

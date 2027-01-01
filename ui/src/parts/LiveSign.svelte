@@ -15,7 +15,24 @@
   }
   const bad = $derived(live.link !== 'good' && live.link !== 'connecting')
 
+  /** So long the question waits for the cover, in milliseconds. Nothing in it is private, and the end may not wait. */
+  const MOST = 300
+
   let asking = $state(false)
+  let late = $state(false)
+
+  // This covers the video, as with Stop.
+  $effect(() => {
+    if (!asking) return
+    air.asksEnd = true
+    const timer = setTimeout(() => (late = true), MOST)
+    return () => {
+      clearTimeout(timer)
+      late = false
+      air.asksEnd = false
+    }
+  })
+
   function end() {
     asking = false
     void air.endStream()
@@ -35,7 +52,7 @@
   {#if live.why && !air.open}<span class="soft">{live.why}</span>{/if}
   {#if live.link === 'lost'}<button onclick={() => air.tryAgain()}>Try again</button>{/if}
   {#if live.no_video}<span class="problem" role="alert">It is not recorded. {live.no_video}</span>{/if}
-  {#if asking}
+  {#if asking && (!air.open || late)}
     <span class="row" role="group" aria-label="End the stream?">
       <span>{air.records ? 'End the stream and its recording?' : 'End the stream?'}</span>
       <button class="stop" onclick={end}>Yes, end it</button>
