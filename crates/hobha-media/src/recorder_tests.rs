@@ -210,14 +210,22 @@ impl Trial {
         output.stdout
     }
 
-    /// The colour in the middle of each picture. All pictures are looked at as a whole too: none may have a colour
-    /// from `never`.
+    /// The colour in the middle of the picture, 30 times in each second. All pictures are looked at as a whole too: none may
+    /// have a colour from `never`.
     fn colours(&self, file: &Path, never: Option<[u8; 3]>) -> Vec<[u8; 3]> {
+        if never.is_some() {
+            self.look(file, &["-fps_mode", "passthrough"], never); // really all, also if two are close together
+        }
+        // ffmpeg would guess how many there are, and can be wrong.
+        self.look(file, &["-r", &FPS.to_string()], None)
+    }
+
+    fn look(&self, file: &Path, which: &[&str], never: Option<[u8; 3]>) -> Vec<[u8; 3]> {
         const W: usize = 32;
         const H: usize = 18;
         let small = format!("scale={W}:{H}:flags=neighbor");
         let arguments = ["-vf", &small, "-pix_fmt", "rgb24", "-f", "rawvideo"];
-        let bytes = self.decode(file, &arguments);
+        let bytes = self.decode(file, &[which, &arguments].concat());
         let pictures = bytes.as_chunks::<3>().0.as_chunks::<{ W * H }>().0;
         pictures
             .iter()

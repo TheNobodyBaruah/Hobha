@@ -2,6 +2,50 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-01: Streaming with a stream key: how it is built (M8.3, LIV-01 to LIV-08, SEC-01)
+
+**The way of a picture**
+
+- **One ffmpeg encodes window and sound, and gives the result back to Hobha.** It waits there as small encoded pieces: 10 seconds are about 18 MB. Pictures that are not
+  encoded would need about 2.5 GB.
+- **Every piece leaves at its place plus the delay, always.** Where nothing may be seen, the same encoder's holding screen fills the places. So the stream never gets
+  shorter or less late, and a second cut takes back 10 seconds too.
+- **"Without the delay" is still 1 second late.** The encoder needs a moment, and so there is one way for both.
+- **The file of a stream gets the same pieces at the same moment,** without encoding them again (LIV-04). "Stop recording" takes about 10 seconds then, because what the
+  user has seen until the click is still on its way.
+- **One difference can remain:** if the network was so slow that a part still waited at a cut, the viewers never get that part, but the file can have it already.
+
+**The cut (LIV-07)**
+
+- **Hobha asks the recorder from where on nothing from before the click is in the picture or in the sound,** and throws everything before that place away, also what
+  comes out of the encoder later, and what waits for the network.
+- **The chat hides by the real unsent time,** plus 1 second, because the page shows a message a moment after it was written down. Messages of the user count as well.
+- **After the conversation, the way back from the holding screen never shows the window again.**
+
+**What is sent**
+
+- **The numbers are [YouTube's own](https://support.google.com/youtube/answer/2853702?hl=en):** constant 14 Mbit/s for 1080p or 8 for 720p, a keyframe at least every 2 seconds, AAC
+  with 128 kbit/s and 44.1 kHz stereo.
+- **No B-frames, although YouTube recommends two.** Those pictures need later ones too. Then the holding screen could not be put between any two groups.
+- **Filler for AMD's encoder.** Without it, a picture that stands still was sent with nearly 0 Mbit/s on the owner's PC, and with it 13.7. Microsoft's encoder and openh264 know
+  no filler. Whether YouTube complains then, only a real stream can show.
+
+**The sender is our own code,** about 900 lines with the protocol RTMP, and not the crate `rml_rtmp`. That one had its last release in April 2023, and the stream key would go
+through it. Ours can do only what a sender needs. Our pretended YouTube could have the same mistakes as our sender, so a test also sends to ffmpeg, which others wrote.
+
+- **The key is never given to another program.** ffmpeg could send a stream itself, but then the key would stand in its command line, where every program can read it.
+- **If the connection breaks,** Hobha tries again every 2 seconds for a minute, and then waits for "Try again". Nothing of this touches the file or the conversation.
+- **If the network is too slow,** old parts are left out. Otherwise the stream would get later and later.
+- **While something is in the video, the sign shows only Hobha's own words.** What YouTube answers is shown when the video is covered, because nobody knows what is in it.
+
+**New dependencies**
+
+- `rustls` and `rustls-platform-verifier` for the encrypted connection. Both were in Hobha already, through `reqwest`. The second asks the computer itself which certificates
+  are good.
+- `rcgen`, only for tests: it makes the certificate of the pretended YouTube.
+
+**What nobody has tried yet:** the real YouTube, streaming on a Mac, and the encoders of NVIDIA, Intel and Apple with a constant bitrate.
+
 ## 2027-01-01: Streaming with a stream key: the owner's answers (M8.3, LIV-01 to LIV-08)
 
 **What the owner decided**
