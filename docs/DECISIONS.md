@@ -2,6 +2,21 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-01: Streaming with a stream key: the owner's answers (M8.3, LIV-01 to LIV-08)
+
+**What the owner decided**
+
+- **The delay counts for the recording too,** if it is made together with the stream. So both show the same (LIV-07). The price: a crash can cost about 10 seconds
+  more of the video.
+- **The holding screen takes back everything that was not sent yet.** Every message with a part in that time is hidden in the chat of the video too.
+- **The check screen says what it cannot know.** With only a key, there is no way to ask YouTube for channel, title and privacy. So the user looks in YouTube Studio and
+  says so. Hobha warns that YouTube makes a stream public for adults unless they change it. "Unlisted by default" comes with the sign-in of M8.4.
+- **1080p with 14 Mbit/s, and 720p with 8 as a choice.** These are [YouTube's own numbers](https://support.google.com/youtube/answer/2853702?hl=en). A recording made
+  together with a stream has the same bitrate, because there is one encoder.
+- **After the conversation, the stream shows the holding screen** until the user presses "End stream". One stream belongs to one conversation.
+- **If a recording runs already, it ends, and a new one begins with the stream.** Hobha says so before.
+- **The user pastes the server address too,** because YouTube's help pages do not name it. Hobha takes only addresses of YouTube, and only encrypted ones.
+
 ## 2027-01-01: Before streaming: what the owner decided, and two repairs (M8.3, LIV-06, REC-01, RUN-06)
 
 **What the owner decided about streaming,** before anything of it was built
