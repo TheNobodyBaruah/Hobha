@@ -10,6 +10,9 @@ use super::*;
 use crate::window::Watching;
 use crate::{Frame, Loudness, Mixer, Of, Picture, Scene, Spoken};
 
+#[path = "live_tests.rs"]
+mod live_tests;
+
 const GREEN: [u8; 3] = [0, 200, 0];
 const RED: [u8; 3] = [220, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -107,27 +110,31 @@ impl Speakers for Mixed {
 
 /// How many recordings may still begin at the same time. Each of them needs a part of the computer, and these tests measure
 /// tenths of a second. So a small computer, like those of GitHub, runs fewer: two with four cores, and eight with twelve.
-static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| {
+static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| Mutex::new(places()));
+
+fn places() -> usize {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-    Mutex::new((cores * 2 / 3).clamp(1, 8))
-});
+    (cores * 2 / 3).clamp(1, 8)
+}
+
 static ONE_IS_OVER: Condvar = Condvar::new();
 
-/// One of those places. The next test gets it when this one is dropped.
-struct Place;
+/// Some of those places. The next test gets them when this one is dropped.
+struct Place(usize);
 
 impl Place {
-    fn wait() -> Place {
-        let free = ONE_IS_OVER.wait_while(lock(&FREE), |free| *free == 0);
-        *free.unwrap_or_else(PoisonError::into_inner) -= 1;
-        Place
+    fn wait(wanted: usize) -> Place {
+        let wanted = wanted.min(places());
+        let free = ONE_IS_OVER.wait_while(lock(&FREE), |free| *free < wanted);
+        *free.unwrap_or_else(PoisonError::into_inner) -= wanted;
+        Place(wanted)
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        *lock(&FREE) += 1;
-        ONE_IS_OVER.notify_one();
+        *lock(&FREE) += self.0;
+        ONE_IS_OVER.notify_all();
     }
 }
 
@@ -149,6 +156,10 @@ fn ffmpeg() -> Arc<Ffmpeg> {
 
 impl Trial {
     fn new(window: Arc<Pretended>) -> Trial {
+        Trial::with(window, 1)
+    }
+
+    fn with(window: Arc<Pretended>, places: usize) -> Trial {
         let folder = env::temp_dir().join(format!("hobha-recording-{}", uuid::Uuid::new_v4()));
         let (sounds, free) = (Arc::new(Mixed::default()), Arc::new(AtomicI32::new(100)));
         let pretended = free.clone();
@@ -159,6 +170,7 @@ impl Trial {
             free_space: Arc::new(move |_| {
                 Ok(pretended.load(Ordering::Relaxed) as u64 * 1_000_000_000)
             }),
+            dial: Arc::new(crate::Encrypted), // only streams use it
         };
         Trial {
             folder,
@@ -167,7 +179,7 @@ impl Trial {
             free,
             recorder,
             session: SessionId(uuid::Uuid::new_v4()),
-            _place: Place::wait(),
+            _place: Place::wait(places),
         }
     }
 

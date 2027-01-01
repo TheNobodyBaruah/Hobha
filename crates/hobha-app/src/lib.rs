@@ -11,7 +11,7 @@ use std::time::Duration;
 use hobha_domain::SessionId;
 use hobha_embed::{LocalModel, SEARCH_MODEL};
 use hobha_ingest::{READ_DOCUMENT, Reader};
-use hobha_media::{Ffmpeg, Recorder, Speakers, disk};
+use hobha_media::{Encrypted, Ffmpeg, Recorder, Speakers, disk};
 use hobha_orchestrator::SystemClock;
 use hobha_sandbox::Container;
 use hobha_server::{Options, Problem, SavedModels, Server, StartError};
@@ -341,6 +341,7 @@ impl App {
                 window: recording.window.clone(),
                 speakers: self.setup.speakers.clone(),
                 free_space: disk(),
+                dial: Arc::new(Encrypted),
             }),
             recordings: store.clone(),
             videos: recording.videos.clone(),

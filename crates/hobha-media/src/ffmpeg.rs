@@ -18,6 +18,9 @@ use crate::mixer::RATE;
 /// Pictures in a second (REC-02).
 pub(crate) const FPS: u32 = 30;
 
+/// So many moments of sound has one second of a stream. YouTube wants this one for stereo (LIV-05).
+pub(crate) const STREAM_RATE: i64 = 44_100;
+
 /// How long trying an encoder may take. The one of a graphics card has to wake up first.
 const TRY: Duration = Duration::from_secs(15);
 
@@ -188,18 +191,9 @@ impl Ffmpeg {
         sound: &str,
         file: &Path,
     ) -> Result<(Child, Said), String> {
-        // Without this, ffmpeg studies the pictures and the sound for seconds before it begins.
-        let at_once = ["-probesize", "32", "-analyzeduration", "0"];
         let mut command = self.command();
+        sources(&mut command, sound);
         command
-            .args(at_once)
-            .args(["-f", "rawvideo", "-pixel_format", "bgra"])
-            .args(["-video_size", &format!("{WIDTH}x{HEIGHT}")])
-            .args(["-framerate", &FPS.to_string(), "-i", "pipe:0"])
-            .args(at_once)
-            .args(["-f", "f32le", "-ar", &RATE.to_string()])
-            .args(["-ch_layout", "stereo", "-i", sound])
-            .args(["-map", "0:v", "-map", "1:a"])
             .args(video(encoder))
             .args(["-c:a", "aac", "-b:a", "160k"])
             // Written every second, and not only when much has come together. So a crash costs no more than that.
@@ -208,6 +202,43 @@ impl Ffmpeg {
             .args(["-f", "matroska", "-y"])
             .arg(file)
             .stdin(Stdio::piped());
+        self.start(command)
+    }
+
+    /// Like `record`, but what it makes comes out of its standard output, as an FLV. `small` is 720 lines instead of 1080.
+    pub(crate) fn stream(
+        &self,
+        encoder: Encoder,
+        sound: &str,
+        small: bool,
+    ) -> Result<(Child, Said), String> {
+        let mut command = self.command();
+        sources(&mut command, sound);
+        command
+            .args(steady_video(encoder, small))
+            .args(["-c:a", "aac", "-b:a", "128k"])
+            .args(["-ar", &STREAM_RATE.to_string()])
+            .args(["-f", "flv", "-flvflags", "no_duration_filesize"])
+            .args(["-flush_packets", "1", "pipe:1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        self.start(command)
+    }
+
+    /// Writes an FLV that comes into its standard input into `file`, without encoding it again.
+    pub(crate) fn keep(&self, file: &Path) -> Result<(Child, Said), String> {
+        let mut command = self.command();
+        command
+            .args(["-analyzeduration", "500000", "-f", "flv", "-i", "pipe:0"])
+            .args(["-map", "0:v", "-map", "0:a", "-c", "copy"])
+            .args(["-cluster_time_limit", "1000", "-flush_packets", "1"])
+            .args(["-f", "matroska", "-y"])
+            .arg(file)
+            .stdin(Stdio::piped());
+        self.start(command)
+    }
+
+    fn start(&self, mut command: Command) -> Result<(Child, Said), String> {
         let mut child = command.spawn().map_err(|error| self.missing(&error))?;
         let said = Said::default();
         if let Some(stderr) = child.stderr.take() {
@@ -319,7 +350,63 @@ impl Ffmpeg {
     }
 }
 
-/// How the video is encoded. A stream (M8.3) can use the same.
+/// The pictures come into the standard input, and the sound from `sound`.
+fn sources(command: &mut Command, sound: &str) {
+    // Without this, ffmpeg studies the pictures and the sound for seconds before it begins.
+    let at_once = ["-probesize", "32", "-analyzeduration", "0"];
+    command
+        .args(at_once)
+        .args(["-f", "rawvideo", "-pixel_format", "bgra"])
+        .args(["-video_size", &format!("{WIDTH}x{HEIGHT}")])
+        .args(["-framerate", &FPS.to_string(), "-i", "pipe:0"])
+        .args(at_once)
+        .args(["-f", "f32le", "-ar", &RATE.to_string()])
+        .args(["-ch_layout", "stereo", "-i", sound])
+        .args(["-map", "0:v", "-map", "1:a"]);
+}
+
+/// How the video of a stream is encoded (LIV-05). The numbers are YouTube's own for H.264 with 30 pictures a second:
+/// <https://support.google.com/youtube/answer/2853702?hl=en>. Each picture needs only older ones, although YouTube recommends
+/// two "B-frames": with those, the holding screen could not be put between any two groups of pictures.
+fn steady_video(encoder: Encoder, small: bool) -> Vec<String> {
+    let (size, rate) = if small {
+        ("1280:720:", "8M")
+    } else {
+        ("", "14M")
+    };
+    let pixels = encoder.pixels;
+    let scale = format!("scale={size}out_color_matrix=bt709:out_range=tv,format={pixels}");
+    // Each encoder has its own words for "always the same bitrate". Filler keeps it up while nothing moves.
+    let steady: &[&str] = match encoder.name {
+        "h264_nvenc" => &["-rc", "cbr", "-cbr_padding", "1", "-no-scenecut", "1"],
+        "h264_amf" => &["-rc", "cbr", "-filler_data", "1"],
+        "h264_mf" => &["-rate_control", "cbr"],
+        "h264_videotoolbox" => &["-realtime", "1"],
+        "libopenh264" => &["-rc_mode", "bitrate"],
+        _ => &[], // h264_qsv does it when both rates are the same
+    };
+    let same = ["-b:v", rate, "-maxrate", rate, "-bufsize", rate];
+    let groups = ["-g", "60", "-bf", "0"];
+    [
+        &["-vf", &scale, "-c:v", encoder.name],
+        steady,
+        &same,
+        &groups,
+        &COLOURS,
+    ]
+    .concat()
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+/// Says which colours these are. Without it, red looks dull in some players.
+const COLOURS: [&str; 2] = [
+    "-bsf:v",
+    "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+];
+
+/// How a recording alone is encoded.
 fn video(encoder: Encoder) -> Vec<String> {
     let pixels = encoder.pixels;
     [
@@ -335,9 +422,8 @@ fn video(encoder: Encoder) -> Vec<String> {
         "16M",
         "-g",
         "60",
-        // Says which colours these are. Without it, red looks dull in some players.
-        "-bsf:v",
-        "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+        COLOURS[0],
+        COLOURS[1],
     ]
     .map(String::from)
     .into()

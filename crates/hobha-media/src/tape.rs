@@ -138,13 +138,16 @@ impl Kept {
 pub(crate) struct Gate(ToTape);
 
 impl Gate {
-    /// Nothing more is heard, also of what was said just now and is still on its way into the recording.
-    pub fn close(&self) {
-        if let Some(kept) = self.0.upgrade() {
-            let mut kept = lock(&kept);
-            let at = kept.read;
-            kept.turn(at, false);
-        }
+    /// Nothing more is heard, also of what was said just now and is still on its way into the recording. Says from where on
+    /// it is silent, counted from the beginning of the tape.
+    pub fn close(&self) -> Duration {
+        let Some(kept) = self.0.upgrade() else {
+            return Duration::ZERO;
+        };
+        let mut kept = lock(&kept);
+        let at = kept.read;
+        kept.turn(at, false);
+        Duration::from_secs_f64((at + FADE_FRAMES) as f64 / RATE as f64)
     }
 
     /// What is said from `now` on is heard again.
