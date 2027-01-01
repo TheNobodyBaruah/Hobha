@@ -21,6 +21,7 @@
 
 {#if air.now && air.session !== talk.id}
   <button
+    class="quiet"
     disabled={!possible || other || air.starting}
     title={!possible
       ? NO_RECORDING

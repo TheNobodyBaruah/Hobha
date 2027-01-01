@@ -19,6 +19,7 @@ export class Choices {
     movement: 'system',
     room: 'simple',
     automatic_camera: false,
+    menu_open: true,
     summary_model: null,
     volume: 80,
     muted: false,

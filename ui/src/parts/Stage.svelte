@@ -1,6 +1,6 @@
 <!-- The right side of the main screen: the 3D room, or the flat picture of the same table. -->
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, type Snippet } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import type { Choices } from '../choices.svelte'
   import type { AgentId } from '../generated/AgentId'
@@ -16,8 +16,10 @@
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
     choices: Choices
+    /** At the end of the row below the view. */
+    children?: Snippet
   }
-  let { talk, focus, onfocus, choices }: Props = $props()
+  let { talk, focus, onfocus, choices, children }: Props = $props()
 
   let room = $state<RoomStage>()
   /** The room that is open now is slow (STG-08). */
@@ -105,15 +107,18 @@
         {#if reason}<span>“{reason}”</span>{/if}
       </div>
     {/if}
+  </div>
+  <div class="under row">
     <div class="tools row">
-      <div class="row" role="group" aria-label="How the stage looks">
+      <div class="choice" role="group" aria-label="How the stage looks">
         <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
         <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
       </div>
       {#if look === '3d'}
-        <button onclick={() => room?.reset()}>Reset view</button>
+        <button class="quiet" onclick={() => room?.reset()}>Reset view</button>
         {#if !talk.partner}
           <button
+            class="quiet"
             aria-pressed={follows}
             disabled={calm}
             title={calm
@@ -125,6 +130,7 @@
       {/if}
       <FireButton {talk} />
     </div>
+    {@render children?.()}
   </div>
 </section>
 
@@ -132,12 +138,10 @@
   .stage {
     isolation: isolate; /* its layers stay below the open panel and the thoughts */
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     min-height: 0;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: 0.9rem;
-    background: var(--card);
   }
 
   /* The 3D room and the flat stage fill this. */
@@ -145,29 +149,36 @@
     position: relative;
     min-width: 0;
     overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 14px;
   }
 
+  .under {
+    gap: 0.2rem 0.5rem;
+    padding-top: 0.6rem;
+  }
+
+  /* The form to fire opens above it, over the view. */
   .tools {
-    position: absolute;
-    z-index: 1;
-    left: 0.6rem;
-    bottom: 0.6rem;
+    position: relative;
+    z-index: 2;
+    gap: 0.2rem 0.3rem;
   }
 
-  /* Above the buttons, and over everything else in the view. */
   .caption {
     position: absolute;
     z-index: 1;
     left: 50%;
-    bottom: 3.2rem;
+    bottom: 1rem;
     display: grid;
     box-sizing: border-box;
     width: max-content;
     max-width: min(34rem, 94%);
     padding: 0.5rem 1rem;
-    border: 2px solid var(--ink);
-    border-radius: 0.9rem;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
     background: var(--page);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 28%);
     text-align: center;
     overflow-wrap: anywhere;
     transform: translateX(-50%);
@@ -176,18 +187,11 @@
 
   /* A reason can have 300 characters, and must not hide the one who is hit. */
   .caption.long {
+    bottom: 0.5rem;
     max-width: min(56rem, 100% - 1rem);
     padding: 0.35rem 0.75rem;
     font-size: 0.85rem;
     line-height: 1.3;
-  }
-
-  /* In a narrow window it lies over the buttons for these seconds, and not over the front row. */
-  @media (max-width: 45rem) {
-    .caption.long {
-      z-index: 3;
-      bottom: 0.5rem;
-    }
   }
 
   /* On the table. In a narrow window it can cover the names of others, but not the two in the scene. */
@@ -198,19 +202,6 @@
     transform: translate(-50%, -50%);
   }
 
-  .tools [role='group'] {
-    gap: 0.25rem;
-  }
-
-  button {
-    padding: 0.2rem 0.7rem;
-  }
-
-  [aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--note);
-  }
-
   /* Above the view and not over it, so that they cover neither a bubble nor a head. */
   .says {
     display: grid;
@@ -219,7 +210,7 @@
   }
 
   .note {
-    margin: 0.3rem 0.6rem;
+    margin: 0 0.6rem 0.5rem;
     padding: 0.2rem 0.7rem;
   }
 </style>

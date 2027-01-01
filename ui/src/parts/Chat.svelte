@@ -314,23 +314,22 @@
     position: relative;
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
-    border: 1px solid var(--line);
-    border-radius: 0.9rem;
-    background: var(--card);
   }
 
   .list {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-width: thin;
   }
 
   ol {
     display: grid;
-    gap: 0.75rem;
+    gap: 0.55rem;
     margin: 0;
-    padding: 0.9rem;
+    padding: 0.2rem 0.4rem 0.8rem 0;
     list-style: none;
   }
 
@@ -343,14 +342,24 @@
   .words {
     flex: 1;
     min-width: 0;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid var(--line);
-    border-radius: 0.8rem;
-    background: var(--page);
+    padding: 0.55rem 0.8rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
   }
 
-  .mine .words {
-    background: var(--note);
+  .words strong {
+    color: var(--soft);
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+
+  /* The newest message. */
+  .message:last-child .words {
+    background: var(--lift);
+  }
+
+  .message:last-child .words strong {
+    color: var(--ink);
   }
 
   .chosen .words {
@@ -364,7 +373,7 @@
   }
 
   .unsaved .words {
-    border-style: dashed;
+    border: 1px dashed var(--edge);
   }
 
   .words p {
@@ -406,6 +415,7 @@
     position: absolute;
     right: 1rem;
     bottom: 9.5rem;
+    background: var(--page);
   }
 
   .below,
@@ -415,12 +425,20 @@
   }
 
   .below {
-    padding: 0.75rem;
+    padding: 0.8rem 0 0 0.8rem;
     border-top: 1px solid var(--line);
   }
 
   textarea {
     min-height: 3.6rem;
+  }
+
+  /* The messages need the space more. */
+  @media (max-height: 600px) {
+    textarea {
+      height: 2.6rem;
+      min-height: 2.6rem;
+    }
   }
 
   select {

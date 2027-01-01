@@ -2,6 +2,48 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-01: The new look: quiet, dark or light, with a menu that closes (M8.7, UI-08, UI-09)
+
+**What the owner decided,** after looking at pictures of six drafts
+
+- **The last draft, "5b".** Much room, thin lines, few boxes, and the pattern in dark red at the side. This changes the plan below: the pattern is now **subtle**,
+  not prominent.
+- **The menu at the side can be closed** with a button of three lines.
+- **The pattern and the round sign may be used.** They are a traditional print from Assam in India.
+
+**How it is built**
+
+- **The basic style is in `ui/src/app.css`:** the colours as variables, and four kinds of buttons. `quiet` is only words until the mouse or the keyboard is there, a usual one has a
+  thin frame, `main` is solid in the colour of the text, and `stop` is solid red. So Stop is the only solid red button.
+- **Dark or light follows the computer,** as before. There is no new font.
+- **The round sign is drawn new** as a small SVG, in the colours of the app. The pattern is cut out of the owner's picture: half of a repeat and its mirror picture, so that the
+  seams fit. It is only a mask, and the style gives it the colour for the dark and the light look.
+- **Both are backgrounds from files of their own,** so the strict rules for the window stay as they are (SEC-07). For a screen reader the name is one word, "Hobha", and it is there only once.
+- **Whether the menu is open is saved** with the other choices (`menu_open`). In a small window it is not, because there it is open only for a moment.
+- **Nothing moves slowly when the menu closes.** Each step would give the 3D room a new size.
+- **A click beside the open menu in a small window still does what it was for.** So Stop and "Cut to holding screen" need one click and not two.
+- **Buttons moved to what they belong to.** "Agent thoughts" and "Open folder" are above the chat. The buttons of the room are below it and no longer cover it, and so is the sound.
+  In a narrow window, thoughts, folder and sound stay, whichever half it shows. No button has new words.
+- **The topic and Stop of a running conversation** are in a row above the other screens, also with the menu closed.
+
+The cards inside the other screens, and the holding screen, come next.
+
+## 2026-12-31: A new look for the app, before streaming (planned for M8.7)
+
+**What the owner decided**
+
+- **The app gets a new look, in a milestone of its own before M8.3.** Viewers of a stream will see this window, and M8.3 adds new buttons and a screen of
+  its own. With the look first, these are built only once.
+- **Drafts first.** The owner chooses from pictures of the conversation screen before any code of the app changes. Then come the conversation screen and the
+  basic style, and then the other screens.
+- **The colours are red, black and white,** taken from a picture of the owner.
+- **The pattern of the owner is prominent,** and not only a small decoration. It is a woven one, red on white, with borders of lines and small triangles.
+- **The website e2b.dev can be an inspiration** for the screens.
+- **The "o" in "Hobha" becomes a round sign,** after a picture of the owner, but in the same colours as the rest.
+
+Everything else is still open, and the owner is asked before it is built. From STG-15 follows that nothing of that website is copied: no logo, text, picture
+or font.
+
 ## 2026-12-31: A summary is written while others still speak (M8.6, CTX-03, VOI-04)
 
 **What the owner decided**

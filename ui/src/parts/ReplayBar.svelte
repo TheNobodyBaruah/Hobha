@@ -24,7 +24,7 @@
     oninput={(event) => replay.go(event.currentTarget.valueAsNumber)}
   />
   <span class="place">{place}</span>
-  <div class="row speeds" role="group" aria-label="Speed">
+  <div class="choice" role="group" aria-label="Speed">
     {#each SPEEDS as speed (speed)}
       <button aria-pressed={replay.speed === speed} onclick={() => (replay.speed = speed)}>{speed}×</button>
     {/each}
@@ -40,19 +40,9 @@
   input {
     flex: 1 1 10rem;
     min-width: 6rem;
-    accent-color: var(--accent);
   }
 
   .place {
     font-variant-numeric: tabular-nums;
-  }
-
-  .speeds {
-    gap: 0.25rem;
-  }
-
-  [aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--note);
   }
 </style>

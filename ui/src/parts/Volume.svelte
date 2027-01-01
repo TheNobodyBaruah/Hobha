@@ -11,7 +11,7 @@
 </script>
 
 <span class="volume" role="group" aria-label="Sound">
-  <button onclick={() => choices.choose({ muted: !muted })}>{muted ? 'Unmute' : 'Mute'}</button>
+  <button class="quiet" onclick={() => choices.choose({ muted: !muted })}>{muted ? 'Unmute' : 'Mute'}</button>
   <input
     type="range"
     min="0"
@@ -20,6 +20,7 @@
     aria-label="Volume"
     aria-valuetext={muted ? `${volume} percent, muted` : `${volume} percent`}
     class={{ muted }}
+    style:--loud="{volume}%"
     value={volume}
     oninput={change}
   />
@@ -34,13 +35,31 @@
 
   /* So that nothing beside it moves when the word changes. */
   button {
-    min-width: 5.5rem;
+    min-width: 4.6rem;
   }
 
-  .volume input {
-    width: 6rem;
-    padding: 0;
-    accent-color: var(--accent);
+  /* A thin line. The place to catch it with the mouse is higher than what is seen. */
+  input {
+    width: 5.5rem;
+    height: 1.5rem;
+    margin: 0;
+    background: none;
+    appearance: none;
+  }
+
+  input::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, var(--ink) var(--loud), var(--edge) var(--loud));
+  }
+
+  input::-webkit-slider-thumb {
+    width: 12px;
+    height: 12px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--ink);
+    appearance: none;
   }
 
   .volume .muted {

@@ -386,6 +386,12 @@ fn stg_07_stg_08_stg_09_stg_10_ui_07_older_settings_get_the_usual_stage() {
 }
 
 #[test]
+fn ui_08_older_settings_get_an_open_menu() {
+    let old: AppSettings = serde_json::from_value(serde_json::json!({ "muted": true })).unwrap();
+    assert!(old.menu_open && AppSettings::default().menu_open);
+}
+
+#[test]
 fn voi_06_voi_13_older_settings_get_sound() {
     let old: AppSettings = serde_json::from_value(serde_json::json!({ "muted": false })).unwrap();
     assert_eq!(
@@ -405,6 +411,7 @@ async fn the_users_choices_are_kept(store: Store) {
             movement: Movement::Less,
             room: RoomTheme::Horror,
             automatic_camera: true,
+            menu_open: false,
             summary_model: Some(ModelChoice {
                 provider: uuid::Uuid::from_u128(5),
                 model: "small".into(),

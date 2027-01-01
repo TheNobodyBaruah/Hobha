@@ -1,31 +1,47 @@
+/* Red, black and white (UI-09). Stop is the only solid red button. */
 :root {
   color-scheme: light dark;
-  --page: #faf6f0;
+  --page: #fcfbfc;
   --card: #ffffff;
-  --ink: #2b2420;
-  --soft: #6a5f57;
-  --line: #ded3c6;
-  --accent: #a8361f;
-  --on-accent: #ffffff;
-  --note: #f6e7d3;
-  --problem: #9b1c1c;
-  font-family: system-ui, sans-serif;
+  --side: #f6f4f5;
+  /* Something that stands out a little: a chosen entry, a field, the newest message. */
+  --lift: #f3f1f3;
+  --ink: #17151a;
+  --soft: #66636c;
+  /* A line that only divides, and the edge of something to click or to fill in. */
+  --line: rgb(20 18 23 / 10%);
+  --edge: rgb(20 18 23 / 24%);
+  --accent: #b80d2a;
+  --red: #c8102e;
+  --on-red: #ffffff;
+  --note: #f8eef0;
+  --problem: #b80d2a;
+  /* Names over the 3D room, which can have any colour. */
+  --label: rgb(255 255 255 / 93%);
+  --cloth: rgb(200 16 46 / 20%);
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   line-height: 1.5;
   color: var(--ink);
   background: var(--page);
+  accent-color: var(--ink);
+  scrollbar-color: var(--edge) transparent;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #1d1a18;
-    --card: #292422;
-    --ink: #f3ece4;
-    --soft: #bcb0a4;
-    --line: #4a423c;
-    --accent: #ff9c82;
-    --on-accent: #2c1009;
-    --note: #3d3024;
-    --problem: #ffa9a0;
+    --page: #0c0b0e;
+    --card: #121115;
+    --side: #09080a;
+    --lift: #1a191e;
+    --ink: #f1f0f2;
+    --soft: #9d9ba4;
+    --line: rgb(255 255 255 / 8.5%);
+    --edge: rgb(255 255 255 / 20%);
+    --accent: #f0506a;
+    --note: #221a1d;
+    --problem: #ff7085;
+    --label: rgb(14 13 16 / 86%);
+    --cloth: rgb(200 16 46 / 34%);
   }
 }
 
@@ -33,10 +49,9 @@ body {
   margin: 0;
 }
 
-/* The screens scroll below the header, and the conversation fills the rest of the window. */
+/* The screens scroll, and the conversation fills the window. */
 #app {
   display: flex;
-  flex-direction: column;
   height: 100vh;
 }
 
@@ -60,14 +75,14 @@ textarea {
   color: inherit;
 }
 
-input:not([type='radio'], [type='checkbox']),
+input:not([type='radio'], [type='checkbox'], [type='range']),
 select,
 textarea {
   width: 100%;
   padding: 0.45rem 0.6rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 0.5rem;
-  background: var(--page);
+  background: var(--lift);
 }
 
 input[type='number'] {
@@ -84,10 +99,11 @@ textarea {
 }
 
 button {
-  padding: 0.45rem 1rem;
-  border: 1px solid var(--line);
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--edge);
   border-radius: 0.5rem;
-  background: var(--card);
+  background: transparent;
+  font-size: 0.92rem;
   cursor: pointer;
 }
 
@@ -96,10 +112,63 @@ button:disabled {
   cursor: default;
 }
 
-button.main {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+button:hover:not(:disabled) {
+  background: var(--lift);
+}
+
+/* Only words, until the mouse or the keyboard is there. */
+button.quiet {
+  padding: 0.3rem 0.6rem;
+  border-color: transparent;
+  color: var(--soft);
+}
+
+button.quiet:hover:not(:disabled),
+button.quiet[aria-expanded='true'],
+button.quiet[aria-pressed='true'] {
+  background: var(--lift);
+  color: var(--ink);
+}
+
+button.main,
+button.main:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+}
+
+/* Stop, and nothing else. */
+button.stop,
+button.stop:hover:not(:disabled) {
+  border-color: var(--red);
+  background: var(--red);
+  color: var(--on-red);
+  font-weight: 600;
+}
+
+button:is(.main, .stop):hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+/* A few buttons of which one is chosen. */
+.choice {
+  display: flex;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: var(--lift);
+}
+
+.choice button {
+  padding: 0.2rem 0.7rem;
+  border-color: transparent;
+  border-radius: 0.4rem;
+  color: var(--soft);
+}
+
+.choice button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--page);
   font-weight: 600;
 }
 
@@ -115,7 +184,7 @@ legend {
 }
 
 :focus-visible {
-  outline: 3px solid Highlight;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 

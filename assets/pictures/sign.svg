@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">
+  <!-- The "o" in the name of Hobha: a round sign with a star of eight points, after a traditional print from Assam. -->
+  <defs><linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b80f2e"/><stop offset=".5" stop-color="#e92c4b"/><stop offset="1" stop-color="#b80f2e"/></linearGradient></defs>
+  <circle r="92.4" fill="#f4f3f4" stroke="url(#ring)" stroke-width="15.2"/>
+  <path fill="#121117" d="M0 0L0.0 -45.1L30.4 -73.4L31.9 -31.9ZM0 0L45.1 0.0L73.4 30.4L31.9 31.9ZM0 0L0.0 45.1L-30.4 73.4L-31.9 31.9ZM0 0L-45.1 0.0L-73.4 -30.4L-31.9 -31.9Z"/>
+  <path fill="#a80f2a" d="M0 0L31.9 -31.9L73.4 -30.4L45.1 0.0ZM0 0L31.9 31.9L30.4 73.4L0.0 45.1ZM0 0L-31.9 31.9L-73.4 30.4L-45.1 0.0ZM0 0L-31.9 -31.9L-30.4 -73.4L-0.0 -45.1Z"/>
+  <circle r="44" fill="#1b1b22"/>
+  <path fill="#121117" stroke="#f4f3f4" stroke-width="3.2" d="M0 0L-13.3 -13.3L0.0 -38.7L13.3 -13.3ZM0 0L-13.3 13.3L0.0 38.7L13.3 13.3Z"/>
+  <path fill="#d8143a" stroke="#f4f3f4" stroke-width="3.2" d="M0 0L-13.3 13.3L-38.7 0.0L-13.3 -13.3ZM0 0L13.3 -13.3L38.7 0.0L13.3 13.3Z"/>
+  <circle r="11" fill="#e0173d"/>
+  <g fill="#f4f3f4"><circle cx="20.3" cy="-49.0" r="4.3"/><circle cx="49.0" cy="-20.3" r="4.3"/><circle cx="49.0" cy="20.3" r="4.3"/><circle cx="20.3" cy="49.0" r="4.3"/><circle cx="-20.3" cy="49.0" r="4.3"/><circle cx="-49.0" cy="20.3" r="4.3"/><circle cx="-49.0" cy="-20.3" r="4.3"/><circle cx="-20.3" cy="-49.0" r="4.3"/><circle cx="0" cy="-18.5" r="4.3"/><circle cx="0" cy="18.5" r="4.3"/><circle cx="-18.5" cy="0" r="4.3"/><circle cx="18.5" cy="0" r="4.3"/></g>
+</svg>
