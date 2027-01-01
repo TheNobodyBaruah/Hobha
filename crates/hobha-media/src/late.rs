@@ -456,6 +456,25 @@ mod tests {
     }
 
     /// Nobody can take something back that was sent, so a cut also counts while the stream ends.
+    /// The encoder mixes each piece of sound with the one before it, and gives some of them away after a later picture.
+    #[test]
+    fn liv_07_a_sound_from_before_the_cut_is_not_sent_if_it_arrives_late() {
+        let mut trial = Trial::new(1000, 0);
+        trial.runs(90);
+        trial.late.cut(3900);
+        for (kind, at, what) in [
+            (Kind::Sound, 3910, "before its picture"),
+            (Kind::Picture { fresh: true }, 4000, "after"),
+            (Kind::Sound, 3880, "secret"),
+            (Kind::Sound, 4010, "after"),
+        ] {
+            let body = body(what);
+            trial.late.push(Tag { kind, at, body });
+        }
+        trial.sent.extend(trial.late.take(5000));
+        assert!(trial.has("after") && !trial.has("secret"));
+    }
+
     #[test]
     fn liv_07_a_cut_works_while_a_stream_ends() {
         let mut trial = Trial::new(DELAY, 0);

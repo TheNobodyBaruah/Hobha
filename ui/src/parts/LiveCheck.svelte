@@ -84,7 +84,7 @@
         watch as soon as you press “Go live” here.
       </p>
       <p class="soft">
-        Look at two more settings there.
+        Look at “Audience” and “Altered content” there too.
         <More about="the settings of YouTube">
           Audience: Hobha's cute creatures can make a stream look as if it were for children. If yours is not, choose “not
           made for kids”. YouTube does not allow violent or adult themes in cartoons for young children. Altered content:

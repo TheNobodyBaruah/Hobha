@@ -293,6 +293,7 @@ impl Shared {
         // The next picture may have been chosen already. The one after it asks again, and has to wait for this lock.
         let picture = time_of(self.pictures.load(Ordering::Relaxed) + 1);
         let sound = self.gate.get().map(Gate::close).unwrap_or_default();
+        // Each of them can be ahead of the other.
         picture.max(time_of(self.lead.into()) + sound)
     }
 

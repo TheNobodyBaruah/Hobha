@@ -200,9 +200,12 @@ fn liv_07_the_holding_screen_takes_back_what_was_just_seen_and_heard() {
         let ago = stream.hold();
         let most = if delayed { DELAY as u64 } else { 1000 };
         assert!((ms(most - 100)..ms(most + 100)).contains(&ago), "{ago:?}");
-        thread::sleep(ms(300));
+        // Somebody goes on speaking, and the user hears it. By now, what is sent comes from the encoder again.
+        thread::sleep(ms(2300));
+        live.trial.sounds.beep(live.trial.session);
+        thread::sleep(ms(400));
         live.trial.window.turns(GREEN);
-        thread::sleep(ms(700));
+        thread::sleep(ms(300));
         stream.cover();
         stream.uncover();
         stream.come_back();
@@ -220,6 +223,36 @@ fn liv_07_the_holding_screen_takes_back_what_was_just_seen_and_heard() {
             assert!(seen[2].1 > 0.9 && seen[3].1 > 0.9, "{seen:?}");
         }
     }
+}
+
+/// What was due already, but still waits for the network, was not seen by anybody either.
+#[test]
+#[ignore = "needs HOBHA_FFMPEG_DIR"]
+fn liv_07_the_holding_screen_takes_back_what_the_network_has_not_sent() {
+    let live = Live::new();
+    let stream = live.start(false);
+    thread::sleep(ms(1500));
+    live.youtube.gone.store(true, Ordering::Relaxed);
+    thread::sleep(ms(500));
+    live.trial.window.turns(RED);
+    thread::sleep(ms(300));
+    live.trial.window.turns(GREEN);
+    // It leaves the queue of the delay, and there is no connection.
+    thread::sleep(ms(1700));
+    let ago = stream.hold();
+    assert!(ago > ms(1900), "{ago:?}");
+    live.youtube.gone.store(false, Ordering::Relaxed);
+    thread::sleep(ms(1500));
+    stream.end();
+    waits_for_the_end(&stream);
+    let connections = live.youtube.all().len();
+    assert!(connections > 1);
+    let seen = parts(
+        &live
+            .trial
+            .colours(&live.arrived(connections - 1), Some(RED)),
+    );
+    assert_eq!(names(&seen), ["holding"], "{seen:?}");
 }
 
 /// The last words of a conversation belong to the stream (Q5).
@@ -325,7 +358,8 @@ fn liv_03_when_hobha_closes_the_stream_ends_at_once_and_shows_nothing_more() {
     let begun = Instant::now();
     stream.end_at_once();
     waits_for_the_end(&stream);
-    assert!(begun.elapsed() < ms(1500), "{:?}", begun.elapsed());
+    // Without waiting for the encoder, or for the longer holding screen of a usual end.
+    assert!(begun.elapsed() < ms(950), "{:?}", begun.elapsed());
     let seen = parts(&live.trial.colours(&live.arrived(0), Some(RED)));
     assert_eq!(seen.last().unwrap().0, "holding", "{seen:?}");
     assert_eq!(

@@ -4037,6 +4037,9 @@ const tick = (label: string) => {
 const named = (name: string) =>
   [...document.querySelectorAll('button')].filter((one) => one.textContent!.trim() === name)
 
+/** The page asks the app once a second, so this can take longer than `see` waits. */
+const hears = (words: string) => vi.waitFor(() => expect(shown()).toContain(words), 5000)
+
 /** The user has gone through the check screen, and the viewers can see the conversation. */
 async function streaming(more: object = {}) {
   const film = studio()
@@ -4127,7 +4130,7 @@ test('liv-08 the sign shows the state of the stream, and a lost one can be tried
   expect(named('Go live…')).toEqual([])
   expect(shown()).not.toContain('tokens')
   film.runs({ id: 'l1', records: false, live: { ...good, link: 'lost', why: 'Nobody has the key.' } })
-  await see('YouTube cannot be reached. The conversation goes on')
+  await hears('YouTube cannot be reached. The conversation goes on')
   // These are the words of YouTube. The viewers do not see them, but the user finds them.
   expect(shown()).not.toContain('Nobody has the key.')
   press('Settings')
@@ -4164,7 +4167,7 @@ test('liv-03 ending a stream asks once, and the last seconds are still sent', as
 test('liv-03 after the conversation the sign says that the viewers see the holding screen', async () => {
   const { film } = await streaming()
   film.runs({ id: 'l1', records: false, live: { ...good, rests: true } })
-  await see('Your viewers see the holding screen until you end the stream')
+  await hears('Your viewers see the holding screen until you end the stream')
   expect(streamSign()).toContain('End stream')
   expect(named('Record')).toEqual([])
 })
@@ -4172,7 +4175,7 @@ test('liv-03 after the conversation the sign says that the viewers see the holdi
 test('liv-08 a stream that broke off says so until the user has read it', async () => {
   const { film } = await streaming()
   film.view = { ...film.view, running: null, stream_broke: 'The stream has ended.' }
-  await see('The stream has ended.')
+  await hears('The stream has ended.')
   press('Close')
   expect(shown()).not.toContain('The stream has ended.')
 })
