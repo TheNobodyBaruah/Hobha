@@ -253,6 +253,8 @@ pub(crate) fn send(line: &Line, dial: &dyn Dial, address: &StreamAddress, key: &
             // Later it can mean that YouTube has not noticed yet that the old connection is gone.
             End::Refused(why) => (why, !worked),
         };
+        // The key is not in it, see `Client::why`.
+        eprintln!("The connection of the stream broke off: {why}");
         if line.is_over() {
             return;
         }

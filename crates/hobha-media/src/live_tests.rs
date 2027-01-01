@@ -266,8 +266,10 @@ fn liv_07_after_the_conversation_the_holding_screen_takes_nothing_back() {
     live.trial.window.turns(WHITE);
     live.trial.sounds.beep(live.trial.session);
     thread::sleep(ms(500));
+    let rests = Instant::now();
     stream.rest();
     live.trial.window.turns(RED);
+    let between = rests.elapsed().as_secs_f64();
     let recorded = first.stop();
     assert!(!stream.is_over(), "the stream goes on without its file");
     thread::sleep(ms(500));
@@ -286,14 +288,15 @@ fn liv_07_after_the_conversation_the_holding_screen_takes_nothing_back() {
     assert!(seen[2].1 > 0.35 && seen[3].1 > 5.0, "{seen:?}");
     assert!(is_loud(&live.sound(&live.arrived(0))));
     let kept = parts(&live.trial.colours(&recorded.file, Some(RED)));
-    // It ends at the click, which can be one picture later.
+    // It ends at the click, which a slow computer can make a little later.
     assert!(
         names(&kept).starts_with(&["holding", "green", "white"]),
         "{kept:?}"
     );
     assert!(
-        kept.get(3).is_none_or(|(_, length)| *length < 0.1),
-        "{kept:?}"
+        kept.get(3)
+            .is_none_or(|(_, length)| *length < 0.25 + between),
+        "{kept:?}, {between} s between"
     );
     assert_eq!(
         live.trial.files(),

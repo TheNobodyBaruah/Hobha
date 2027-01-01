@@ -632,7 +632,8 @@ mod tests {
             let pictures = vec![vec![Ok(picture(50))], vec![Ok(picture(60))]];
             let times = run_listed(false, &seen, pictures, strip, grows, ms(1300));
             assert_eq!((times.len(), now(&seen)), (2, Some(60)));
-            assert!(times[1] >= ms(900), "rests: {rests}, filmed at {times:?}");
+            // It has to rest for 120 ms. If the computer stands still meanwhile, only 50 of them count here, see `Time`.
+            assert!(times[1] >= ms(850), "rests: {rests}, filmed at {times:?}");
         }
     }
 
