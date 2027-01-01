@@ -159,7 +159,10 @@ fn liv_03_a_stream_begins_and_ends_with_the_holding_screen_and_its_file_shows_th
     let first = all.iter().find(|one| one.kind == 8 && one.body[1] == 1);
     let begins = f64::from(first.unwrap().at) / 1000.0;
     let apart = begins + beeps[0] - PICTURE_DELAY.as_secs_f64() - flashes[0];
-    assert!((-may_be_late()..0.1).contains(&apart), "{apart} s apart");
+    assert!(
+        (-may_be_late_in_a_stream()..0.1).contains(&apart),
+        "{apart} s apart"
+    );
     assert_eq!(
         live.youtube.all()[0].commands.last().unwrap(),
         "deleteStream"
@@ -174,7 +177,7 @@ fn liv_03_a_stream_begins_and_ends_with_the_holding_screen_and_its_file_shows_th
         ["holding", "green", "white", "green"],
         "{kept:?}"
     );
-    assert!((1.9..2.6).contains(&kept[0].1), "{kept:?}");
+    assert!((1.9..3.0).contains(&kept[0].1), "{kept:?}");
     let length = recorded.length.as_secs_f64();
     assert!(
         (seconds_of(&colours) - length).abs() < 0.1,

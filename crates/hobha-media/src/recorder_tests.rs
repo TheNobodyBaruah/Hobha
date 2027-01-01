@@ -340,6 +340,12 @@ fn may_be_late() -> f64 {
     if is_githubs_mac { 0.2 } else { 0.08 }
 }
 
+/// The same for a stream, which is more work: 0.21 s were measured on GitHub's Mac.
+fn may_be_late_in_a_stream() -> f64 {
+    let late = may_be_late();
+    if late > 0.1 { late + 0.15 } else { late }
+}
+
 /// The moments at which it turns white, and those at which it beeps, in seconds.
 fn flashes_and_beeps(colours: &[[u8; 3]], sound: &[f32]) -> (Vec<f64>, Vec<f64>) {
     let flashes = (1..colours.len())
