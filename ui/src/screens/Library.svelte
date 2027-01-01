@@ -210,10 +210,6 @@
 </div>
 
 <style>
-  h1 {
-    font-size: 1.5rem;
-  }
-
   .query {
     flex: 1 1 16rem;
     width: auto;
@@ -254,6 +250,18 @@
 
   .topic:hover {
     text-decoration: underline;
+  }
+
+  /* It opens the conversation. A screen reader says so already, because it is a button. */
+  .topic::after {
+    color: var(--accent);
+    font-weight: 400;
+    content: ' →';
+    content: ' →' / '';
+  }
+
+  .card:has(> .row > .topic:hover) {
+    border-color: var(--edge);
   }
 
   .faces {

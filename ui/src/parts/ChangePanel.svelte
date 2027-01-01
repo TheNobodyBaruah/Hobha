@@ -201,26 +201,28 @@
       <label><input type="checkbox" bind:checked={thinkingOff} /> {talk.partner ? 'Off, from the next answer on' : 'Off for all agents, from their next turn on'}</label>
       {#each notes as { id, name, note } (id)}<p class="soft">{name}: {note}</p>{/each}
     </fieldset>
-    <fieldset>
-      <legend>Voices</legend>
-      <label>
-        <input type="checkbox" bind:checked={voicesOn} />
-        {talk.partner ? `${talk.partner.name} speaks aloud` : 'Agents speak aloud'}, from the next turn on
-      </label>
-      {#if voicesOn && voices && !voices.are_here && speakers.some(({ voice }) => !isFromGoogle(voice))}
-        <p class="note" role="status">The voices are not on this computer yet. Download them in Settings.</p>
-      {/if}
-      {#if voicesOn && voices}<GoogleVoices agents={speakers} {voices} />{/if}
-      {#if voicesOn && talk.partner}
-        <p class="soft">While a conversation speaks aloud, answers here are only written.</p>
-      {:else if voicesOn}
-        {#each talk.session?.agents ?? [] as { id, name } (id)}
-          <label class="one"><input type="checkbox" bind:group={aloud} value={id} /> {name}</label>
-        {/each}
-      {/if}
-      {#if voicesOn}<VoiceSpeed {choices} />{/if}
-    </fieldset>
   </div>
+  <fieldset>
+    <legend>Voices</legend>
+    <label>
+      <input type="checkbox" bind:checked={voicesOn} />
+      {talk.partner ? `${talk.partner.name} speaks aloud` : 'Agents speak aloud'}, from the next turn on
+    </label>
+    {#if voicesOn && voices && !voices.are_here && speakers.some(({ voice }) => !isFromGoogle(voice))}
+      <p class="note" role="status">The voices are not on this computer yet. Download them in Settings.</p>
+    {/if}
+    {#if voicesOn && voices}<GoogleVoices agents={speakers} {voices} />{/if}
+    {#if voicesOn && talk.partner}
+      <p class="soft">While a conversation speaks aloud, answers here are only written.</p>
+    {:else if voicesOn}
+      <div class="who">
+        {#each talk.session?.agents ?? [] as { id, name } (id)}
+          <label><input type="checkbox" bind:group={aloud} value={id} /> {name}</label>
+        {/each}
+      </div>
+    {/if}
+    {#if voicesOn}<VoiceSpeed {choices} />{/if}
+  </fieldset>
   {#if recorded}
     <p>So far: {talk.tokens.toLocaleString()} tokens, {talk.spent}.</p>
     {#if talk.problem}<p class="problem">{talk.problem}</p>{/if}
@@ -239,10 +241,11 @@
       />
     </fieldset>
   {/if}
-  {#if wrong}<p class="problem" role="alert">{wrong}</p>{/if}
-  <div class="row">
+  <!-- Always in sight, and so is what went wrong. -->
+  <div class="foot row">
     <button class="main" disabled={busy}>Save changes</button>
     <button type="button" onclick={onclose}>Cancel</button>
+    {#if wrong}<span class="problem" role="alert">{wrong}</span>{/if}
   </div>
 </form>
 
@@ -251,13 +254,43 @@
     position: absolute;
     z-index: 1;
     inset: 0 1.5rem auto;
+    gap: 1.3rem;
     max-height: 70vh;
+    padding-bottom: 0;
     overflow: auto;
+    scroll-padding-bottom: 4.5rem; /* the buttons lie over what is below them */
     box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 30%);
   }
 
-  .one {
-    margin-left: 1.5rem;
+  /* A line between the parts. */
+  form > :global(fieldset) {
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--line);
+  }
+
+  /* Below the line. A legend would stand on it. */
+  form > :global(fieldset > legend) {
+    float: left;
+    width: 100%;
+  }
+
+  form > :global(fieldset > legend + *) {
+    clear: both;
+  }
+
+  .who {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.4rem;
+  }
+
+  .foot {
+    position: sticky;
+    bottom: 0;
+    margin: 0 -1.25rem;
+    padding: 0.8rem 1.25rem;
+    border-top: 1px solid var(--line);
+    background: var(--card);
   }
 
   fieldset {

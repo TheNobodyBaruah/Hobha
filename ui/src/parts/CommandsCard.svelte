@@ -1,5 +1,6 @@
 <!-- Can agents run commands, and what is missing if not? (TOOL-06) -->
 <script lang="ts">
+  import More from './More.svelte'
   import { onMount } from 'svelte'
   import { explain, type Api } from '../api'
   import type { SandboxState } from '../generated/SandboxState'
@@ -53,11 +54,13 @@
   })
 </script>
 
-<section class="card">
+<section class="part" id="commands">
   <h2>Commands</h2>
   <p class="soft">
-    Agents can run commands and small Python scripts, if you allow it. They run in a container, a closed box without
-    internet and without your files, and never directly on this computer.
+    Agents can run commands and small Python scripts, if you allow it.
+    <More about="commands">
+      They run in a container, a closed box without internet and without your files, and never directly on this computer.
+    </More>
   </p>
   <p role="status">
     {#if now?.is_loading}

@@ -18,17 +18,27 @@
 </script>
 
 {#if asking}
-  <span class="row" role="group" aria-label="Delete {what}?">
+  <span class="row question" role="group" aria-label="Delete {what}?">
     <span>Delete {what}? {warning}</span>
     {#if also}<label><input type="checkbox" bind:checked={ticked} /> {also}</label>{/if}
-    <button
-      onclick={() => {
-        asking = false
-        onconfirm(ticked)
-      }}>Yes, delete</button
-    >
-    <button onclick={() => (asking = false)}>No</button>
+    <span class="row">
+      <button
+        type="button"
+        onclick={() => {
+          asking = false
+          onconfirm(ticked)
+        }}>Yes, delete</button
+      >
+      <button type="button" onclick={() => (asking = false)}>No</button>
+    </span>
   </span>
 {:else}
-  <button onclick={ask} aria-label="Delete {what}">Delete</button>
+  <button type="button" class="quiet" onclick={ask} aria-label="Delete {what}">Delete</button>
 {/if}
+
+<style>
+  /* Also where the words around it are soft: it says what gets lost. */
+  .question {
+    color: var(--ink);
+  }
+</style>

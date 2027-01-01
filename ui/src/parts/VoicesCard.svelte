@@ -1,5 +1,6 @@
 <!-- The voices of the agents, and their download (VOI-02). -->
 <script lang="ts">
+  import More from './More.svelte'
   import { onMount } from 'svelte'
   import { explain, type Api } from '../api'
   import type { VoicesView } from '../generated/VoicesView'
@@ -44,16 +45,19 @@
   })
 </script>
 
-<section class="card">
+<section class="part" id="voices">
   <h2>Voices</h2>
   <p class="soft">
-    Ten English voices for your agents. They speak on this computer, also without internet, and nothing that they say is
-    sent anywhere. You choose and hear them where you set up an agent, and turn them on for each conversation.
+    Ten English voices for your agents. They speak on this computer, and nothing that they say is sent anywhere.
+    <More about="the voices on this computer">
+      They also work without internet. You choose and hear them where you set up an agent, and turn them on for each
+      conversation.
+    </More>
   </p>
   <p class="soft">
-    An agent can also have one of 30 voices from Google. They need no download, but the key of Google Gemini from above,
-    and what such an agent says is sent to Google.
+    An agent can also have one of 30 voices from Google. What such an agent says is sent to Google.
     {#if now}{now.has_google_key ? 'You have saved a key for them.' : 'There is no key for them yet.'}{/if}
+    <More about="the voices from Google">They need no download, but the key of Google Gemini, under “Providers and keys”.</More>
   </p>
   {#if now?.so_far != null}
     <label class="field">

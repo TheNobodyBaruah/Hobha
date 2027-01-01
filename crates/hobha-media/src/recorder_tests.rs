@@ -212,7 +212,7 @@ impl Trial {
             .enumerate()
             .map(|(number, picture)| {
                 for pixel in picture {
-                    let bad = never.is_some_and(|never| near(*pixel, never));
+                    let bad = never.is_some_and(|never| within(30, *pixel, never));
                     assert!(!bad, "{pixel:?} in picture {number}");
                 }
                 picture[H / 2 * W + W / 2]
@@ -236,8 +236,23 @@ impl Drop for Trial {
     }
 }
 
+/// The same colour, apart from what a video loses. The cover and the holding screen are both dark, with only 24 between them,
+/// so none may count as the other.
 fn near(one: [u8; 3], other: [u8; 3]) -> bool {
-    one.iter().zip(other).all(|(a, b)| a.abs_diff(b) < 30)
+    within(12, one, other)
+}
+
+fn within(most: u8, one: [u8; 3], other: [u8; 3]) -> bool {
+    one.iter().zip(other).all(|(a, b)| a.abs_diff(b) < most)
+}
+
+#[test]
+fn liv_07_the_tests_can_tell_the_holding_screen_from_the_cover() {
+    let can_be_both = held()
+        .iter()
+        .zip(COVERED)
+        .all(|(a, b)| a.abs_diff(b) < 2 * 12 - 1);
+    assert!(!can_be_both, "{:?} and {COVERED:?}", held());
 }
 
 fn seconds_of(colours: &[[u8; 3]]) -> f64 {

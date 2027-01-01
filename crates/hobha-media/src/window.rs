@@ -401,6 +401,33 @@ mod tests {
         }
     }
 
+    /// The time in these tests. If the computer stands still, only `MOST` of that counts. GitHub's Mac once did so for a
+    /// while, and a test was over before it could finish.
+    struct Time {
+        last: Cell<Instant>,
+        counted: Cell<Duration>,
+    }
+
+    impl Time {
+        /// Shorter than anything that a window does in these tests, so that nothing of it is skipped.
+        const MOST: Duration = Duration::from_millis(50);
+
+        fn start() -> Self {
+            Self {
+                last: Cell::new(Instant::now()),
+                counted: Cell::default(),
+            }
+        }
+
+        fn now(&self) -> Duration {
+            let now = Instant::now();
+            let passed = now - self.last.replace(now);
+            self.counted
+                .set(self.counted.get() + passed.min(Self::MOST));
+            self.counted.get()
+        }
+    }
+
     /// Runs `look` with one list of pictures for each session, and a window that looks as `shown` says after so much
     /// time. Gives back how many sessions there were.
     fn run(
@@ -420,7 +447,7 @@ mod tests {
         shown: impl Fn(Duration) -> Shown,
         most: Duration,
     ) -> usize {
-        let (stop, start, opened) = (AtomicBool::new(false), Instant::now(), Cell::new(0));
+        let (stop, time, opened) = (AtomicBool::new(false), Time::start(), Cell::new(0));
         let lists: VecDeque<_> = sessions.into_iter().map(Pictures::from).collect();
         let lists = RefCell::new(lists);
         let open = || {
@@ -430,10 +457,11 @@ mod tests {
             Ok(Pretended { lists, now, stays })
         };
         let shown = || {
-            if start.elapsed() > most {
+            let now = time.now();
+            if now > most {
                 stop.store(true, Ordering::Relaxed);
             }
-            shown(start.elapsed())
+            shown(now)
         };
         look(open, &shown, seen, &stop);
         opened.get()
@@ -532,6 +560,22 @@ mod tests {
         let opened = run_with(true, &seen, pictures, larger, ms(1000));
         assert_eq!((opened, now(&seen), seen.problem()), (2, Some(60), None));
         assert_eq!(seen.count(), 2); // the wrong one was never shown
+    }
+
+    #[test]
+    fn rec_01_these_tests_do_not_fail_when_the_computer_stands_still() {
+        let seen = open_long_ago();
+        let old_size = vec![Ok(wide(2, 99))];
+        let pictures = vec![vec![Ok(wide(2, 50))], old_size, vec![Ok(wide(3, 60))]];
+        let stood = Cell::new(false);
+        let shown = |time: Duration| {
+            if time >= ms(200) && !stood.replace(true) {
+                thread::sleep(ms(1500));
+            }
+            larger(time)
+        };
+        let opened = run_with(true, &seen, pictures, shown, ms(1000));
+        assert_eq!((opened, now(&seen), seen.problem()), (2, Some(60), None));
     }
 
     #[test]

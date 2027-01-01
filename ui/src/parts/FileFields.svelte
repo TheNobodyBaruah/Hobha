@@ -98,8 +98,8 @@
   }
 </script>
 
-<h2>Files ({usable(files).length} of {MOST_FILES})</h2>
-<section class="card">
+<section class="part" id="files">
+  <h2>Files ({usable(files).length} of {MOST_FILES})</h2>
   <p class="soft">
     PDF, DOCX, HTML, Markdown or text, each up to 50 MB. Every agent gets small files whole. From larger ones, it gets
     the places that fit the talk, new ones before each turn. What an agent reads is sent to its provider. Hobha opens a
