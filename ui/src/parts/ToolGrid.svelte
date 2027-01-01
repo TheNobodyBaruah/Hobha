@@ -100,7 +100,7 @@
     left: 0;
     min-width: 11rem;
     max-width: 26rem;
-    background: var(--card);
+    background: var(--under);
   }
 
   td:last-child,

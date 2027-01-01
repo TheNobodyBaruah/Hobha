@@ -272,6 +272,8 @@ Based on the owner's sketch (`docs/wireframe.png`), and since M8.7 on the draft 
 - UI-07 (P1) Keyboard access for every control, visible focus, names on all avatars, and a reduced-motion setting that turns off camera moves and large animations.
 - UI-08 (P1) The screens are in a menu at the side. A button with three lines closes and opens it with the mouse or the keyboard, and stays in the same place. Closed, a narrow strip stays, and the name of the app goes into the bar above. Hobha remembers whether it is open. In a window up to 1100 px wide it begins closed and lies over the screen when it is open; a choice, Escape or a click beside it closes it. Stop and the sign of a recording do not depend on it.
 - UI-09 (P2) The look is red, black and white, dark or light as the computer says. The pattern at the side is quiet and never lies behind words. Stop is the only solid red button.
+- UI-10 (P2) New conversation and Settings are long, so a list of their sections stays in sight, and a click goes to one. In a small window it is a row above the page. Everything stays on one page. In New conversation, an agent that is filled in can be one line with its picture, name and model. One that lacks something is always open (owner's decision).
+- UI-11 (P2) Settings are short: one or two sentences for each section, and "More" shows the rest. What costs something, where words go, and that a key gets deleted is never behind "More" (owner's decision).
 
 ### 6.2 Other screens
 
@@ -510,7 +512,7 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 - LIV-05 (P0) Video H.264, constant bitrate, keyframe every 2 seconds; audio AAC. Always send an audio track, silent if voices are off, because YouTube rejects streams without one. Take bitrates from YouTube's current table; offer 720p for slow connections.
 - LIV-06 (P0) **On-air protection.** While live or recording, only the conversation that is on air is seen. Every other screen, such as those with keys, billing or account details, and also private talks, is covered in the captured picture, while the user sees it as always. If Hobha is not sure what is on the screen, it covers it. Agent thoughts stays hidden unless the user chooses to show it, and what the conversation costs is not seen (owner's decisions).
 - LIV-07 (P1) A **Cut to holding screen** button instantly replaces picture and sound, for when an agent says something the user does not want broadcast. It works for a recording and for a stream, which always show the same (owner's decisions):
-  - The conversation goes on, and the user still sees and hears everything. Only the video has the holding screen, a calm picture that never names the topic, and silence. The button is beside "Stop recording" on every screen. Ctrl+Shift+H (Cmd+Shift+H on a Mac) does the same while Hobha's window is active. The key only cuts, and never brings the picture back.
+  - The conversation goes on, and the user still sees and hears everything. Only the video has the holding screen, a calm picture like the first screen of the app, which never names the topic, and silence. The button is beside "Stop recording" on every screen. Ctrl+Shift+H (Cmd+Shift+H on a Mac) does the same while Hobha's window is active. The key only cuts, and never brings the picture back.
   - Coming back needs a click. It happens when the message that is being spoken is over, and the scene of a shot too, also of one that still waits, or at once if nobody speaks.
   - What was said meanwhile stays hidden in the video for good: the message that was spoken at the click, the last finished one before it, and all others until the user comes back. "Not shown in the video" stands in the chat instead. The user can open it, which covers the video. That counts also in a later recording of the same conversation, and in nothing else.
   - It comes too late for words that were heard already.
@@ -983,7 +985,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 - M8.5 Automatic camera (STG-09).
 - M8.2 Holding screen, and on-air protection also for a stream.
 - M8.6 A summary is prepared while others still speak, so that nobody waits half a minute for it (CTX-03).
-- M8.7 A new look for the app, in the owner's colours and with the owner's pattern (UI-08, UI-09). First drafts to choose from, then the conversation screen, then the other screens.
+- M8.7 A new look for the app, in the owner's colours and with the owner's pattern (UI-08 to UI-11). First drafts to choose from, then the conversation screen, then the other screens.
 - M8.3 Streaming with a stream key; stream health; reconnecting.
 - M8.4 Google sign-in and creating broadcasts.
 

@@ -21,8 +21,10 @@
     taken?: Avatar[]
     /** Is thinking off for everyone in this conversation (THK-05)? */
     offForAll?: boolean
+    /** Hears what the user should know about the thinking of this model. */
+    onnote?: (note: string) => void
   }
-  let { api, agent = $bindable(), providers, voices, taken = [], offForAll = false }: Props = $props()
+  let { api, agent = $bindable(), providers, voices, taken = [], offForAll = false, onnote }: Props = $props()
 
   const group = $props.id()
 
@@ -44,6 +46,7 @@
     }
   })
   const note = $derived(thinkingNote(model, agent.thinking, offForAll))
+  $effect(() => onnote?.(note))
 </script>
 
 <fieldset>
@@ -146,6 +149,6 @@
   }
 
   label:has(:focus-visible) {
-    outline: 3px solid Highlight;
+    outline: 2px solid var(--accent);
   }
 </style>

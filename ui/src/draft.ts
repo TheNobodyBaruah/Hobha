@@ -173,13 +173,16 @@ export function addAgent(draft: Draft, saved?: SavedAgentRequest) {
   })
 }
 
-/** After providers were added or deleted, every agent gets one that exists. */
-export function fixProviders(draft: Draft, providers: ProviderView[]) {
+/** After providers were added or deleted, every agent gets one that exists. Gives back the `form` of those that got another one. */
+export function fixProviders(draft: Draft, providers: ProviderView[]): number[] {
+  const changed: number[] = []
   for (const agent of draft.agents) {
     if (!providers.some((provider) => provider.id === agent.provider)) {
       agent.provider = providers[0]?.id ?? null
+      changed.push(agent.form)
     }
   }
+  return changed
 }
 
 /** Fills in the template. Terms the user wrote stay; this says whether that happened. */
@@ -267,18 +270,24 @@ export function toForm(settings: Settings): Limits {
   }
 }
 
+/** What is still missing or wrong in an agent, or nothing. `who` is what it is called on the screen. */
+export function lacks(agent: SavedAgentRequest, who: string): string | null {
+  if (agent.name.trim() === '') return `${who} needs a name.`
+  if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
+  if (agent.model.trim() === '') return `${who} needs a model.`
+  const reads = agent.reads_at_most
+  if (reads !== null && !(Number.isInteger(reads) && reads >= LEAST_READ && reads <= MOST_READ)) {
+    return `${who} can read between 2,000 and 1,000,000 tokens. Leave it empty for the usual number.`
+  }
+  return null
+}
+
 /** What to send to Hobha, or what the user still has to fill in. Hobha itself checks everything else. */
 export function toRequest(draft: Draft, now: Date, tools: ToolView[] = []): NewSessionRequest | string {
   if (draft.topic.trim() === '') return 'Write a topic first.'
   for (const [place, agent] of draft.agents.entries()) {
-    const who = agent.name.trim() || `Agent ${place + 1}`
-    if (agent.name.trim() === '') return `${who} needs a name.`
-    if (agent.provider === null) return `${who} needs a provider. Add one in Settings.`
-    if (agent.model.trim() === '') return `${who} needs a model.`
-    const reads = agent.reads_at_most
-    if (reads !== null && !(Number.isInteger(reads) && reads >= LEAST_READ && reads <= MOST_READ)) {
-      return `${who} can read between 2,000 and 1,000,000 tokens. Leave it empty for the usual number.`
-    }
+    const problem = lacks(agent, agent.name.trim() || `Agent ${place + 1}`)
+    if (problem) return problem
   }
   if (reading(draft.files)) return 'Hobha is still reading your files. Wait a moment, or remove them.'
   if (draft.files.some((file) => file.problem)) return 'One of your files cannot be used. Remove it first.'

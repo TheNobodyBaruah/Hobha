@@ -1,19 +1,22 @@
 <!-- Setting up a conversation (PRD section 7.1). -->
 <script lang="ts">
+  import { tick } from 'svelte'
   import type { Air } from '../air.svelte'
   import { explain, Refusal, type Api } from '../api'
-  import { FEW_FOR_SHOTS, MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, toRequest } from '../draft'
+  import { FEW_FOR_SHOTS, MOST_AGENTS, TEMPLATES, addAgent, chooseTemplate, fixProviders, lacks, toRequest } from '../draft'
   import type { Draft, Template } from '../draft'
   import type { PromptPreview } from '../generated/PromptPreview'
   import type { ProviderView } from '../generated/ProviderView'
+  import type { Reason } from '../generated/Reason'
   import type { SavedAgent } from '../generated/SavedAgent'
   import type { VoicesView } from '../generated/VoicesView'
   import type { ToolView } from '../generated/ToolView'
   import { lookAgain } from '../files'
-  import AgentFields from '../parts/AgentFields.svelte'
+  import AgentCard from '../parts/AgentCard.svelte'
   import FileFields from '../parts/FileFields.svelte'
   import GoogleVoices from '../parts/GoogleVoices.svelte'
   import LimitFields from '../parts/LimitFields.svelte'
+  import Sections from '../parts/Sections.svelte'
   import ToolGrid from '../parts/ToolGrid.svelte'
   import { grantsToKeep } from '../tools'
   import { isFromGoogle, NO_RECORDING } from '../words'
@@ -39,6 +42,18 @@
   let busy = $state(false)
   /** Agents that were saved for later with the button below them. */
   let justSaved = $state<number[]>([])
+  let cards = $state<HTMLElement>()
+
+  /** Refusals because of an agent. */
+  const ABOUT_AN_AGENT: Reason[] = ['same_name', 'users_label', 'same_avatar', 'no_name', 'no_model']
+  const nameOf = (place: number) => draft.agents[place]!.name.trim() || `Agent ${place + 1}`
+  const isComplete = (agent: Draft['agents'][number]) => lacks(agent, '') === null
+  /** Agents that are one line now, by their `form`. At first all that are filled in. */
+  // svelte-ignore state_referenced_locally
+  let folded = $state<number[]>(draft.agents.filter(isComplete).map(({ form }) => form))
+  const fold = ({ form }: { form: number }) => folded.includes(form) || folded.push(form)
+  const unfold = (wrong: (agent: Draft['agents'][number]) => boolean) =>
+    (folded = folded.filter((form) => draft.agents.some((agent) => agent.form === form && !wrong(agent))))
 
   /** The providers that will receive this conversation (SEC-08). */
   const receivers = $derived(
@@ -49,7 +64,9 @@
     try {
       const all = await Promise.all([api.providers(), api.agents(), api.tools(), api.voices()])
       ;[providers, saved, tools, voices] = all
-      fixProviders(draft, all[0])
+      // Another provider gets the words of such an agent now, so the user should see it.
+      const changed = fixProviders(draft, all[0])
+      unfold((agent) => !isComplete(agent) || changed.includes(agent.form))
     } catch (error) {
       problem = explain(error)
     }
@@ -69,7 +86,26 @@
     if (empty >= 0) draft.agents.splice(empty, 1)
     addAgent(draft, agent)
     if (empty >= 0) draft.agents.splice(empty, 0, draft.agents.pop()!)
-    if (providers) fixProviders(draft, providers)
+    const changed = providers ? fixProviders(draft, providers) : []
+    const added = draft.agents[empty >= 0 ? empty : draft.agents.length - 1]!
+    if (isComplete(added) && !changed.includes(added.form)) fold(added)
+  }
+
+  /** The others become lines, and the user can go on with the name of the new one. */
+  async function addEmpty() {
+    draft.agents.filter(isComplete).forEach(fold)
+    addAgent(draft)
+    await tick()
+    cards?.querySelector<HTMLInputElement>('fieldset.card:last-of-type .field input')?.focus()
+  }
+
+  /** What is wrong with an agent should be seen, and not only be said. */
+  function show(error: unknown) {
+    if (!(error instanceof Refusal) || !ABOUT_AN_AGENT.includes(error.reason)) return
+    const names = draft.agents.map(({ name }) => name.trim().toLowerCase())
+    const twice = (name: string) => names.filter((one) => one === name.trim().toLowerCase()).length > 1
+    const found = error.reason === 'same_name' && draft.agents.some(({ name }) => twice(name))
+    unfold(({ name }) => !found || twice(name)) // Hobha does not say which one, for example if it has the user's name
   }
 
   async function keep(place: number) {
@@ -88,6 +124,7 @@
       await work()
     } catch (error) {
       problem = explain(error)
+      show(error)
       if (error instanceof Refusal && error.reason === 'unknown_provider') await load()
       if (error instanceof Refusal && error.reason === 'unknown_document') await lookAgain(api, draft.files)
     } finally {
@@ -127,8 +164,22 @@
       draft.saved = null
       onstarted(id)
     })
+
+  const sections = $derived<[string, string][]>([
+    ['topic', 'Topic'],
+    ['agents', 'Agents'],
+    ['files', 'Files'],
+    ...(tools.length > 0 ? [['tools', 'Tools'] as [string, string]] : []),
+    ['you', 'You'],
+    ['voices', 'Voices'],
+    ...(air.now ? [['recording', 'Recording'] as [string, string]] : []),
+    ['limits', 'How long'],
+    ['elimination', 'Elimination'],
+    ['start', 'Start'],
+  ])
 </script>
 
+<Sections {sections}>
 <div class="screen">
   <h1>New conversation</h1>
   {#if providers?.length === 0}
@@ -138,14 +189,14 @@
     </div>
   {/if}
 
-  <section class="card">
+  <section class="part" id="topic">
     <label class="field">
       Topic
       <input bind:value={draft.topic} placeholder="Is tea better than coffee?" />
     </label>
     <fieldset>
       <legend>Format</legend>
-      <div class="row formats">
+      <div class="choice">
         {#each TEMPLATES as template (template.name)}
           <button
             type="button"
@@ -173,51 +224,55 @@
     </label>
   </section>
 
-  <h2>Agents ({draft.agents.length} of {MOST_AGENTS})</h2>
-  {#each draft.agents as agent, place (agent.form)}
-    <fieldset class="card">
-      <legend class="hidden">{agent.name.trim() || `Agent ${place + 1}`}</legend>
-      <AgentFields
+  <section class="part" id="agents" bind:this={cards}>
+    <h2>Agents ({draft.agents.length} of {MOST_AGENTS})</h2>
+    {#each draft.agents as agent, place (agent.form)}
+      <AgentCard
         {api}
         bind:agent={draft.agents[place]!}
+        name={nameOf(place)}
         providers={providers ?? []}
         {voices}
-        taken={draft.agents.filter((other) => other !== agent).map((other) => other.avatar)}
+        others={draft.agents.filter((other) => other !== agent)}
         offForAll={draft.thinkingOffAll}
-      />
+        folded={folded.includes(agent.form)}
+        canFold={isComplete(agent)}
+        onfold={(wanted) => (wanted ? fold(agent) : unfold(({ form }) => form === agent.form))}
+      >
+        <div class="row">
+          <button type="button" disabled={busy} onclick={() => keep(place)}>Save for later</button>
+          <span class="soft" role="status">{justSaved.includes(agent.form) ? 'Saved under Agents.' : ''}</span>
+          {#if draft.agents.length > 1}
+            <button
+              class="push quiet"
+              type="button"
+              aria-label="Remove {agent.name.trim() || `agent ${place + 1}`}"
+              onclick={() => draft.agents.splice(place, 1)}>Remove</button
+            >
+          {/if}
+        </div>
+      </AgentCard>
+    {/each}
+    {#if draft.agents.length < MOST_AGENTS}
       <div class="row">
-        <button type="button" disabled={busy} onclick={() => keep(place)}>Save for later</button>
-        <span class="soft" role="status">{justSaved.includes(agent.form) ? 'Saved under Agents.' : ''}</span>
-        {#if draft.agents.length > 1}
-          <button
-            class="push"
-            type="button"
-            aria-label="Remove {agent.name.trim() || `agent ${place + 1}`}"
-            onclick={() => draft.agents.splice(place, 1)}>Remove</button
-          >
+        <button type="button" onclick={addEmpty}>Add an agent</button>
+        {#if saved.length > 0}
+          <label class="row">
+            <span class="hidden">Add a saved agent</span>
+            <select onchange={addSaved}>
+              <option value="">Add a saved agent…</option>
+              {#each saved as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
+            </select>
+          </label>
         {/if}
       </div>
-    </fieldset>
-  {/each}
-  {#if draft.agents.length < MOST_AGENTS}
-    <div class="row">
-      <button type="button" onclick={() => addAgent(draft)}>Add an agent</button>
-      {#if saved.length > 0}
-        <label class="row">
-          <span class="hidden">Add a saved agent</span>
-          <select onchange={addSaved}>
-            <option value="">Add a saved agent…</option>
-            {#each saved as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
-          </select>
-        </label>
-      {/if}
-    </div>
-  {/if}
+    {/if}
+  </section>
 
   <FileFields {api} files={draft.files} />
 
   {#if tools.length > 0}
-    <section class="card" aria-label="Tools">
+    <section class="part" id="tools" aria-label="Tools">
       <h2>Tools</h2>
       <p class="soft">
         What each agent may use while it answers. An agent is not told about a tool that is denied. You can change this at
@@ -237,7 +292,7 @@
     </section>
   {/if}
 
-  <section class="card">
+  <section class="part" id="you">
     <fieldset>
       <legend>You</legend>
       <label><input type="radio" bind:group={draft.takesPart} value={false} /> Only listen. You can join in later.</label>
@@ -254,7 +309,7 @@
     </fieldset>
   </section>
 
-  <section class="card">
+  <section class="part" id="voices">
     <fieldset>
       <legend>Voices</legend>
       <label><input type="checkbox" bind:checked={draft.voices} /> Agents speak aloud. You can change this at any time.</label>
@@ -269,7 +324,7 @@
   </section>
 
   {#if air.now}
-    <section class="card">
+    <section class="part" id="recording">
       <fieldset>
         <legend>Recording</legend>
         <label>
@@ -283,11 +338,11 @@
     </section>
   {/if}
 
-  <section class="card">
+  <section class="part" id="limits">
     <LimitFields bind:limits={draft} />
   </section>
 
-  <section class="card">
+  <section class="part" id="elimination">
     <fieldset>
       <legend>Elimination</legend>
       <label><input type="checkbox" bind:checked={draft.shots.on} /> Agents may fire at each other</label>
@@ -340,7 +395,7 @@
   {/if}
 
   {#if previews}
-    <section class="card">
+    <section class="part">
       <h2>What each agent is told</h2>
       {#each previews as { agent, prompt } (agent)}
         <details>
@@ -354,26 +409,17 @@
   {#if running !== null}
     <p class="note">“{running}” is still running. Pause it or stop it before you start another conversation.</p>
   {/if}
-  <div class="row">
+  <div class="row" id="start">
     <button class="main" disabled={busy || running !== null} onclick={start}>{air.starting ? 'Getting the recording ready…' : 'Start'}</button>
     <button disabled={busy} onclick={preview}>Show what each agent is told</button>
   </div>
 </div>
+</Sections>
 
 <style>
-  h1 {
-    font-size: 1.5rem;
-  }
-
   fieldset:not(.card) {
     display: grid;
     gap: 0.4rem;
-  }
-
-  .formats button[aria-pressed='true'] {
-    border-color: var(--accent);
-    background: var(--note);
-    font-weight: 600;
   }
 
   select {

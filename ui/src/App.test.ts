@@ -5,6 +5,7 @@ import App from './App.svelte'
 import { usualLook } from './choices.svelte'
 import type { VoicesView } from './generated/VoicesView'
 import type { ProviderView } from './generated/ProviderView'
+import type { Reason } from './generated/Reason'
 import type { Update } from './generated/Update'
 import { chooseVideosFolder, connect, exportConversation, openFolder, openVideo, showVideo, videosFolder } from './tauri'
 
@@ -1669,6 +1670,176 @@ test('ui-08 in a small window the menu begins closed, goes away after a choice, 
   expect(saves()).toEqual([])
 })
 
+/** The list of sections beside a long page, and the one where the user is. */
+const sections = () => [...document.querySelectorAll('[aria-label="Sections of this page"] a')]
+const section = () => sections().find((one) => one.getAttribute('aria-current'))?.textContent
+
+test('ui-10 a long page has a list of its sections, and a click goes to one', async () => {
+  const went: string[] = []
+  Element.prototype.scrollIntoView = function () {
+    went.push(this.id)
+  }
+  open()
+  await see('is sent to NVIDIA')
+  for (const [screen, count] of [['New conversation', 10], ['Settings', 11]] as const) {
+    press(screen)
+    await vi.waitFor(() => expect(sections()).toHaveLength(count))
+    went.length = 0
+    for (const link of sections()) {
+      const id = link.getAttribute('href')!.slice(1)
+      expect(document.querySelectorAll(`#${id}`), id).toHaveLength(1)
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      flushSync()
+      expect(went.at(-1)).toBe(id)
+      expect(section()).toBe(link.textContent)
+      expect(document.activeElement!.id).toBe(id) // the keyboard goes on from there
+    }
+    expect(went).toHaveLength(count)
+    expect(location.hash).toBe('')
+  }
+})
+
+const line = (name: string) => document.querySelector(`[aria-label="Change ${name}"]`)
+/** Is there a field to fill in for this agent? */
+const fieldsOf = (name: string) => {
+  const card = [...document.querySelectorAll('fieldset.card')].find((one) => one.querySelector('legend')!.textContent === name)!
+  return card.querySelector('.fields')!.hasAttribute('hidden') ? 'hidden' : 'open'
+}
+const addSaved = (id: string) => {
+  const select = [...document.querySelectorAll('select')].find((one) => one.textContent!.includes('Add a saved agent'))!
+  select.value = id
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  flushSync()
+}
+const savedSam = { id: 'x', name: 'Sam', avatar: 'dewdrop', system_prompt: 'Tea.', provider: 'p1', model: 'm', thinking: 'default', reads_at_most: null, voice: null, grants: {} }
+
+test('ui-10 an agent that is filled in can be one line, and nothing of it is lost', async () => {
+  answers['POST /api/sessions'] = () => refuse('failed', 'Not now.')
+  await fillIn()
+  // Nothing closes by itself while the user writes.
+  expect([fieldsOf('Agent 1'), fieldsOf('Agent 2')]).toEqual(['open', 'open'])
+  press('Close Agent 1')
+  expect([fieldsOf('Agent 1'), fieldsOf('Agent 2')]).toEqual(['hidden', 'open'])
+  expect(line('Agent 1')!.getAttribute('aria-expanded')).toBe('false')
+  expect(shown()).toContain('some/model · NVIDIA')
+  press('Start')
+  await see('Not now.')
+  expect(asked.find((one) => one.what === 'POST /api/sessions')!.body.agents[0]).toMatchObject({ name: 'Agent 1', model: 'some/model' })
+  press('Change Agent 1')
+  expect(fieldsOf('Agent 1')).toBe('open')
+  // After a look at another screen, all that are filled in are lines.
+  press('Agents')
+  press('New conversation')
+  await see('is sent to NVIDIA')
+  expect([fieldsOf('Agent 1'), fieldsOf('Agent 2')]).toEqual(['hidden', 'hidden'])
+})
+
+test('ui-10 an agent that lacks something is never one line', async () => {
+  let providers = [nvidia]
+  answers['GET /api/providers'] = () => providers
+  answers['GET /api/agents'] = () => [savedSam, { ...savedSam, id: 'y', name: 'Mei', model: '' }]
+  open()
+  await see('Add a saved agent…')
+  expect(document.querySelector('[aria-label^="Close Agent"]')).toBeNull()
+  addSaved('x')
+  expect(fieldsOf('Sam')).toBe('hidden')
+  addSaved('y')
+  expect(fieldsOf('Mei')).toBe('open')
+  // A new one begins with the focus on its name, and with the model of the one before it.
+  press('Add an agent')
+  await vi.waitFor(() => expect((document.activeElement as HTMLInputElement).maxLength).toBe(60))
+  expect(document.activeElement!.closest('fieldset.card')!.querySelector('legend')!.textContent).toBe('Agent 3')
+  expect(fieldsOf('Mei')).toBe('open')
+  // Without its provider, an agent opens again.
+  press('Settings')
+  providers = []
+  press('New conversation')
+  await see('Add one, with its key, in Settings.')
+  await vi.waitFor(() => expect(fieldsOf('Sam')).toBe('open'))
+})
+
+test('ui-10 sec-08 an agent that gets another provider is open, because its words go somewhere else', async () => {
+  let providers: ProviderView[] = [nvidia, mine]
+  answers['GET /api/providers'] = () => providers
+  answers['GET /api/agents'] = () => [savedSam, { ...savedSam, id: 'y', name: 'Mei', provider: 'p2' }, { ...savedSam, id: 'z', name: 'Kai', provider: 'gone' }]
+  open()
+  await see('Add a saved agent…')
+  for (const id of ['x', 'y', 'z']) addSaved(id)
+  expect(['Sam', 'Mei', 'Kai'].map(fieldsOf)).toEqual(['hidden', 'hidden', 'open'])
+  press('Close Kai')
+  press('Settings')
+  providers = [mine]
+  press('New conversation')
+  await vi.waitFor(() => expect(['Sam', 'Mei', 'Kai'].map(fieldsOf)).toEqual(['open', 'hidden', 'open']))
+})
+
+test('ui-10 all agents open when Hobha refuses one and does not say which', async () => {
+  answers['GET /api/agents'] = () => [savedSam, { ...savedSam, id: 'z', name: 'Mei' }]
+  let why: Reason = 'same_name' // one of them has the name of the user
+  answers['POST /api/sessions'] = () => refuse(why, `Not this one: ${why}.`)
+  open()
+  await see('Add a saved agent…')
+  for (const id of ['x', 'z']) addSaved(id)
+  type('Topic', 'Tea?')
+  for (why of ['same_name', 'users_label', 'no_model'] as const) {
+    expect(['Sam', 'Mei'].map(fieldsOf)).toEqual(['hidden', 'hidden'])
+    press('Start')
+    await see(`Not this one: ${why}.`)
+    expect(['Sam', 'Mei'].map(fieldsOf)).toEqual(['open', 'open'])
+    press('Close Sam')
+    press('Close Mei')
+  }
+})
+
+test('ui-10 agents with the same name open when Hobha refuses them', async () => {
+  answers['GET /api/agents'] = () => [savedSam, { ...savedSam, id: 'y' }, { ...savedSam, id: 'z', name: 'Mei' }]
+  answers['POST /api/sessions'] = () => refuse('same_name', 'Two agents have the same name.')
+  open()
+  await see('Add a saved agent…')
+  for (const id of ['x', 'y', 'z']) addSaved(id)
+  type('Topic', 'Tea?')
+  expect(document.querySelectorAll('.fields[hidden]')).toHaveLength(3)
+  press('Start')
+  await see('Two agents have the same name.')
+  expect(document.querySelectorAll('.fields[hidden]')).toHaveLength(1)
+  expect(fieldsOf('Mei')).toBe('hidden')
+})
+
+test('ui-10 thk-07 what a model cannot do is said on the line of its agent too', async () => {
+  answers['GET /api/agents'] = () => [savedSam]
+  answers['GET /api/providers/p1/thinking?model=m'] = () => ({ support: 'always_on', choices: [] })
+  open()
+  await see('Add a saved agent…')
+  addSaved('x')
+  const words = () => line('Sam')!.parentElement!.textContent
+  expect(words()).not.toContain('always thinks')
+  ;[...document.querySelectorAll('label')].find((one) => one.textContent!.includes('Off for all agents'))!.querySelector('input')!.click()
+  await vi.waitFor(() => expect(words()).toContain('This model always thinks, and that cannot be changed.'))
+})
+
+test('ui-11 settings show the rest of a text when asked, and never hide where words go or that a key is deleted', async () => {
+  answers['GET /api/web-search'] = () => ({ service: { name: 'tavily' } })
+  open()
+  await see('New conversation')
+  press('Settings')
+  await see('Hobha deletes the key.')
+  const open_ = () => [...document.querySelectorAll('.part')].map((one) => {
+    const copy = one.cloneNode(true) as Element
+    copy.querySelectorAll('[hidden]').forEach((hidden) => hidden.remove())
+    return copy.textContent
+  }).join(' ').replace(/\s+/g, ' ')
+  await vi.waitFor(() => expect(open_()).toContain('There is no key for them yet.'))
+  for (const words of [
+    'If you choose another service here, Hobha deletes the key.', 'It gets the words that they search for.', 'do not count towards the cost limit',
+    'What such an agent says is sent to Google.', 'This costs a little, and counts towards the cost limit.', 'They are sent only to the providers',
+  ]) expect(open_()).toContain(words)
+  expect(open_()).not.toContain('One hour takes about 4 GB')
+  press('More about recording')
+  expect(open_()).toContain('One hour takes about 4 GB')
+  press('Less about recording')
+  expect(open_()).not.toContain('One hour takes about 4 GB')
+})
+
 test('ui-06 thoughts, files and the sound stay, whichever half a narrow window shows', async () => {
   talking(session({ files_written: 2 }))
   await see('Open folder (2)')
@@ -1941,7 +2112,7 @@ test('tool-02 the setup has a grid of agents and tools, and sends every cell', a
     { read_document: 'deny', bash: 'ask' }, { read_document: 'allow', bash: 'deny' }, { read_document: 'ask', bash: 'deny' },
   ])
   // A dangerous grant is not kept with a saved agent.
-  document.querySelectorAll<HTMLButtonElement>('fieldset.card > .row > button')[0]!.click()
+  press('Save for later') // of the first agent
   await vi.waitFor(() => expect(times('POST /api/agents')).toBe(1))
   expect(asked.find((one) => one.what === 'POST /api/agents')!.body.grants).toEqual({ read_document: 'deny' })
 })

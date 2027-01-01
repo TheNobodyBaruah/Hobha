@@ -154,6 +154,8 @@ button:is(.main, .stop):hover:not(:disabled) {
 /* A few buttons of which one is chosen. */
 .choice {
   display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
   padding: 2px;
   border-radius: 0.5rem;
   background: var(--lift);
@@ -192,19 +194,46 @@ legend {
 
 .screen {
   display: grid;
-  gap: 1.25rem;
+  gap: 1.6rem;
   max-width: 54rem;
   margin: 0 auto;
   padding: 1.5rem;
 }
 
+.screen h1 {
+  font-size: 1.5rem;
+}
+
+/* A section of a page: only a thin line above it, and no box. */
+.part {
+  --under: var(--page);
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid var(--line);
+}
+
+/* These have no other heading. */
+.part > fieldset:first-child > legend {
+  margin-bottom: 0.4rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+/* One of several things, or a form that is open. */
 .card {
+  --under: var(--card);
   display: grid;
   gap: 0.9rem;
   padding: 1.1rem 1.25rem;
   border: 1px solid var(--line);
   border-radius: 0.9rem;
   background: var(--card);
+}
+
+/* Things of one list stand closer together than parts of a page. */
+.screen > .card + .card {
+  margin-top: -0.7rem;
 }
 
 .field {

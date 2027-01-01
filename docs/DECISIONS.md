@@ -2,6 +2,35 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-01: The new look of the other screens, and the holding screen (M8.7, second part, UI-10, UI-11, LIV-07)
+
+**What the owner decided,** after trying drafts of each choice in the browser
+
+- **A list of the sections beside the two long pages,** New conversation and Settings. Everything stays on one page, so that nothing half typed gets lost.
+- **Agents in New conversation can be one line.** With three agents, the page is about a third shorter.
+- **Less text in Settings,** with the rest behind "More". Costs, where words go, and that a key gets deleted stay in sight.
+- **The holding screen looks like the first screen of the app:** black, with the new name and the pattern below the words. The blurred living room is gone.
+
+**How it is built**
+
+- **Two kinds of areas:** `.part` is a section of a page, with only a thin line above it. `.card` is a box, for one of several things or a form that is open.
+- **The list of sections has links and no buttons.** The menu at the side has buttons with the same words, such as "Agents" and "Tools".
+- **A click on the list also moves the keyboard to that section.** The page jumps and does not glide (UI-07).
+- **No agent closes while the user writes in it.** One closes with "Close", when it is added from the saved ones, when the next one is added, or after a look at another screen.
+- **The fields of a closed agent are only hidden.** What its model cannot do is said on its line too. It opens again if its provider is gone,
+  also when another one has taken its place, and if Hobha refuses its name or its model.
+- **Start stays at the end of New conversation,** below the line that says where the words are sent (SEC-08).
+- **"Delete" is only a word now,** in all screens, because it stood out more than opening a conversation. A red arrow shows that a topic can be opened.
+- **In the panel "Change…", the voices have a row of their own.** "Save changes" stays in sight, and what went wrong is said beside it.
+- **The holding picture needs no 3D room any more.** `ui/holding` draws it from the same pattern and sign as the app.
+
+**A test that was too strict on a slow computer.** `rec_01_a_session_that_stays_with_the_old_size_is_replaced` was red once on GitHub's Mac, because it had one
+second of real time, and the computer stood still for a part of it. In the tests of `window.rs`, at most 50 ms of a standstill count now. With the program
+stopped for 0.4 seconds again and again, in three runs, nine of the ten tests always passed. `rec_01_black_pictures_are_not_used_and_end_the_session` failed in two
+of them. The likely cause is that the recorder distrusts the last 300 ms before a black picture, in real time, which is right for the app.
+
+**The tests of the recorder compare colours more closely.** The new holding screen and the cover are both nearly black, and the tests took one for the other.
+
 ## 2027-01-01: The new look: quiet, dark or light, with a menu that closes (M8.7, UI-08, UI-09)
 
 **What the owner decided,** after looking at pictures of six drafts
@@ -25,8 +54,6 @@ Newest first. Each entry says what was decided and why.
 - **Buttons moved to what they belong to.** "Agent thoughts" and "Open folder" are above the chat. The buttons of the room are below it and no longer cover it, and so is the sound.
   In a narrow window, thoughts, folder and sound stay, whichever half it shows. No button has new words.
 - **The topic and Stop of a running conversation** are in a row above the other screens, also with the menu closed.
-
-The cards inside the other screens, and the holding screen, come next.
 
 ## 2026-12-31: A new look for the app, before streaming (planned for M8.7)
 

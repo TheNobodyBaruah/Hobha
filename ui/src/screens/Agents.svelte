@@ -117,9 +117,3 @@
     {#if loaded && !form}<p class="note">You have no saved agents yet.</p>{/if}
   {/each}
 </div>
-
-<style>
-  h1 {
-    font-size: 1.5rem;
-  }
-</style>

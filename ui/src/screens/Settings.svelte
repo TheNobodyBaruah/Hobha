@@ -18,6 +18,8 @@
   import VoiceSpeed from '../parts/VoiceSpeed.svelte'
   import Volume from '../parts/Volume.svelte'
   import DeleteButton from '../parts/DeleteButton.svelte'
+  import More from '../parts/More.svelte'
+  import Sections from '../parts/Sections.svelte'
 
   interface Props {
     api: Api
@@ -171,13 +173,28 @@
     }
   }
   void open()
+
+  const SECTIONS: [string, string][] = [
+    ['you', 'You'],
+    ['providers', 'Providers and keys'],
+    ['web-search', 'Web search'],
+    ['commands', 'Commands'],
+    ['voices', 'Voices'],
+    ['recording', 'Recording'],
+    ['conversations', 'Conversations'],
+    ['sound', 'Sound'],
+    ['summaries', 'Summaries'],
+    ['stage', 'Stage'],
+    ['privacy', 'Where your words go'],
+  ]
 </script>
 
+<Sections sections={SECTIONS}>
 <div class="screen">
-  <h1 class="hidden">Settings</h1>
+  <h1>Settings</h1>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
-  <form class="card" onsubmit={saveName}>
+  <form class="part" id="you" onsubmit={saveName}>
     <h2>You</h2>
     <label class="field">
       What the agents call you
@@ -189,7 +206,7 @@
     </div>
   </form>
 
-  <section class="card">
+  <section class="part" id="providers">
     <h2>Providers and keys</h2>
     <p class="soft">
       A provider runs the models your agents use. Its key is kept in this computer's keychain. Hobha can use it, but
@@ -265,7 +282,7 @@
     {/if}
   </section>
 
-  <form class="card" onsubmit={saveSearch} oninput={() => (searchSaved = false)}>
+  <form class="part" id="web-search" onsubmit={saveSearch} oninput={() => (searchSaved = false)}>
     <h2>Web search</h2>
     <p class="soft">
       Agents that may search the web use this service. It gets the words that they search for. Searches do not count
@@ -289,8 +306,8 @@
           placeholder={hasKey ? 'Leave this empty to keep the saved key' : ''}
         />
         <span class="soft">
-          You get one at tavily.com. 1,000 searches a month are free there. If you choose another service here, Hobha
-          deletes the key.
+          If you choose another service here, Hobha deletes the key.
+          <More about="Tavily">You get a key at tavily.com. 1,000 searches a month are free there.</More>
         </span>
       </label>
     {:else if search.service === 'searxng'}
@@ -312,7 +329,7 @@
   <VoicesCard {api} />
   <RecordingCard {air} />
 
-  <section class="card">
+  <section class="part" id="conversations">
     <h2>Conversations</h2>
     <label>
       <input type="checkbox" checked={choices.now.confirm_stop} disabled={busy} onchange={confirmStop} />
@@ -320,7 +337,7 @@
     </label>
   </section>
 
-  <section class="card">
+  <section class="part" id="sound">
     <h2>Sound</h2>
     <div class="row"><Volume {choices} /></div>
     <VoiceSpeed {choices} />
@@ -332,13 +349,13 @@
       />
       Sound effects, when somebody fires
     </label>
-    <p class="soft">Volume and “Mute” are also at the top of a conversation. Replays have no sound yet.</p>
+    <p class="soft">In a conversation, volume and “Mute” are also below the room. Replays have no sound yet.</p>
     {#if choices.forgetful}
       <p class="problem" role="alert">Your choice counts now, but Hobha could not save it.</p>
     {/if}
   </section>
 
-  <form class="card" onsubmit={saveWriter} oninput={() => (writerSaved = false)}>
+  <form class="part" id="summaries" onsubmit={saveWriter} oninput={() => (writerSaved = false)}>
     <h2>Summaries</h2>
     <p class="soft">
       When a conversation gets too long for an agent, a model sums up the older messages for it. You still see all of
@@ -365,7 +382,7 @@
     </div>
   </form>
 
-  <section class="card">
+  <section class="part" id="stage">
     <h2>Stage</h2>
     <label class="field">
       Room around the table
@@ -393,7 +410,7 @@
     </label>
   </section>
 
-  <section class="card">
+  <section class="part" id="privacy">
     <h2>Where your words go</h2>
     <p>
       Hobha collects nothing about you. Conversations and files are saved on this computer. They are sent only to the
@@ -406,6 +423,7 @@
     </p>
   </section>
 </div>
+</Sections>
 
 <style>
   .provider {
