@@ -54,15 +54,16 @@ pub use models::SavedModels;
 pub use problem::{Problem, Reason};
 pub use wire::{
     AftertalkRequest, AftertalkView, AgentView, AppChoices, ApprovalRequest, ApprovedTool,
-    ComeBackRequest, ConfirmRequest, Covered, DocumentView, FoundMessage, FoundPiece, GrantRequest,
-    Held, HiddenView, HoldingView, HttpToolRequest, HttpToolView, Knows, LastRecording,
-    LibraryEntry, LibraryPage, LinkRequest, McpServerRequest, McpServerView, McpToolState,
-    McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest, NewSessionRequest, NewVariable,
-    NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, RecordRequest, RecorderView,
-    RecordingView, RunningView, SampleRequest, SandboxState, SandboxView, SavedAgentRequest,
-    SayRequest, SearchModelView, SearchRequest, SearchView, SessionView, ShotRequest, SkipRequest,
-    StreamRequest, StreamView, ThinkingSupport, ThinkingView, ToolSource, ToolView, UncoverRequest,
-    Update, VideoState, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
+    ComeBackRequest, ConfirmRequest, Covered, DocumentView, FoundMessage, FoundPiece,
+    GoLiveRequest, GrantRequest, Held, HiddenView, HoldingView, HttpToolRequest, HttpToolView,
+    Knows, LastRecording, LibraryEntry, LibraryPage, LinkRequest, LiveView, McpServerRequest,
+    McpServerView, McpToolState, McpToolView, McpToolWords, McpToolsRequest, NewAgentRequest,
+    NewSessionRequest, NewVariable, NewWay, PickRequest, PromptPreview, ProviderRequest,
+    ProviderView, RecordRequest, RecorderView, RecordingView, RunningView, SampleRequest,
+    SandboxState, SandboxView, SavedAgentRequest, SayRequest, SearchModelView, SearchRequest,
+    SearchView, SessionView, ShotRequest, SkipRequest, StreamLink, StreamRequest, StreamView,
+    ThinkingSupport, ThinkingView, ToolSource, ToolView, UncoverRequest, Update, VideoState,
+    VoiceView, VoicesView, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;

@@ -539,14 +539,21 @@ pub struct RecorderView {
     pub finishing: u32,
     /// The last one that ended since Hobha was started.
     pub last: Option<LastRecording>,
+    /// Why the last stream ended by itself, for people to read (LIV-08).
+    pub stream_broke: Option<String>,
 }
 
+/// What others see of this window: a recording, or a stream with or without one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct RunningView {
+    /// Of the recording, or of the stream if there is one.
     pub id: Uuid,
     pub session: SessionId,
-    /// How long it is so far, in thousandths of a second.
+    /// How long it goes on already, in thousandths of a second.
     pub length_ms: u64,
+    /// A video is being written. This can only be untrue for a stream.
+    pub records: bool,
+    pub live: Option<LiveView>,
     /// For how long there is still space on the disk (REC-05). Nothing if nobody knows.
     pub seconds_left: Option<u64>,
     /// Why there are no new pictures, for people to read. The sound goes on.
@@ -555,6 +562,48 @@ pub struct RunningView {
     pub holding: Option<HoldingView>,
     /// What may not be seen in this video, also from earlier recordings.
     pub hidden: Vec<HiddenView>,
+}
+
+/// A stream to YouTube, as Hobha knows it. What the viewers really see, only YouTube knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LiveView {
+    pub link: StreamLink,
+    /// What is wrong with the connection, for people to read.
+    pub why: Option<String>,
+    /// How fast it is sent, in thousands of bits per second.
+    pub speed: u32,
+    /// Everybody sees it about 10 seconds later.
+    pub delayed: bool,
+    /// The conversation is over, and the viewers see the holding screen until the user ends the stream.
+    pub rests: bool,
+    /// The user has ended it, and the last seconds are still sent.
+    pub ends: bool,
+    /// Why no recording began together with it, for people to read.
+    pub no_video: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamLink {
+    /// For the first time.
+    Connecting,
+    Good,
+    /// The internet connection is too slow, so a part is left out.
+    Slow,
+    /// It broke off, and Hobha tries again.
+    Again,
+    /// Hobha has given up until the user wants to try again.
+    Lost,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct GoLiveRequest {
+    pub session: SessionId,
+    /// A recording begins together with the stream (LIV-04).
+    pub record: bool,
+    /// The user has looked in YouTube Studio at what Hobha cannot know: channel, title and privacy (LIV-03).
+    pub looked: bool,
 }
 
 /// The holding screen is in the video, and silence.

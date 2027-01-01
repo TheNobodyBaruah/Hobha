@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use hobha_media::{BadAddress, StreamAddress, StreamKey};
-use hobha_store::{Secrets, StoreError};
+use hobha_media::{BadAddress, StreamAddress, StreamKey, Target};
+use hobha_store::{Secrets, StoreError, StreamSize};
 
 use crate::api::{App, Body, Done};
 use crate::problem::{Problem, Reason};
@@ -79,7 +79,23 @@ pub async fn delete_key(State(rooms): App) -> Done {
 }
 
 /// Only for the moment in which a stream begins.
-pub async fn read_key(secrets: &Arc<dyn Secrets>) -> Result<StreamKey, Problem> {
+pub async fn target(rooms: &Rooms) -> Result<Target, Problem> {
+    let chosen = rooms.store.app_settings().await?.stream;
+    let address = chosen.address.as_deref().ok_or_else(|| {
+        Problem::new(
+            Reason::NoStreamKey,
+            "Hobha does not know where to stream yet. Enter the address and your stream key in Settings, under Streaming.",
+        )
+    })?;
+    Ok(Target {
+        address: StreamAddress::new(address)?,
+        key: read_key(&rooms.secrets).await?,
+        small: chosen.size == StreamSize::P720,
+        delayed: chosen.delayed,
+    })
+}
+
+async fn read_key(secrets: &Arc<dyn Secrets>) -> Result<StreamKey, Problem> {
     let missing = || {
         Problem::new(
             Reason::NoStreamKey,

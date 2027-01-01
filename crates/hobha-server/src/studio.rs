@@ -1,7 +1,8 @@
-//! Recording a conversation (REC-01 to REC-06), and what may be seen of it (LIV-06).
+//! Recording a conversation (REC-01 to REC-06), streaming it (LIV-01 to LIV-08), and what may be seen of it (LIV-06).
 //!
-//! A recording has one owner here, the task [`look_after`]. It alone ends the recording, whatever the reason is: the user,
-//! the end of the conversation, a full disk or the end of Hobha. Everybody else only asks it to.
+//! Each video has one owner here, the task [`look_after`]. It alone ends the file, whatever the reason is: the user, the end
+//! of the conversation, a full disk or the end of Hobha. Everybody else only asks it to. [`attend`] does the rest for as long
+//! as something is on air.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -15,10 +16,13 @@ use std::{fs, io};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, TimeDelta, Utc};
 use futures::StreamExt;
 use hobha_domain::{SessionId, SessionKind, SessionStatus};
-use hobha_media::{CaptureProblem, RecordProblem, RecordWindow, Recorded, Running, Why};
+use hobha_media::{
+    CaptureProblem, Filing, Health, Link, OnAir, RecordProblem, RecordWindow, Recorded, Streaming,
+    Why,
+};
 use hobha_store::{HeldBack, Recordings, SavedRecording, StoreError};
 use tokio::sync::{Notify, watch};
 use tokio::task::spawn_blocking;
@@ -32,9 +36,11 @@ use crate::problem::{Problem, Reason};
 use crate::rooms::Rooms;
 use crate::stream::follow;
 use crate::wire::{
-    ComeBackRequest, Covered, Held, HiddenView, HoldingView, LastRecording, RecordRequest,
-    RecorderView, RecordingView, RunningView, UncoverRequest, VideoState,
+    ComeBackRequest, Covered, GoLiveRequest, Held, HiddenView, HoldingView, LastRecording,
+    LiveView, RecordRequest, RecorderView, RecordingView, RunningView, StreamLink, UncoverRequest,
+    VideoState,
 };
+use crate::youtube;
 
 /// So long a recording goes on after the conversation (REC-06).
 const AFTER_THE_END: Duration = Duration::from_secs(5);
@@ -62,6 +68,8 @@ struct Inside {
     /// Videos that are being made into an MP4, or wait for that.
     finishing: HashSet<Uuid>,
     last: Option<LastRecording>,
+    /// Why the last stream ended by itself.
+    stream_broke: Option<String>,
     closing: bool,
 }
 
@@ -73,23 +81,46 @@ enum Now {
     Runs(Arc<Current>),
 }
 
-/// The recording that runs.
+/// What is on air: a recording, or a stream with or without one.
 struct Current {
-    saved: SavedRecording,
+    /// Of the recording, or of the stream if there is one.
+    id: Uuid,
     session: SessionId,
     began: Instant,
-    running: Arc<dyn Running>,
-    /// Somebody wants it to end.
-    ends: Notify,
-    /// The conversation could not begin, so nobody needs the video.
-    unwanted: AtomicBool,
+    on_air: Arc<dyn OnAir>,
+    live: Option<Live>,
+    /// The file that is being written. Without a stream, there always is one.
+    video: Mutex<Option<Arc<Video>>>,
+    /// A new file is being begun. Two clicks make one.
+    adding: tokio::sync::Mutex<()>,
     /// The conversation is over, and the recording soon will be.
     lingers: AtomicBool,
+    /// The conversation has been over for a few seconds.
+    rests: watch::Sender<bool>,
     table: Mutex<Table>,
     /// What is hidden is worked out and saved by one request after the other.
     holding: tokio::sync::Mutex<()>,
     /// The user wants to come back from the holding screen.
     returns: Notify,
+}
+
+/// The part of it that only a stream has.
+struct Live {
+    stream: Arc<dyn Streaming>,
+    delayed: bool,
+    /// The user has ended it.
+    ends: AtomicBool,
+    /// Why no recording began together with it.
+    no_video: Mutex<Option<String>>,
+}
+
+struct Video {
+    saved: SavedRecording,
+    file: Arc<dyn Filing>,
+    /// Somebody wants it to end.
+    ends: Notify,
+    /// The conversation could not begin, so nobody needs the video.
+    unwanted: AtomicBool,
 }
 
 impl Inside {
@@ -102,10 +133,22 @@ impl Inside {
 
     /// Is this video still being made?
     fn works_on(&self, id: Uuid) -> bool {
-        self.finishing.contains(&id) || self.current().is_some_and(|now| now.saved.id == id)
+        self.finishing.contains(&id) || self.video().is_some_and(|now| now.saved.id == id)
     }
 
-    fn records(&self, id: SessionId) -> bool {
+    fn video(&self) -> Option<Arc<Video>> {
+        self.current()?.video()
+    }
+
+    /// The file is complete. Without a stream, nothing is on air any more then.
+    fn video_ends(&mut self, current: &Current) {
+        *lock(&current.video) = None;
+        if current.live.is_none() {
+            self.now = Now::Nothing;
+        }
+    }
+
+    fn is_on_air(&self, id: SessionId) -> bool {
         match &self.now {
             Now::Nothing => false,
             Now::Starting(session) => *session == id,
@@ -137,7 +180,7 @@ impl Studio {
             state.ticket += 1;
             ticket = state.ticket;
             if let Some(current) = state.current() {
-                current.running.cover();
+                current.on_air.cover();
             }
         });
         Covered { ticket }
@@ -150,7 +193,7 @@ impl Studio {
         self.state.send_if_modified(|state| {
             done = state.ticket == ticket;
             if let (true, Some(current)) = (done, state.current()) {
-                current.running.uncover();
+                current.on_air.uncover();
             }
             false // nobody waits for this
         });
@@ -173,9 +216,11 @@ impl Studio {
             ticket = state.ticket;
             if let Some(current) = state.current() {
                 let mut table = current.table();
-                current.running.hold();
-                current.running.cover();
-                table.cut();
+                let unsent = current.on_air.hold();
+                current.on_air.cover();
+                let now = rooms.clock().now();
+                let in_stream = current.live.is_some();
+                table.cut(in_stream.then(|| now - TimeDelta::from_std(unsent).unwrap_or_default()));
                 held = Some(current.clone());
             }
         });
@@ -249,6 +294,7 @@ impl Studio {
             running,
             finishing: u32::try_from(state.finishing.len()).unwrap_or(u32::MAX),
             last: state.last.clone(),
+            stream_broke: state.stream_broke.clone(),
         }
     }
 
@@ -292,9 +338,9 @@ impl Studio {
 
     /// Whoever deletes a conversation may not take it away under a recording.
     pub async fn may_delete(&self, id: SessionId, with_videos: bool) -> Result<(), Problem> {
-        if self.state.borrow().records(id) {
+        if self.state.borrow().is_on_air(id) {
             return Err(still_recording(
-                "This conversation is being recorded. Stop the recording before you delete it.",
+                "This conversation is being recorded or streamed. End that before you delete it.",
             ));
         }
         if with_videos {
@@ -329,7 +375,7 @@ impl Studio {
         Ok(())
     }
 
-    /// Waits until the recording is saved. An MP4 is made of it at the next start.
+    /// Ends a stream at once, and waits until the recording is saved. An MP4 is made of it at the next start.
     pub async fn close(&self) {
         self.state.send_modify(|state| state.closing = true);
         self.recorder.give_up();
@@ -343,14 +389,16 @@ impl Studio {
         let _ = state.wait_for(is_so).await; // it fails only without a studio
     }
 
-    /// Makes room for a new recording, or says why there is none.
+    /// Makes room for a new recording or stream, or says why there is none.
     async fn reserve(&self, session: SessionId) -> Result<(), Problem> {
         // The conversation before is over, and only its last seconds are still recorded.
         let before = self.state.borrow().current().cloned();
         if let Some(before) = before
+            && before.live.is_none()
             && before.lingers.load(Ordering::Relaxed)
+            && let Some(video) = before.video()
         {
-            self.stop(&before).await;
+            self.stop(&video).await;
         }
         let mut reserved = Ok(());
         self.state.send_modify(|state| {
@@ -359,20 +407,23 @@ impl Studio {
             } else if matches!(state.now, Now::Nothing) {
                 state.now = Now::Starting(session);
                 state.last = None;
-            } else {
+                state.stream_broke = None;
+            } else if state.current().is_some_and(|now| now.live.is_some()) {
                 reserved = Err(Problem::new(
-                    Reason::AlreadyRecording,
-                    "There is a recording already. Stop it before you begin another one.",
+                    Reason::AlreadyLive,
+                    "There is a stream already, and it has one conversation. End it first.",
                 ));
+            } else {
+                reserved = Err(already_recording());
             }
         });
         reserved
     }
 
-    async fn stop(&self, current: &Current) {
-        current.ends.notify_one();
-        let id = current.saved.id;
-        let is_other = |state: &Inside| state.current().is_none_or(|now| now.saved.id != id);
+    async fn stop(&self, video: &Video) {
+        video.ends.notify_one();
+        let id = video.saved.id;
+        let is_other = |state: &Inside| state.video().is_none_or(|now| now.saved.id != id);
         self.wait_until(is_other).await;
     }
 
@@ -412,9 +463,37 @@ impl Studio {
 }
 
 impl Current {
+    fn new(
+        id: Uuid,
+        session: SessionId,
+        on_air: Arc<dyn OnAir>,
+        live: Option<Live>,
+        video: Option<Arc<Video>>,
+        table: Table,
+    ) -> Current {
+        Current {
+            id,
+            session,
+            began: Instant::now(),
+            on_air,
+            live,
+            video: Mutex::new(video),
+            adding: tokio::sync::Mutex::default(),
+            lingers: AtomicBool::new(false),
+            rests: watch::Sender::new(false),
+            table: Mutex::new(table),
+            holding: tokio::sync::Mutex::default(),
+            returns: Notify::new(),
+        }
+    }
+
     /// If somebody panicked while they had it, that is no reason to show what is hidden.
     fn table(&self) -> MutexGuard<'_, Table> {
-        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.table)
+    }
+
+    fn video(&self) -> Option<Arc<Video>> {
+        lock(&self.video).clone()
     }
 
     async fn catch_up(&self, rooms: &Rooms) -> Result<(), StoreError> {
@@ -431,7 +510,10 @@ impl Current {
     fn go_if_over(&self, now: DateTime<Utc>) {
         let mut table = self.table();
         if table.may_go(now) {
-            self.running.come_back();
+            // After the conversation, the viewers of a stream see nothing else any more.
+            if !*self.rests.borrow() {
+                self.on_air.come_back();
+            }
             table.go();
         }
     }
@@ -444,19 +526,48 @@ impl Current {
     }
 
     async fn view(&self) -> RunningView {
-        let running = self.running.clone();
-        let left = spawn_blocking(move || running.time_left()).await;
+        let video = self.video();
+        let records = video.is_some();
+        let time_left = move || video.and_then(|video| video.file.time_left());
+        let left = spawn_blocking(time_left).await;
         let length = self.began.elapsed().as_millis();
-        let problem = self.running.problem();
+        let problem = self.on_air.problem();
         let (holding, hidden) = self.held();
         RunningView {
-            id: self.saved.id,
+            id: self.id,
             session: self.session,
             length_ms: u64::try_from(length).unwrap_or(u64::MAX),
+            records,
+            live: self
+                .live
+                .as_ref()
+                .map(|live| live.view(*self.rests.borrow())),
             seconds_left: left.ok().flatten().map(|left| left.as_secs()),
             problem: problem.map(|problem| problem.to_string()),
             holding,
             hidden,
+        }
+    }
+}
+
+impl Live {
+    fn view(&self, rests: bool) -> LiveView {
+        let Health { link, speed } = self.stream.health();
+        let (link, why) = match link {
+            Link::Connecting => (StreamLink::Connecting, None),
+            Link::Good => (StreamLink::Good, None),
+            Link::Slow => (StreamLink::Slow, None),
+            Link::Again(why) => (StreamLink::Again, Some(why)),
+            Link::Lost(why) => (StreamLink::Lost, Some(why)),
+        };
+        LiveView {
+            link,
+            why,
+            speed,
+            delayed: self.delayed,
+            rests,
+            ends: self.ends.load(Ordering::Relaxed),
+            no_video: lock(&self.no_video).clone(),
         }
     }
 }
@@ -534,9 +645,9 @@ pub async fn start(
 
 /// Answers when the file is complete. Without a recording, this is not an error.
 pub async fn stop(State(rooms): App) -> Json<RecorderView> {
-    let current = rooms.studio.state.borrow().current().cloned();
-    if let Some(current) = current {
-        rooms.studio.stop(&current).await;
+    let video = rooms.studio.state.borrow().video();
+    if let Some(video) = video {
+        rooms.studio.stop(&video).await;
     }
     Json(rooms.studio.view().await)
 }
@@ -545,13 +656,49 @@ pub async fn stop(State(rooms): App) -> Json<RecorderView> {
 /// here: only a draft counts, and in its video there is nothing yet.
 pub async fn discard(State(rooms): App) -> Result<Json<RecorderView>, Problem> {
     let current = rooms.studio.state.borrow().current().cloned();
-    if let Some(current) = current {
+    if let Some(current) = current
+        && let Some(video) = current.video()
+    {
         let session = rooms.store.session(current.session).await?;
         let is_draft = session.status == SessionStatus::Draft;
-        current.unwanted.store(is_draft, Ordering::Relaxed);
-        rooms.studio.stop(&current).await;
+        video.unwanted.store(is_draft, Ordering::Relaxed);
+        rooms.studio.stop(&video).await;
     }
     Ok(Json(rooms.studio.view().await))
+}
+
+/// Only the user does this, after the check screen (LIV-03). Agents and their tools cannot reach the API at all.
+pub async fn go_live(
+    State(rooms): App,
+    Body(asked): Body<GoLiveRequest>,
+) -> Result<Json<RecorderView>, Problem> {
+    let task = {
+        let rooms = rooms.clone();
+        tokio::spawn(async move { begin_stream(&rooms, asked).await })
+    };
+    task.await.unwrap_or_else(|crash| {
+        eprintln!("A stream could not begin: {crash}");
+        Err(failed("This computer could not make a stream."))
+    })?;
+    Ok(Json(rooms.studio.view().await))
+}
+
+pub async fn try_again(State(rooms): App) -> Json<RecorderView> {
+    let current = rooms.studio.state.borrow().current().cloned();
+    if let Some(live) = current.as_ref().and_then(|now| now.live.as_ref()) {
+        live.stream.try_again();
+    }
+    Json(rooms.studio.view().await)
+}
+
+/// Answers at once. What the viewers have not seen yet is still sent, and then the holding screen (LIV-03).
+pub async fn end_stream(State(rooms): App) -> Json<RecorderView> {
+    let current = rooms.studio.state.borrow().current().cloned();
+    if let Some(live) = current.as_ref().and_then(|now| now.live.as_ref()) {
+        live.ends.store(true, Ordering::Relaxed);
+        live.stream.end();
+    }
+    Json(rooms.studio.view().await)
 }
 
 pub async fn cover(State(rooms): App) -> Json<Covered> {
@@ -576,137 +723,341 @@ pub async fn come_back(
 
 async fn begin(rooms: &Arc<Rooms>, session: SessionId) -> Result<(), Problem> {
     let studio = &rooms.studio;
-    if !studio.recorder.is_possible() {
+    let found = may_be_on_air(rooms, session).await?;
+    if found == SessionStatus::Ended {
+        return Err(Problem::new(Reason::Over, "This conversation is over."));
+    }
+    let current = studio.state.borrow().current().cloned();
+    if let Some(current) = current
+        && current.live.is_some()
+        && current.session == session
+    {
+        return add_video(rooms, &current).await;
+    }
+    studio.reserve(session).await?;
+    let begun = record(rooms, session).await;
+    goes(rooms, begun).map(drop)
+}
+
+async fn begin_stream(rooms: &Arc<Rooms>, asked: GoLiveRequest) -> Result<(), Problem> {
+    let GoLiveRequest {
+        session,
+        record,
+        looked,
+    } = asked;
+    if !looked {
+        return Err(Problem::new(
+            Reason::NotLooked,
+            "Look in YouTube Studio first: at the channel, the title, and who can watch.",
+        ));
+    }
+    let studio = &rooms.studio;
+    match may_be_on_air(rooms, session).await? {
+        SessionStatus::Ended => {
+            return Err(Problem::new(Reason::Over, "This conversation is over."));
+        }
+        SessionStatus::Draft => {
+            return Err(Problem::new(
+                Reason::NotStarted,
+                "Start the conversation before you stream it.",
+            ));
+        }
+        _ => {}
+    }
+    let target = youtube::target(rooms).await?;
+    let delayed = target.delayed;
+    // One encoder makes both (LIV-04), so a recording ends here and a new one begins together with the stream.
+    let before = studio.state.borrow().current().cloned();
+    let before = before.filter(|now| now.live.is_none() && now.session == session);
+    if let Some(video) = before.as_ref().and_then(|now| now.video()) {
+        studio.stop(&video).await;
+    }
+    let record = record || before.is_some();
+    studio.reserve(session).await?;
+    let begun = async {
+        let table = table(rooms, session).await?;
+        let recorder = studio.recorder.clone();
+        let begun = spawn_blocking(move || recorder.go_live(session, target)).await;
+        let stream = begun.unwrap_or_else(|crash| Err(RecordProblem::Video(crash.to_string())))?;
+        let live = Live {
+            stream: stream.clone(),
+            delayed,
+            ends: AtomicBool::new(false),
+            no_video: Mutex::default(),
+        };
+        Ok(Current::new(
+            Uuid::new_v4(),
+            session,
+            stream,
+            Some(live),
+            None,
+            table,
+        ))
+    };
+    let begun = begun.await;
+    let current = match goes(rooms, begun) {
+        Ok(current) => current,
+        Err(problem) => {
+            if before.is_some()
+                && let Err(also) = begin(rooms, session).await
+            {
+                eprintln!("The recording does not go on: {also:?}");
+            }
+            return Err(problem);
+        }
+    };
+    if record
+        && let Err(problem) = add_video(rooms, &current).await
+        && let Some(live) = &current.live
+    {
+        *lock(&live.no_video) = Some(problem.message);
+    }
+    Ok(())
+}
+
+/// Says how far the conversation is.
+async fn may_be_on_air(rooms: &Rooms, session: SessionId) -> Result<SessionStatus, Problem> {
+    if !rooms.studio.recorder.is_possible() {
         return Err(Problem::new(
             Reason::CannotRecord,
-            "Hobha can record only on Windows and on a Mac for now.",
+            "Hobha can record and stream only on Windows and on a Mac for now.",
         ));
     }
     let found = rooms.store.session(session).await?;
     if found.kind == SessionKind::Aftertalk {
         return Err(Problem::new(
             Reason::NotInAftertalk,
-            "Private talks are not recorded.",
+            "Private talks are not recorded or streamed.",
         ));
     }
-    if found.status == SessionStatus::Ended {
-        return Err(Problem::new(Reason::Over, "This conversation is over."));
+    Ok(found.status)
+}
+
+/// Only after `reserve`: from now on it is on air, or there is room for another one.
+fn goes(rooms: &Arc<Rooms>, begun: Result<Current, Problem>) -> Result<Arc<Current>, Problem> {
+    let begun = begun.map(Arc::new);
+    rooms.studio.state.send_modify(|state| {
+        state.now = match &begun {
+            Ok(current) => Now::Runs(current.clone()),
+            Err(_) => Now::Nothing,
+        };
+    });
+    let current = begun?;
+    if let Some(video) = current.video() {
+        tokio::spawn(look_after(rooms.clone(), current.clone(), video));
     }
-    studio.reserve(session).await?;
-    let begun = record(rooms, session).await;
-    let (next, answer) = match begun {
-        Ok(current) => (Now::Runs(current.clone()), Ok(current)),
-        Err(problem) => (Now::Nothing, Err(problem)),
+    tokio::spawn(attend(rooms.clone(), current.clone()));
+    Ok(current)
+}
+
+/// Read before anything can be seen. Without this, it could show what the user has hidden.
+async fn table(rooms: &Rooms, session: SessionId) -> Result<Table, Problem> {
+    let hidden = rooms.studio.recordings.held_back(session).await?;
+    Ok(Table::new(&rooms.store.events(session).await?, hidden))
+}
+
+/// The folder for a new video, its name, and when it begins.
+async fn place(
+    rooms: &Rooms,
+    session: SessionId,
+) -> Result<(PathBuf, String, DateTime<Utc>), Problem> {
+    let folder = rooms.videos_folder().await?;
+    let topic = rooms.store.setup(session).await?.topic;
+    let started_at = rooms.clock().now();
+    let day = started_at.with_timezone(&Local).format("%Y-%m-%d");
+    Ok((folder, format!("{day} {topic}"), started_at))
+}
+
+async fn record(rooms: &Rooms, session: SessionId) -> Result<Current, Problem> {
+    let (folder, name, started_at) = place(rooms, session).await?;
+    let table = table(rooms, session).await?;
+    let recorder = rooms.studio.recorder.clone();
+    let begun = spawn_blocking(move || recorder.start(session, &folder, &name)).await;
+    let running = begun.unwrap_or_else(|crash| Err(RecordProblem::Video(crash.to_string())))?;
+    let video = note(rooms, session, running.clone(), started_at).await?;
+    let id = video.saved.id;
+    Ok(Current::new(id, session, running, None, Some(video), table))
+}
+
+/// A stream that is on air is recorded from now on (LIV-04).
+async fn add_video(rooms: &Arc<Rooms>, current: &Arc<Current>) -> Result<(), Problem> {
+    let Some(live) = &current.live else {
+        return Err(already_recording());
     };
-    studio.state.send_modify(|state| state.now = next);
-    let current = answer?;
-    tokio::spawn(look_after(rooms.clone(), current));
+    let _others_wait = current.adding.lock().await;
+    if current.video().is_some() {
+        return Err(already_recording());
+    }
+    let ends = live.ends.load(Ordering::Relaxed) || live.stream.is_over();
+    if ends || current.lingers.load(Ordering::Relaxed) {
+        return Err(Problem::new(Reason::Over, "This stream is nearly over."));
+    }
+    let (folder, name, started_at) = place(rooms, current.session).await?;
+    let stream = live.stream.clone();
+    let begun = spawn_blocking(move || stream.record(&folder, &name)).await;
+    let file = begun.unwrap_or_else(|crash| Err(RecordProblem::Video(crash.to_string())))?;
+    let video = note(rooms, current.session, file, started_at).await?;
+    rooms.studio.state.send_modify(|state| {
+        *lock(&current.video) = Some(video.clone());
+        state.last = None;
+    });
+    *lock(&live.no_video) = None;
+    tokio::spawn(look_after(rooms.clone(), current.clone(), video));
     Ok(())
 }
 
-/// Only after `reserve`.
-async fn record(rooms: &Rooms, session: SessionId) -> Result<Arc<Current>, Problem> {
-    let studio = &rooms.studio;
-    let folder = rooms.videos_folder().await?;
-    let topic = rooms.store.setup(session).await?.topic;
-    // Read before the recording begins. Without this, it could show what the user has hidden.
-    let hidden = studio.recordings.held_back(session).await?;
-    let table = Table::new(&rooms.store.events(session).await?, hidden);
-    let started_at = rooms.clock().now();
-    let day = started_at.with_timezone(&Local).format("%Y-%m-%d");
-    let name = format!("{day} {topic}");
-    let recorder = studio.recorder.clone();
-    let begun = spawn_blocking(move || recorder.start(session, &folder, &name)).await;
-    let running = begun.unwrap_or_else(|crash| Err(RecordProblem::Video(crash.to_string())))?;
+/// Saves where the new video is.
+async fn note(
+    rooms: &Rooms,
+    session: SessionId,
+    file: Arc<dyn Filing>,
+    started_at: DateTime<Utc>,
+) -> Result<Arc<Video>, Problem> {
     let saved = SavedRecording {
         id: Uuid::new_v4(),
         session: Some(session),
-        file: running.file().to_string_lossy().into_owned(),
+        file: file.file().to_string_lossy().into_owned(),
         started_at,
         ended_at: None,
         bytes: None,
     };
-    if let Err(error) = studio.recordings.add_recording(&saved).await {
+    if let Err(error) = rooms.studio.recordings.add_recording(&saved).await {
         // Nobody would ever find it. It has only a moment of a covered picture.
         let _ = spawn_blocking(move || {
-            let _ = running.stop();
-            fs::remove_file(running.file())
+            let _ = file.stop();
+            fs::remove_file(file.file())
         })
         .await;
         return Err(error.into());
     }
-    Ok(Arc::new(Current {
+    Ok(Arc::new(Video {
         saved,
-        session,
-        began: Instant::now(),
-        running,
+        file,
         ends: Notify::new(),
         unwanted: AtomicBool::new(false),
-        lingers: AtomicBool::new(false),
-        table: Mutex::new(table),
-        holding: tokio::sync::Mutex::default(),
-        returns: Notify::new(),
     }))
 }
 
-/// Waits for whatever ends this recording, and then saves it.
-async fn look_after(rooms: Arc<Rooms>, current: Arc<Current>) {
-    let over = async {
-        conversation_ends(&rooms, &current).await;
-        current.lingers.store(true, Ordering::Relaxed);
-        sleep(AFTER_THE_END).await;
-    };
+/// Waits for whatever ends this video, and then saves it.
+async fn look_after(rooms: Arc<Rooms>, current: Arc<Current>, video: Arc<Video>) {
+    let mut rests = current.rests.subscribe();
     let breaks = async {
-        while !current.running.is_over() {
+        while !video.file.is_over() {
             sleep(LOOK).await;
         }
     };
     tokio::select! {
-        () = over => {}
+        _ = rests.wait_for(|rests| *rests) => {}
         () = breaks => {}
-        () = bring_back(&rooms, &current) => {}
-        () = current.ends.notified() => {}
+        () = video.ends.notified() => {}
         () = closed(rooms.closing()) => {}
     }
-    let running = current.running.clone();
-    let recorded = spawn_blocking(move || running.stop()).await;
-    if let Err(error) = current.catch_up(&rooms).await {
-        eprintln!("The end of what a video may not show is not known exactly: {error}");
+    let file = video.file.clone();
+    let recorded = spawn_blocking(move || file.stop()).await;
+    if current.live.is_none() {
+        hides_no_more(&rooms, &current).await;
     }
-    rooms.studio.save_grown(&current).await;
-    let others_wait = current.holding.lock().await; // a click that is still being saved
-    let hidden = current.table().end();
-    if let Some(part) = hidden {
-        rooms.studio.save_hidden(&current, part).await;
-    }
-    drop(others_wait);
     let recorded = recorded.unwrap_or_else(|crash| Recorded {
-        file: current.running.file().to_owned(),
+        file: video.file.file().to_owned(),
         length: Duration::ZERO,
         bytes: 0,
         why: Why::Failed(crash.to_string()),
     });
-    if current.unwanted.load(Ordering::Relaxed) {
-        return throw_away(&rooms.studio, &current).await;
+    if video.unwanted.load(Ordering::Relaxed) {
+        return throw_away(&rooms.studio, &current, &video).await;
     }
     let is_closing = *rooms.closing().borrow();
-    save(&rooms.studio, &current, recorded, is_closing).await;
+    save(&rooms.studio, &current, &video, recorded, is_closing).await;
 }
 
-async fn throw_away(studio: &Studio, current: &Current) {
-    let file = current.saved.file.clone();
+/// The last picture is made, so the hidden part ends here at the latest.
+async fn hides_no_more(rooms: &Rooms, current: &Current) {
+    if let Err(error) = current.catch_up(rooms).await {
+        eprintln!("The end of what a video may not show is not known exactly: {error}");
+    }
+    rooms.studio.save_grown(current).await;
+    let _others_wait = current.holding.lock().await; // a click that is still being saved
+    let hidden = current.table().end();
+    if let Some(part) = hidden {
+        rooms.studio.save_hidden(current, part).await;
+    }
+}
+
+/// Listens to the conversation for as long as something is on air, and takes the holding screen away.
+async fn attend(rooms: Arc<Rooms>, current: Arc<Current>) {
+    let studio = &rooms.studio;
+    let live = current.live.as_ref();
+    let over = async {
+        let Some(live) = live else {
+            let is_other = |state: &Inside| state.current().is_none_or(|now| now.id != current.id);
+            return studio.wait_until(is_other).await;
+        };
+        while !live.stream.is_over() {
+            sleep(LOOK).await;
+        }
+    };
+    let talk = async {
+        conversation_ends(&rooms, &current).await;
+        current.lingers.store(true, Ordering::Relaxed);
+        sleep(AFTER_THE_END).await;
+        // The holding screen that the user has chosen cannot go between these two.
+        let _table = current.table();
+        current.rests.send_replace(true);
+        if let Some(live) = live {
+            live.stream.rest();
+        }
+    };
+    let closes = async {
+        closed(rooms.closing()).await;
+        if let Some(live) = live {
+            live.stream.end_at_once();
+        }
+    };
+    let others = async {
+        tokio::join!(talk, closes, bring_back(&rooms, &current));
+    };
+    tokio::select! {
+        () = over => {}
+        () = others => {}
+    }
+    let Some(live) = live else {
+        return;
+    };
+    let no_new_video = current.adding.lock().await;
+    studio.wait_until(|_| current.video().is_none()).await;
+    hides_no_more(&rooms, &current).await;
+    let broke = live.stream.broke();
+    if let Some(reason) = &broke {
+        eprintln!("A stream broke off: {reason}");
+    }
+    studio.state.send_modify(|state| {
+        state.now = Now::Nothing;
+        state.stream_broke = broke
+            .map(|_| "The stream has ended, because this computer could not go on with it.".into());
+    });
+    drop(no_new_video);
+}
+
+async fn throw_away(studio: &Studio, current: &Current, video: &Video) {
+    let file = video.saved.file.clone();
     if let Err(error) = on_the_disk(move || fs::remove_file(file)).await {
         eprintln!("An empty recording could not be deleted: {error}");
     }
-    if let Err(error) = studio.recordings.forget_recording(current.saved.id).await {
+    if let Err(error) = studio.recordings.forget_recording(video.saved.id).await {
         eprintln!("An empty recording could not be forgotten: {error}");
     }
-    studio.state.send_modify(|state| state.now = Now::Nothing);
+    studio.state.send_modify(|state| state.video_ends(current));
 }
 
-async fn save(studio: &Studio, current: &Current, recorded: Recorded, is_closing: bool) {
-    let mut saved = current.saved.clone();
-    let length = chrono::TimeDelta::from_std(recorded.length).unwrap_or_default();
+async fn save(
+    studio: &Studio,
+    current: &Current,
+    video: &Video,
+    recorded: Recorded,
+    is_closing: bool,
+) {
+    let mut saved = video.saved.clone();
+    let length = TimeDelta::from_std(recorded.length).unwrap_or_default();
     saved.ended_at = Some(saved.started_at + length);
     saved.bytes = Some(recorded.bytes);
     if let Err(error) = studio.recordings.change_recording(&saved).await {
@@ -724,7 +1075,7 @@ async fn save(studio: &Studio, current: &Current, recorded: Recorded, is_closing
     };
     let id = saved.id;
     studio.state.send_modify(|state| {
-        state.now = Now::Nothing;
+        state.video_ends(current);
         if !is_closing {
             state.finishing.insert(id);
         }
@@ -792,6 +1143,18 @@ async fn on_the_disk<T: Send + 'static>(
 ) -> io::Result<T> {
     let done = spawn_blocking(work).await;
     done.unwrap_or_else(|crash| Err(io::Error::other(crash)))
+}
+
+/// If somebody panicked while they had it, the rest of Hobha goes on.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn already_recording() -> Problem {
+    Problem::new(
+        Reason::AlreadyRecording,
+        "There is a recording already. Stop it before you begin another one.",
+    )
 }
 
 fn still_recording(message: &str) -> Problem {

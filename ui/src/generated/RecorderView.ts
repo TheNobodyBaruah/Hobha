@@ -17,4 +17,8 @@ finishing: number,
 /**
  * The last one that ended since Hobha was started.
  */
-last: LastRecording | null, };
+last: LastRecording | null, 
+/**
+ * Why the last stream ended by itself, for people to read (LIV-08).
+ */
+stream_broke: string | null, };
