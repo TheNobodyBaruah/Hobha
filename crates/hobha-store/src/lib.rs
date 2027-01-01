@@ -165,6 +165,42 @@ pub struct AppSettings {
     pub voice_speed: Speed,
     /// Where recordings go (REC-02). Nothing for the folder `Hobha` in the user's videos.
     pub recordings: Option<String>,
+    /// Where a stream goes (LIV-01). The key is not in here (SEC-01).
+    pub stream: StreamChoices,
+}
+
+/// How the user streams. Nothing of it is secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamChoices {
+    /// Of YouTube's server.
+    pub address: Option<String>,
+    /// There is a key in the keychain.
+    pub has_key: bool,
+    pub size: StreamSize,
+    /// Everybody sees it about 10 seconds later, so that the holding screen can take back what was just said (LIV-07).
+    pub delayed: bool,
+}
+
+impl Default for StreamChoices {
+    fn default() -> StreamChoices {
+        StreamChoices {
+            address: None,
+            has_key: false,
+            size: StreamSize::default(),
+            delayed: true,
+        }
+    }
+}
+
+/// How many lines the picture of a stream has (LIV-05).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamSize {
+    #[default]
+    P1080,
+    /// For a slow connection.
+    P720,
 }
 
 /// Who searches the web for the agents. The key is not in here (SEC-01).
@@ -246,6 +282,7 @@ impl Default for AppSettings {
             sound_effects: true,
             voice_speed: Speed::default(),
             recordings: None,
+            stream: StreamChoices::default(),
         }
     }
 }

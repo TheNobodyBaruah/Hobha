@@ -26,6 +26,7 @@ mod voices;
 mod web;
 mod wire;
 mod workspaces;
+mod youtube;
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -60,8 +61,8 @@ pub use wire::{
     NewWay, PickRequest, PromptPreview, ProviderRequest, ProviderView, RecordRequest, RecorderView,
     RecordingView, RunningView, SampleRequest, SandboxState, SandboxView, SavedAgentRequest,
     SayRequest, SearchModelView, SearchRequest, SearchView, SessionView, ShotRequest, SkipRequest,
-    ThinkingSupport, ThinkingView, ToolSource, ToolView, UncoverRequest, Update, VideoState,
-    VoiceView, VoicesView, WebSearchRequest, WebSearchView,
+    StreamRequest, StreamView, ThinkingSupport, ThinkingView, ToolSource, ToolView, UncoverRequest,
+    Update, VideoState, VoiceView, VoicesView, WebSearchRequest, WebSearchView,
 };
 
 use guard::Guard;

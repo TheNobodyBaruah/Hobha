@@ -21,6 +21,7 @@ mod recorder;
 mod seen;
 mod speech;
 mod tape;
+mod target;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod window;
 
@@ -40,6 +41,7 @@ pub use recorder::{
 pub use seen::{Picture, Seen};
 pub use speech::VOICE_RATE;
 pub use tape::Tape;
+pub use target::{BadAddress, StreamAddress, StreamKey};
 pub use window::{AppWindow, CaptureProblem, Shown, Watching, WindowCapture};
 
 /// If somebody panicked while they had it, a few numbers may be wrong. That is no reason to go silent for good.

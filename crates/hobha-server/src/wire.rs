@@ -7,7 +7,7 @@ use hobha_domain::{
 };
 use hobha_store::{
     HttpSettings, ModelChoice, Movement, NewSession, ProviderKind, Quality, RoomTheme,
-    SearchService, ServerWay, StageLook,
+    SearchService, ServerWay, StageLook, StreamSize,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -617,6 +617,29 @@ pub struct Covered {
 #[serde(deny_unknown_fields)]
 pub struct UncoverRequest {
     pub ticket: u64,
+}
+
+/// How the user streams to YouTube (LIV-01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StreamView {
+    /// The key itself never leaves the keychain (SEC-01).
+    pub has_key: bool,
+    /// Of YouTube's server. Empty if the user has not entered one.
+    pub address: String,
+    pub size: StreamSize,
+    /// Everybody sees it about 10 seconds later (LIV-07).
+    pub delayed: bool,
+}
+
+/// It has no `Debug`, because there can be a key in it.
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct StreamRequest {
+    pub address: String,
+    /// Without one, the saved key stays.
+    pub key: Option<String>,
+    pub size: StreamSize,
+    pub delayed: bool,
 }
 
 /// The conversation that an after-talk follows.

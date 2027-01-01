@@ -424,6 +424,12 @@ async fn the_users_choices_are_kept(store: Store) {
             sound_effects: false,
             voice_speed: Speed::Fastest,
             recordings: Some(r"D:\Videos".into()),
+            stream: StreamChoices {
+                address: Some("rtmps://a.rtmps.youtube.com/live2".into()),
+                has_key: true,
+                size: StreamSize::P720,
+                delayed: false,
+            },
         };
         store.save_app_settings(&settings).await.unwrap();
         assert_eq!(store.app_settings().await.unwrap(), settings);

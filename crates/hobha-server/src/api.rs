@@ -9,7 +9,7 @@ use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router, middleware};
 use futures::{Stream, StreamExt};
 use hobha_context::system_prompt;
@@ -42,7 +42,7 @@ use crate::wire::{
     NewSessionRequest, PickRequest, PrivateTalkView, PromptPreview, SayRequest, SessionView,
     ShotRequest, SkipRequest, Update,
 };
-use crate::{http_tools, mcp, studio};
+use crate::{http_tools, mcp, studio, youtube};
 
 pub type App = State<Arc<Rooms>>;
 pub type Done = Result<StatusCode, Problem>;
@@ -76,6 +76,8 @@ pub fn router(rooms: Arc<Rooms>, guard: Arc<Guard>) -> Router {
         .route("/api/recordings/uncover", post(studio::uncover))
         .route("/api/recordings/holding-screen", post(studio::hold))
         .route("/api/recordings/come-back", post(studio::come_back))
+        .route("/api/stream", get(youtube::read).put(youtube::save))
+        .route("/api/stream/key", delete(youtube::delete_key))
         .route("/api/tools", get(list_tools))
         .route("/api/sandbox", get(read_sandbox))
         .route("/api/sandbox/image", post(get_image))
