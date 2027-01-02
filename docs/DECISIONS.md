@@ -2,6 +2,39 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: Wispling, Petalmoth, Starlet and the user in the realistic look (M9.5, part 2, group 3, STG-07, STG-12, STG-14, STG-15, STG-16)
+
+- **The same decisions as for the groups before.** They have 23,350, 24,972, 24,942 and 24,754 triangles. Now all ten creatures and the user have a finer model, and the whole scene
+  has less than the 400,000 that the owner allowed.
+- **The user stays today's toy figure (the owner's choice).** It is no likeness: no photo was used. New are locks of hair, a jacket of cloth with a zip, hands with fingers, and
+  shoes. The glasses have no panes, as before, so that every expression is seen.
+- **Four new kinds of surfaces:** `hide` (the skin of a person, because `skin` is painted steel), `hair`, `cloth` and `wing`. They use the picture of velvet that is there already, in
+  other sizes. So there is no new picture and no new dependency.
+- **Wings are dry.** The fins of Dewdrop have drops of water on them, which does not fit a moth.
+- **Petalmoth's collar is made of single locks.** As one melted shape, it looked like wax.
+- **Starlet's star still shines,** now in an edge of gold. The tiny stars in its velvet shine too, with six triangles each. The whiskers
+  of all three, the noses of Wispling and Petalmoth, and the antennae like feathers come from the owner's pictures.
+- **A test makes sure that only Clankcub is made of painted steel,** because a part without a kind gets that one.
+- The seven older models did not change: made again, they are the same byte for byte.
+
+**Measured** with both versions in turns, in a hidden browser, with all ten and the user:
+
+| | Group 2 | Group 3 |
+|---|---|---|
+| Realistic, High, whole table | 11.8 to 12.2 ms | 12.1 to 12.4 ms |
+| Realistic, High, Starlet from near | 9.7 to 9.9 ms | 10.5 to 10.7 ms |
+| Realistic, Medium, whole table | 10.0 to 10.3 ms | 10.7 to 10.9 ms |
+| Realistic, Low, whole table | 6.3 to 6.6 ms | 6.6 to 7.0 ms |
+| Drawn, High, whole table | 8.8 to 8.9 ms | 8.6 to 8.9 ms |
+| Opening the realistic room, the very first time in a new browser | 5.0 to 5.1 s | 5.7 s |
+| Opening it first after the browser was started again | 1.4 s | 1.5 to 1.6 s |
+| Opening it after that | 1.2 to 1.4 s | 1.3 to 1.5 s |
+| Memory of the whole browser, realistic | 1,338 to 1,606 MB | 1,375 to 1,611 MB |
+
+- **The very first opening was not measured before.** The graphics card prepares all surfaces then, and the browser keeps the result. The entries below say only how long the later ones take.
+- After opening and closing it eight times, nothing was left over.
+- Not measured: the real window, a recording, a Mac, and a weaker computer.
+
 ## 2027-01-02: Emberling, Sproutkin and Voltkit in the realistic look (M9.5, part 2, group 2, STG-07, STG-12, STG-14, STG-15, STG-16)
 
 - **The same decisions as for group 1:** the known shapes, velvet instead of fur, round shiny eyes, and at most 25,000 triangles for each. They have 24,688, 24,658 and 24,946.

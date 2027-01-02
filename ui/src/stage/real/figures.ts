@@ -21,6 +21,10 @@ const EYES: Partial<Record<Who, Partial<FaceColours>>> = {
   sproutkin: { iris: '#6d8f35', lid: '#4f8a38', line: '#1f2e17', shut: '#1c2a15' },
   voltkit: { iris: '#a8742a', lid: '#3b3634', line: '#141112', shut: '#f3dfae' },
   frostpip: { iris: '#4f93ad', lid: '#d8ecf4', line: '#243a47', shut: '#243a47' },
+  wispling: { iris: '#c4841a', lid: '#7a52bd', line: '#221535', shut: '#ffd95e' },
+  petalmoth: { iris: '#8a3f5e', lid: '#e07f9f', line: '#3a1524', shut: '#3a1524' },
+  starlet: { iris: '#5d6fc4', lid: '#333a86', line: '#10122c', shut: '#c9cdf2' },
+  user: { iris: '#6b4428', lid: '#d99c6c', line: '#2b1d18', shut: '#2b1d18' },
 }
 
 export class Figures {

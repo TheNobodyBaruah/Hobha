@@ -24,10 +24,11 @@ const kindOf = ({ material }: Mesh) => (material as { name: string }).name
 afterEach(() => vi.restoreAllMocks())
 
 test('stg-16 the finer characters have all parts that move, a recipe for every surface, and the height of the drawn ones', async () => {
-  expect([...FINE].sort()).toEqual(['clankcub', 'dewdrop', 'emberling', 'frostpip', 'pebblepuff', 'sproutkin', 'voltkit'])
+  expect([...FINE].sort()).toEqual(Object.keys(CAST).sort())
   for (const who of FINE) {
     const [fine, drawn] = [await file(`fine/${who}`), await file(`models/${who}`)]
     for (const mesh of meshes(fine)) expect(isSkin(kindOf(mesh)) || ['glow', 'eyes', 'mouth'].includes(kindOf(mesh)), `${who}: ${kindOf(mesh)}`).toBe(true)
+    expect(meshes(fine).some((mesh) => kindOf(mesh) === 'skin'), `${who}: \`skin\` is painted steel`).toBe(who === 'clankcub')
     finished(who, fine, undefined, (kind) => skinOf(kind, {})).dispose() // throws if a part is missing
     const high = (one: Group) => new Box3().setFromObject(one).max.y
     expect(Math.abs(high(fine) - high(drawn)), who).toBeLessThan(0.05)
@@ -64,7 +65,7 @@ test('stg-16 a finer character whose file is broken keeps its drawn shape, and a
 
 test('stg-16 each kind of surface has a program of its own, and works without its pictures', () => {
   const pictures = { stains: new Texture(), wet: new Texture(), rock: new Texture(), velvet: new Texture() }
-  const kinds = ['wet', 'rock', 'velvet', 'crystal', 'ice', 'water', 'fin', 'mist', 'skin', 'steel', 'rubber']
+  const kinds = ['wet', 'rock', 'velvet', 'crystal', 'ice', 'water', 'fin', 'mist', 'skin', 'steel', 'rubber', 'hide', 'hair', 'cloth', 'wing']
   const keys = kinds.map((kind) => skinOf(kind, pictures).customProgramCacheKey())
   expect(new Set(keys).size, 'three.js would draw two of them in the same way').toBe(kinds.length)
   for (const kind of kinds) expect(skinOf(kind, {}).name).toBe(kind)
