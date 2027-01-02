@@ -56,5 +56,8 @@ fn prd_10_the_typescript_types_are_written() {
     UncoverRequest::export_all(&config).unwrap();
     Held::export_all(&config).unwrap();
     ComeBackRequest::export_all(&config).unwrap();
+    StreamView::export_all(&config).unwrap();
+    GoLiveRequest::export_all(&config).unwrap();
+    StreamRequest::export_all(&config).unwrap();
     Problem::export_all(&config).unwrap();
 }

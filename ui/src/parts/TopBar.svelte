@@ -4,7 +4,7 @@
   import type { Choices } from '../choices.svelte'
   import type { Talk } from '../talk.svelte'
   import { exportConversation } from '../tauri'
-  import { clock, opening, turnCount } from '../words'
+  import { clock, NO_STREAM, opening, turnCount } from '../words'
   import Name from './Name.svelte'
   import RecordButton from './RecordButton.svelte'
   import StopButton from './StopButton.svelte'
@@ -79,6 +79,10 @@
     return talk.waiting ? 'Waiting for you' : 'Running'
   })
 
+  /** The stream would begin without the holding screen, and only "Come back" may end that (LIV-07). */
+  const heldBack = $derived(recorded && (air.held || air.returns))
+  const streams = $derived(session?.status === 'running' || session?.status === 'paused')
+
   const turns = $derived.by(() => {
     if (!session) return ''
     const limit = session.settings.turn_limit
@@ -139,16 +143,36 @@
         <button class="main" onclick={() => talk.start()}>Start</button>
       {:else}
         <RecordButton {talk} {air} />
+        {#if streams && air.now && !air.live}
+          <button
+            class="quiet"
+            aria-expanded={talk.shows.live}
+            disabled={!air.now.is_possible || (air.session !== null && !recorded) || heldBack}
+            title={!air.now.is_possible
+              ? NO_STREAM
+              : heldBack
+                ? 'Come back from the holding screen first'
+                : 'Shows this conversation on your YouTube channel. Hobha asks you to check everything first.'}
+            onclick={() => Object.assign(talk.shows, { live: !talk.shows.live, change: false })}>Go live…</button
+          >
+        {/if}
         {#if session.status !== 'ending'}
           {#if left !== null}<button class="quiet" onclick={() => talk.fiveMinutesMore()}>+5 minutes</button>{/if}
-          <button class="quiet" aria-expanded={changing} onclick={() => (changing = !changing)}>Change…</button>
+          <button
+            class="quiet"
+            aria-expanded={changing}
+            onclick={() => {
+              talk.shows.live = false
+              changing = !changing
+            }}>Change…</button
+          >
           {#if session.status === 'paused' || talk.pausing}
             <button onclick={() => talk.resume()}>Continue</button>
           {:else}
             <button onclick={() => talk.pause()}>Pause</button>
           {/if}
         {/if}
-        <StopButton {talk} {choices} />
+        <StopButton {talk} {choices} {air} />
       {/if}
     </div>
   </div>

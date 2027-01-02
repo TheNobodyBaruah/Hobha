@@ -10,6 +10,11 @@ use crate::wire::{HoldingView, Update};
 /// How long the scene of a shot takes (ELM-07).
 const SCENE: TimeDelta = TimeDelta::seconds(4);
 
+/// So late can the page show what has happened.
+const SHOWN_LATE: TimeDelta = TimeDelta::seconds(1);
+/// What is older was sent long ago.
+const SENT_LONG_AGO: TimeDelta = TimeDelta::seconds(60);
+
 /// What a recording has to know of its conversation.
 #[derive(Default)]
 pub struct Table {
@@ -18,6 +23,10 @@ pub struct Table {
     open: Option<Open>,
     /// The last turn that is over and in which something was said. A turn is named by the event that began it.
     spoke: Option<Seq>,
+    /// What was seen or heard lately, and until when. A turn is named by the event that began it.
+    lately: Vec<(DateTime<Utc>, Seq)>,
+    /// In a stream: what came after this was not sent yet when the holding screen came.
+    unsent: Option<DateTime<Utc>>,
     /// When the last shot was fired, until the next turn.
     shot: Option<DateTime<Utc>>,
     /// The user has fired, and the shot waits for the end of a turn.
@@ -108,6 +117,11 @@ impl Table {
             return;
         }
         self.last = Some(event.seq);
+        if let Some(seen) = self.seen_in(event) {
+            self.lately
+                .retain(|(until, _)| event.at - until < SENT_LONG_AGO);
+            self.lately.push((event.at, seen));
+        }
         match &event.payload {
             EventPayload::TurnStarted { .. } => {
                 self.open = Some(Open {
@@ -153,6 +167,29 @@ impl Table {
         }
     }
 
+    /// What `event` is the end of: the turn of an agent, or only itself. Nothing if nobody could see or hear anything.
+    fn seen_in(&self, event: &Event) -> Option<Seq> {
+        let open = self.open.as_ref();
+        match &event.payload {
+            // Those say nothing that is over already.
+            EventPayload::TurnStarted { .. }
+            | EventPayload::ThoughtRecorded { .. }
+            | EventPayload::ToolCallRequested { .. } => None,
+            EventPayload::TurnCancelled { .. } => open
+                .filter(|open| open.words || open.thought)
+                .map(|open| open.began),
+            EventPayload::MessageCommitted {
+                author: Author::Agent(_),
+                ..
+            }
+            | EventPayload::ShotFired {
+                shooter: Author::Agent(_),
+                ..
+            } => Some(open.map_or(event.seq, |open| open.began)),
+            _ => Some(event.seq),
+        }
+    }
+
     /// Has the user fired, and the shot still waits for the end of a turn (ELM-14)?
     pub fn shot_waits(&mut self, waits: bool) {
         self.shot_waits = waits;
@@ -163,9 +200,13 @@ impl Table {
         self.grown.take()
     }
 
-    /// The holding screen comes. What it hides is said by [`Table::hides`], when the newest events are known.
-    pub fn cut(&mut self) {
+    /// The holding screen comes. What it hides is said by [`Table::hides`], when the newest events are known. A stream says
+    /// since when nothing was sent.
+    pub fn cut(&mut self, unsent: Option<DateTime<Utc>>) {
         if !self.over {
+            if self.hold == Hold::Off {
+                self.unsent = unsent;
+            }
             self.number += 1;
             self.hold = Hold::On;
         }
@@ -179,7 +220,11 @@ impl Table {
         let from = self.now.unwrap_or_else(|| {
             // Nobody clicks as fast as the next agent begins. So the last message that is over is always hidden too.
             let open = self.open.as_ref().map(|open| open.began);
-            self.spoke.or(open).unwrap_or(self.last().next())
+            let said = self.spoke.or(open).unwrap_or(self.last().next());
+            let unsent = self.unsent.map(|since| since - SHOWN_LATE);
+            let lately = self.lately.iter();
+            let not_sent = lately.filter(|(until, _)| unsent.is_some_and(|since| *until >= since));
+            not_sent.map(|(_, seq)| *seq).fold(said, Seq::min)
         });
         self.now = Some(from);
         Some(self.set(HeldBack { from, to: None }))
@@ -343,10 +388,20 @@ mod tests {
         }
 
         fn held(&mut self) -> u64 {
-            self.table.cut();
+            self.table.cut(None);
             let part = self.table.hides().unwrap();
             assert_eq!(part.to, None);
             part.from.0
+        }
+
+        /// The same in a stream, where the last `seconds` were not sent yet.
+        fn held_live(&mut self, seconds: i64) -> u64 {
+            self.table.cut(Some(self.now - TimeDelta::seconds(seconds)));
+            self.table.hides().unwrap().from.0
+        }
+
+        fn later(&mut self, seconds: i64) {
+            self.now += TimeDelta::seconds(seconds);
         }
 
         /// Where the hidden part ends.
@@ -396,6 +451,89 @@ mod tests {
         assert!(trial.may_go());
         // The next one begins after the hidden part.
         assert!(trial.table.hidden()[0].to.unwrap() < Seq(trial.begins()));
+    }
+
+    /// With the delay, more than one message can be on its way to the viewers. None of them has seen any of these.
+    #[test]
+    fn liv_07_in_a_stream_everything_that_was_not_sent_yet_is_hidden() {
+        let mut trial = Trial::new();
+        trial.says();
+        trial.later(20);
+        let first = trial.says();
+        for _ in 0..3 {
+            trial.later(2);
+            trial.says();
+        }
+        trial.begins();
+        trial.later(2);
+        assert_eq!(trial.held_live(10), first);
+
+        // A message that began long ago, but of which the last words were not sent yet.
+        let mut trial = Trial::new();
+        let long = trial.begins();
+        trial.words(long);
+        trial.later(60);
+        trial.ends();
+        trial.says();
+        trial.later(9);
+        trial.says();
+        assert_eq!(trial.held_live(10), long);
+    }
+
+    #[test]
+    fn liv_07_in_a_stream_a_message_of_the_user_is_hidden_too() {
+        for shoots in [true, false] {
+            let mut trial = Trial::new();
+            trial.says();
+            trial.later(20);
+            let payload = if shoots {
+                shot(Author::User)
+            } else {
+                serde_json::from_value(serde_json::json!({
+                    "kind": "MessageCommitted",
+                    "payload": { "author": "user", "text": "My address", "to": null, "replying_to": null, "cut_off": false }
+                }))
+                .unwrap()
+            };
+            let mine = trial.happens(payload);
+            trial.later(3);
+            trial.says();
+            trial.later(3);
+            trial.says();
+            assert_eq!(trial.held_live(10), mine);
+        }
+    }
+
+    /// The page shows an event a moment after it was written down.
+    #[test]
+    fn liv_07_in_a_stream_what_was_written_down_just_before_counts_as_not_sent() {
+        let mut trial = Trial::new();
+        trial.later(20);
+        let first = trial.says();
+        trial.now += TimeDelta::milliseconds(10_500);
+        trial.says();
+        trial.says();
+        assert_eq!(trial.held_live(10), first);
+    }
+
+    #[test]
+    fn liv_07_in_a_stream_what_the_viewers_have_seen_is_not_hidden() {
+        let mut trial = Trial::new();
+        trial.says();
+        trial.later(20);
+        trial.says();
+        trial.later(20);
+        // Only the last message, as in a recording.
+        let last = trial.says();
+        assert_eq!(trial.held_live(10), last);
+        trial.later(1);
+        trial.back();
+        trial.table.go();
+        // The second screen takes back 10 seconds too, and there is the first hidden part.
+        trial.later(1);
+        trial.says();
+        assert_eq!(trial.held_live(10), last);
+        assert_eq!(trial.table.hidden().len(), 1);
     }
 
     /// The bad sentence was the last one, and the next agent has begun to think or nobody has.
@@ -617,10 +755,10 @@ mod tests {
             let mut trial = Trial::new();
             let turn = trial.says();
             if before {
-                trial.table.cut(); // the click was not worked out yet
+                trial.table.cut(None); // the click was not worked out yet
             }
             let ended = trial.table.end();
-            trial.table.cut();
+            trial.table.cut(None);
             assert_eq!(trial.table.hides(), None);
             assert_eq!(trial.table.holding(), None);
             let to = Some(trial.table.last());

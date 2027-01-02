@@ -126,6 +126,7 @@
   const secret = $derived.by(() => {
     if (!air?.session) return ''
     if (screen !== 'talk' || after?.on === 'talk' || talk?.id !== air.session) return 'while you look at something else'
+    if (air.asksEnd) return 'while Hobha asks about the end of the stream'
     return talk.secret(air.showThoughts)
   })
   $effect(() => {
@@ -153,7 +154,7 @@
   $effect(() => {
     if (!air?.now) return
     const { running, finishing, last } = air.now
-    const now = [running?.id, finishing, last?.id].join()
+    const now = [running?.id, running?.records, finishing, last?.id].join()
     if (videos && videos !== now) untrack(() => void talk?.refresh())
     videos = now
   })
@@ -230,7 +231,7 @@
             {#if elsewhere.question}
               <button class="main" onclick={() => show('talk')}>{elsewhere.name({ agent: elsewhere.question.agent })} asks you something</button>
             {/if}
-            <StopButton talk={elsewhere} {choices} />
+            <StopButton talk={elsewhere} {choices} air={status.air} />
             {#if elsewhere.problem}<span class="problem" role="alert">{elsewhere.problem}</span>{/if}
           </span>
         {/if}
@@ -290,7 +291,7 @@
         />
       {:else if view === 'talk' && talk}
         {#key talk}
-          <Conversation api={status.api} {talk} {choices} air={status.air} bind:share named={!menu || over} onleave={() => (screen = 'new')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
+          <Conversation api={status.api} {talk} {choices} air={status.air} bind:share named={!menu || over} onleave={() => (screen = 'new')} onsettings={() => (screen = 'settings')} onaftertalk={(agent) => openAfter(ready, talk!, agent)} />
         {/key}
       {:else}
         <NewConversation

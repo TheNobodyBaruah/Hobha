@@ -11,16 +11,21 @@ mod effects;
 mod feed;
 mod ffmpeg;
 mod fit;
+mod flv;
+mod late;
 #[cfg(target_os = "macos")]
 mod mac;
 mod mixer;
 mod player;
 mod recorder;
+mod rtmp;
 // Hobha cannot take pictures of its window on Linux yet, so only the tests use all of these two there.
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod seen;
+mod sender;
 mod speech;
 mod tape;
+mod target;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod window;
 
@@ -34,12 +39,14 @@ pub use ffmpeg::Ffmpeg;
 pub use mixer::{Frame, Mixer, Of, RATE};
 pub use player::Player;
 pub use recorder::{
-    FreeSpace, PICTURE_DELAY, RecordProblem, RecordWindow, Recorded, Recorder, Recording, Running,
-    Why, disk, time_left,
+    Filing, FreeSpace, OnAir, PICTURE_DELAY, RecordProblem, RecordWindow, Recorded, Recorder,
+    Recording, Running, Stream, Streaming, Target, Why, disk, time_left,
 };
 pub use seen::{Picture, Seen};
+pub use sender::{Dial, Encrypted, Health, Link, Wire};
 pub use speech::VOICE_RATE;
 pub use tape::Tape;
+pub use target::{BadAddress, StreamAddress, StreamKey};
 pub use window::{AppWindow, CaptureProblem, Shown, Watching, WindowCapture};
 
 /// If somebody panicked while they had it, a few numbers may be wrong. That is no reason to go silent for good.

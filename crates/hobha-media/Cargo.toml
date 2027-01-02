@@ -13,6 +13,8 @@ fs4.workspace = true
 getrandom.workspace = true
 hobha-domain.workspace = true
 png.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
 thiserror.workspace = true
 
 # On Linux it needs PipeWire, which not every system has. There, Hobha cannot record yet.
@@ -24,6 +26,7 @@ objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [lints]

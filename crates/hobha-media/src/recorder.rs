@@ -23,7 +23,11 @@ use crate::mixer::RATE;
 use crate::seen::{Came, Seen};
 use crate::tape::Gate;
 use crate::window::{CaptureProblem, WindowCapture};
-use crate::{Speakers, Tape, lock};
+use crate::{Dial, Health, Speakers, Tape, lock};
+
+mod live;
+
+pub use live::{Stream, Target};
 
 /// So much later than the window, its pictures come. The sound waits for them. Measured on the owner's computers, on
 /// 2026-12-24 and 2026-12-30.
@@ -56,7 +60,8 @@ const DISK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 }
 
 /// So much stays free on the disk, whatever happens. A full disk would also stop the database.
 const SPARE: u64 = 1_000_000_000;
-/// How many bytes one second of a recording has, at 8 Mbit/s with the sound.
+/// How many bytes one second of a recording has, at 8 Mbit/s with the sound. One that is made together with a stream has the
+/// bitrate of the stream.
 const SECOND: u64 = 1_020_000;
 
 /// How much space is left where this folder is. Tests pretend.
@@ -66,8 +71,13 @@ pub type FreeSpace = Arc<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
 /// a moment (REC-05).
 #[must_use]
 pub fn time_left(free: u64, written: u64) -> Duration {
+    time_for(free, written, SECOND)
+}
+
+/// The same with `second` bytes in each second.
+fn time_for(free: u64, written: u64, second: u64) -> Duration {
     let usable = free.saturating_sub(SPARE).saturating_sub(written);
-    Duration::from_secs(usable / (2 * SECOND))
+    Duration::from_secs(usable / (2 * second))
 }
 
 /// With less than this, a recording does not begin.
@@ -125,6 +135,8 @@ pub struct Recorder {
     pub window: Arc<dyn WindowCapture>,
     pub speakers: Arc<dyn Speakers>,
     pub free_space: FreeSpace,
+    /// How to reach YouTube.
+    pub dial: Arc<dyn Dial>,
 }
 
 /// How much is really free, for [`Recorder`].
@@ -146,6 +158,13 @@ pub trait RecordWindow: Send + Sync {
         name: &str,
     ) -> Result<Arc<dyn Running>, RecordProblem>;
 
+    /// See [`Recorder::go_live`].
+    fn go_live(
+        &self,
+        session: SessionId,
+        target: Target,
+    ) -> Result<Arc<dyn Streaming>, RecordProblem>;
+
     /// See [`Ffmpeg::convert`].
     fn convert(&self, recording: &Path) -> Result<PathBuf, String>;
 
@@ -153,8 +172,8 @@ pub trait RecordWindow: Send + Sync {
     fn give_up(&self);
 }
 
-/// A recording that runs. `cover` and `uncover` never wait for anything, also while somebody waits for `stop`.
-pub trait Running: Send + Sync {
+/// What others see of the window, in a video or in a stream. Nothing here ever waits, also while somebody waits for `stop`.
+pub trait OnAir: Send + Sync {
     /// Something else than the conversation will be on the screen. When this returns, it cannot get into the video.
     fn cover(&self);
 
@@ -162,15 +181,19 @@ pub trait Running: Send + Sync {
     fn uncover(&self);
 
     /// Puts the holding screen into the video, and silence (LIV-07). When this returns, nothing that comes from now on gets
-    /// into it, whatever `uncover` says.
-    fn hold(&self);
+    /// into it, whatever `uncover` says. A stream also takes back what was not sent yet. Says how long ago that began, which
+    /// is no time at all for a recording alone.
+    fn hold(&self) -> Duration;
 
     /// The holding screen goes. What is said from now on is heard, and the window is seen if it is not covered.
     fn come_back(&self);
 
     /// Why no new picture comes, if that is so. The recording goes on with the last one.
     fn problem(&self) -> Option<CaptureProblem>;
+}
 
+/// A file that is being written.
+pub trait Filing: Send + Sync {
     fn file(&self) -> &Path;
 
     /// How long it can still go on before the disk is too full. Nothing if nobody knows.
@@ -182,6 +205,37 @@ pub trait Running: Send + Sync {
     /// Ends it, and waits until the file is complete. That takes a moment, so not on a thread that has other work. Only
     /// the first one who calls this is told what came out of it.
     fn stop(&self) -> Recorded;
+}
+
+/// A recording that runs.
+pub trait Running: OnAir + Filing {}
+
+impl<T: OnAir + Filing> Running for T {}
+
+/// A stream that runs (LIV-01). One encoder makes it and, if the user wants, a file of it (LIV-04).
+pub trait Streaming: OnAir {
+    /// The holding screen comes, but everything before it is still sent. For the end of a conversation.
+    fn rest(&self);
+
+    /// Writes what is seen from now on into a new file `name` in `folder`, as late as it is sent.
+    fn record(&self, folder: &Path, name: &str) -> Result<Arc<dyn Filing>, RecordProblem>;
+
+    fn health(&self) -> Health;
+
+    /// Hobha has given up to reach YouTube, and the user wants it to try again.
+    fn try_again(&self);
+
+    /// Nothing more is added. What waits is still sent, and then a few seconds of the holding screen. It does not wait for
+    /// that: see `is_over`.
+    fn end(&self);
+
+    /// Hobha is closing. What waits is taken back, and the stream ends with the holding screen in a moment.
+    fn end_at_once(&self);
+
+    fn is_over(&self) -> bool;
+
+    /// Why it ended by itself, for developers. Nothing if somebody wanted it to.
+    fn broke(&self) -> Option<String>;
 }
 
 /// Records with ffmpeg. It stops when this is dropped.
@@ -202,6 +256,11 @@ enum Hold {
 
 /// What the threads of one recording have in common.
 struct Shared {
+    /// So many pictures come before the clock starts.
+    lead: u32,
+    /// A stream begins with the holding screen, until the window is seen for the first time (LIV-03). A recording begins
+    /// with the cover.
+    begins_held: bool,
     seen: Arc<Seen>,
     hold: Mutex<Hold>,
     /// Lets the sound into the recording.
@@ -216,6 +275,12 @@ struct Shared {
     pictures: AtomicU64,
 }
 
+/// Either the pictures or the sound can be further on than the other, and from before the click both have to go.
+fn safe_from(pictures: u64, lead: u32, sound: Duration) -> Duration {
+    // The next picture may have been chosen already. The one after it asks again, and has to wait for the lock of `hold`.
+    time_of(pictures + 1).max(time_of(lead.into()) + sound)
+}
+
 impl Shared {
     fn stop(&self, why: Why) {
         let _ = self.why.set(why); // there was a reason before
@@ -224,6 +289,27 @@ impl Shared {
 
     fn stops(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Says from where on nothing from before this moment is in the video any more, neither in the pictures nor in the
+    /// sound. It is counted from the beginning of the video.
+    fn hold(&self) -> Duration {
+        let mut hold = lock(&self.hold);
+        *hold = Hold::On;
+        let pictures = self.pictures.load(Ordering::Relaxed);
+        let sound = self.gate.get().map(Gate::close).unwrap_or_default();
+        safe_from(pictures, self.lead, sound)
+    }
+
+    fn come_back(&self) {
+        let mut hold = lock(&self.hold);
+        if let Hold::On = *hold {
+            let now = Instant::now();
+            *hold = Hold::Off(Some(now));
+            if let Some(gate) = self.gate.get() {
+                gate.open(now);
+            }
+        }
     }
 }
 
@@ -263,10 +349,12 @@ impl Recorder {
             door,
             speakers: self.speakers.clone(),
             session,
-            free_space: self.free_space.clone(),
+            disk: Some((file.clone(), self.free_space.clone())),
             holding,
         };
         let shared = Arc::new(Shared {
+            lead: LEAD,
+            begins_held: false,
             seen,
             hold: Mutex::new(Hold::Off(None)),
             gate: OnceLock::new(),
@@ -284,7 +372,13 @@ impl Recorder {
                 .name("recording".into())
                 .spawn(move || {
                     let _watching = watching;
-                    record(&shared, sources, &file, &begins)
+                    let (length, why) = film(&shared, sources, &begins);
+                    Recorded {
+                        length,
+                        bytes: size(&file),
+                        file,
+                        why,
+                    }
                 })
         };
         let recording = Recording {
@@ -322,6 +416,14 @@ impl RecordWindow for Recorder {
         Ok(Arc::new(Recorder::start(self, session, folder, name)?))
     }
 
+    fn go_live(
+        &self,
+        session: SessionId,
+        target: Target,
+    ) -> Result<Arc<dyn Streaming>, RecordProblem> {
+        Ok(Arc::new(Recorder::go_live(self, session, target)?))
+    }
+
     fn convert(&self, recording: &Path) -> Result<PathBuf, String> {
         self.ffmpeg.convert(recording)
     }
@@ -331,7 +433,7 @@ impl RecordWindow for Recorder {
     }
 }
 
-impl Running for Recording {
+impl OnAir for Recording {
     fn cover(&self) {
         self.shared.seen.cover();
     }
@@ -340,28 +442,21 @@ impl Running for Recording {
         self.shared.seen.uncover(Instant::now());
     }
 
-    fn hold(&self) {
-        *lock(&self.shared.hold) = Hold::On;
-        if let Some(gate) = self.shared.gate.get() {
-            gate.close();
-        }
+    fn hold(&self) -> Duration {
+        self.shared.hold();
+        Duration::ZERO
     }
 
     fn come_back(&self) {
-        let mut hold = lock(&self.shared.hold);
-        if let Hold::On = *hold {
-            let now = Instant::now();
-            *hold = Hold::Off(Some(now));
-            if let Some(gate) = self.shared.gate.get() {
-                gate.open(now);
-            }
-        }
+        self.shared.come_back();
     }
 
     fn problem(&self) -> Option<CaptureProblem> {
         self.shared.seen.problem()
     }
+}
 
+impl Filing for Recording {
     fn file(&self) -> &Path {
         &self.file
     }
@@ -465,19 +560,21 @@ struct Sources {
     door: SoundDoor,
     speakers: Arc<dyn Speakers>,
     session: SessionId,
-    free_space: FreeSpace,
+    /// The file that fills the disk, if there is one.
+    disk: Option<(PathBuf, FreeSpace)>,
     /// The holding screen, ready to be shown at once.
     holding: Vec<u8>,
 }
 
-/// Writes the pictures, until somebody stops it or ffmpeg goes away. Tells `begins` when it really records.
-fn record(shared: &Arc<Shared>, sources: Sources, file: &Path, begins: &Sender<()>) -> Recorded {
+/// Gives ffmpeg pictures and sound, until somebody stops it or ffmpeg goes away. Tells `begins` when it really records, and
+/// where its clock has the zero. Says how long the video is, and why it ended.
+fn film(shared: &Arc<Shared>, sources: Sources, begins: &Sender<Instant>) -> (Duration, Why) {
     let Sources {
         pipe,
         door,
         speakers,
         session,
-        free_space,
+        disk,
         holding,
     } = sources;
     let (give_tape, tape) = channel();
@@ -486,21 +583,25 @@ fn record(shared: &Arc<Shared>, sources: Sources, file: &Path, begins: &Sender<(
         thread::spawn(move || write_sound(&shared, door, &tape))
     };
     let guard = {
-        let (shared, file) = (shared.clone(), file.to_owned());
-        thread::spawn(move || watch_over(&shared, &file, &free_space))
+        let shared = shared.clone();
+        thread::spawn(move || watch_over(&shared, disk.as_ref()))
     };
     let mut started = Instant::now();
     if let Some(mut pipe) = pipe {
         let mut frame = vec![0; BYTES];
-        cover(&mut frame);
-        if (0..LEAD).all(|_| write_picture(shared, &mut pipe, &frame)) {
-            // From now on, both follow the clock. The covered pictures before it have silence.
+        if shared.begins_held {
+            frame.copy_from_slice(&holding);
+        } else {
+            cover(&mut frame);
+        }
+        if (0..shared.lead).all(|_| write_picture(shared, &mut pipe, &frame)) {
+            // From now on, both follow the clock. The pictures before it have silence.
             let now = Instant::now();
-            started = now - time_of(u64::from(LEAD));
+            started = now - time_of(u64::from(shared.lead));
             let tape = speakers.record(session, now, PICTURE_DELAY);
             let _ = shared.gate.set(tape.gate());
             let _ = give_tape.send(tape);
-            let _ = begins.send(());
+            let _ = begins.send(started);
             write_pictures(shared, pipe, frame, &holding, started);
         }
     }
@@ -518,12 +619,7 @@ fn record(shared: &Arc<Shared>, sources: Sources, file: &Path, begins: &Sender<(
         (_, Ok(status)) => Why::Failed(format!("{status}\n{}", shared.said.text())),
         (_, Err(error)) => Why::Failed(format!("{error}\n{}", shared.said.text())),
     };
-    Recorded {
-        file: file.to_owned(),
-        length,
-        bytes: size(file),
-        why,
-    }
+    (length, why)
 }
 
 /// When this picture is seen in the video.
@@ -551,7 +647,7 @@ enum Shows {
     Window(Came),
 }
 
-/// `frame` is covered at the beginning.
+/// `frame` is what the video began with.
 fn write_pictures(
     shared: &Shared,
     mut pipe: ChildStdin,
@@ -560,7 +656,11 @@ fn write_pictures(
     started: Instant,
 ) {
     let mut fitter = Fitter::default();
-    let mut shows = Shows::Cover;
+    let mut shows = if shared.begins_held {
+        Shows::Holding
+    } else {
+        Shows::Cover
+    };
     // A picture that is too new for the moment that is written now.
     let mut next: Option<Came> = None;
     let mut stopped = None;
@@ -580,7 +680,10 @@ fn write_pictures(
             Hold::On => None,
             Hold::Off(_) => shared.seen.visible(Instant::now()),
         };
-        let returns = matches!(hold, Hold::Off(Some(since)) if since.elapsed() < RETURN);
+        let returns = match hold {
+            Hold::Off(Some(since)) => since.elapsed() < RETURN,
+            _ => shared.begins_held, // the window was not seen yet
+        };
         if visible.is_none() {
             let holds = matches!(hold, Hold::On) || (returns && matches!(shows, Shows::Holding));
             match (&shows, holds) {
@@ -618,8 +721,7 @@ fn write_pictures(
 }
 
 /// Stops the recording before the disk is full, and ends ffmpeg if it hangs.
-fn watch_over(shared: &Shared, file: &Path, free_space: &FreeSpace) {
-    let folder = file.parent().unwrap_or(file);
+fn watch_over(shared: &Shared, disk: Option<&(PathBuf, FreeSpace)>) {
     let (mut looked, mut moved) = (Instant::now(), Instant::now());
     let mut pictures = 0;
     while !shared.stops() {
@@ -633,12 +735,17 @@ fn watch_over(shared: &Shared, file: &Path, free_space: &FreeSpace) {
         }
         if looked.elapsed() >= DISK {
             looked = Instant::now();
-            // If nobody knows how much is free, that is no reason to stop.
-            if free_space(folder).is_ok_and(|free| time_left(free, size(file)).is_zero()) {
+            if disk.is_some_and(|(file, free_space)| is_full(file, free_space, SECOND)) {
                 shared.stop(Why::DiskFull);
             }
         }
     }
+}
+
+/// If nobody knows how much is free, that is no reason to stop.
+fn is_full(file: &Path, free_space: &FreeSpace, second: u64) -> bool {
+    let free = free_space(file.parent().unwrap_or(file));
+    free.is_ok_and(|free| time_for(free, size(file), second).is_zero())
 }
 
 /// Where ffmpeg fetches the sound. Another program on this computer cannot take it, because it does not know the secret
@@ -700,7 +807,7 @@ fn write_sound(shared: &Shared, door: SoundDoor, tape: &Receiver<Tape>) {
     };
     drop(door);
     // ffmpeg takes no more pictures if it has no sound for them.
-    let silence = vec![0; LEAD as usize * RATE / FPS as usize * size_of::<[f32; 2]>()];
+    let silence = vec![0; shared.lead as usize * RATE / FPS as usize * size_of::<[f32; 2]>()];
     if stream.write_all(&silence).is_err() {
         return;
     }
@@ -743,6 +850,13 @@ mod tests {
         assert_eq!(file_name("a\nb\0c"), "a b c");
         assert_eq!(file_name(&"ö".repeat(300)).chars().count(), 60);
         assert_eq!(file_name("The end..."), "The end");
+    }
+
+    #[test]
+    fn liv_07_a_cut_counts_from_the_later_one_of_picture_and_sound() {
+        let seconds = Duration::from_secs;
+        assert_eq!(safe_from(149, 30, seconds(1)), seconds(5));
+        assert_eq!(safe_from(149, 30, seconds(5)), seconds(6));
     }
 
     #[test]

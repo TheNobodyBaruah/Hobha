@@ -5,9 +5,9 @@ import type { RecorderView } from './generated/RecorderView'
 
 const view = (id: string | null): RecorderView => ({
   is_possible: true,
-  running: id === null ? null : { id, session: 's1', length_ms: 0, seconds_left: null, problem: null, holding: null, hidden: [] },
+  running: id === null ? null : { id, session: 's1', length_ms: 0, records: true, live: null, seconds_left: null, problem: null, holding: null, hidden: [] },
   finishing: 0,
-  last: null,
+  last: null, stream_broke: null,
 })
 
 /** The app, with the truth about the video in `covered`. */

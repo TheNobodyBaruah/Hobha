@@ -10,6 +10,9 @@ use super::*;
 use crate::window::Watching;
 use crate::{Frame, Loudness, Mixer, Of, Picture, Scene, Spoken};
 
+#[path = "live_tests.rs"]
+mod live_tests;
+
 const GREEN: [u8; 3] = [0, 200, 0];
 const RED: [u8; 3] = [220, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -107,27 +110,31 @@ impl Speakers for Mixed {
 
 /// How many recordings may still begin at the same time. Each of them needs a part of the computer, and these tests measure
 /// tenths of a second. So a small computer, like those of GitHub, runs fewer: two with four cores, and eight with twelve.
-static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| {
+static FREE: LazyLock<Mutex<usize>> = LazyLock::new(|| Mutex::new(places()));
+
+fn places() -> usize {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
-    Mutex::new((cores * 2 / 3).clamp(1, 8))
-});
+    (cores * 2 / 3).clamp(1, 8)
+}
+
 static ONE_IS_OVER: Condvar = Condvar::new();
 
-/// One of those places. The next test gets it when this one is dropped.
-struct Place;
+/// Some of those places. The next test gets them when this one is dropped.
+struct Place(usize);
 
 impl Place {
-    fn wait() -> Place {
-        let free = ONE_IS_OVER.wait_while(lock(&FREE), |free| *free == 0);
-        *free.unwrap_or_else(PoisonError::into_inner) -= 1;
-        Place
+    fn wait(wanted: usize) -> Place {
+        let wanted = wanted.min(places());
+        let free = ONE_IS_OVER.wait_while(lock(&FREE), |free| *free < wanted);
+        *free.unwrap_or_else(PoisonError::into_inner) -= wanted;
+        Place(wanted)
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        *lock(&FREE) += 1;
-        ONE_IS_OVER.notify_one();
+        *lock(&FREE) += self.0;
+        ONE_IS_OVER.notify_all();
     }
 }
 
@@ -149,6 +156,10 @@ fn ffmpeg() -> Arc<Ffmpeg> {
 
 impl Trial {
     fn new(window: Arc<Pretended>) -> Trial {
+        Trial::with(window, 1)
+    }
+
+    fn with(window: Arc<Pretended>, places: usize) -> Trial {
         let folder = env::temp_dir().join(format!("hobha-recording-{}", uuid::Uuid::new_v4()));
         let (sounds, free) = (Arc::new(Mixed::default()), Arc::new(AtomicI32::new(100)));
         let pretended = free.clone();
@@ -159,6 +170,7 @@ impl Trial {
             free_space: Arc::new(move |_| {
                 Ok(pretended.load(Ordering::Relaxed) as u64 * 1_000_000_000)
             }),
+            dial: Arc::new(crate::Encrypted), // only streams use it
         };
         Trial {
             folder,
@@ -167,7 +179,7 @@ impl Trial {
             free,
             recorder,
             session: SessionId(uuid::Uuid::new_v4()),
-            _place: Place::wait(),
+            _place: Place::wait(places),
         }
     }
 
@@ -198,14 +210,22 @@ impl Trial {
         output.stdout
     }
 
-    /// The colour in the middle of each picture. All pictures are looked at as a whole too: none may have a colour
-    /// from `never`.
+    /// The colour in the middle of the picture, 30 times in each second. All pictures are looked at as a whole too: none may
+    /// have a colour from `never`.
     fn colours(&self, file: &Path, never: Option<[u8; 3]>) -> Vec<[u8; 3]> {
+        if never.is_some() {
+            self.look(file, &["-fps_mode", "passthrough"], never); // really all, also if two are close together
+        }
+        // ffmpeg would guess how many there are, and can be wrong.
+        self.look(file, &["-r", &FPS.to_string()], None)
+    }
+
+    fn look(&self, file: &Path, which: &[&str], never: Option<[u8; 3]>) -> Vec<[u8; 3]> {
         const W: usize = 32;
         const H: usize = 18;
         let small = format!("scale={W}:{H}:flags=neighbor");
         let arguments = ["-vf", &small, "-pix_fmt", "rgb24", "-f", "rawvideo"];
-        let bytes = self.decode(file, &arguments);
+        let bytes = self.decode(file, &[which, &arguments].concat());
         let pictures = bytes.as_chunks::<3>().0.as_chunks::<{ W * H }>().0;
         pictures
             .iter()
@@ -318,6 +338,12 @@ fn rec_02_a_recording_becomes_an_mp4_with_picture_and_sound_together() {
 fn may_be_late() -> f64 {
     let is_githubs_mac = cfg!(target_os = "macos") && env::var_os("GITHUB_ACTIONS").is_some();
     if is_githubs_mac { 0.2 } else { 0.08 }
+}
+
+/// The same for a stream, which is more work: 0.21 s were measured on GitHub's Mac.
+fn may_be_late_in_a_stream() -> f64 {
+    let late = may_be_late();
+    if late > 0.1 { late + 0.15 } else { late }
 }
 
 /// The moments at which it turns white, and those at which it beeps, in seconds.

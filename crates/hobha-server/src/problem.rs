@@ -104,6 +104,14 @@ pub enum Reason {
     CoveredSince,
     /// The user has asked for the holding screen again since then (LIV-07).
     HeldSince,
+    /// The holding screen is on, and only "Come back" may end it (LIV-07).
+    StillHeld,
+    /// There is no stream key yet (LIV-01).
+    NoStreamKey,
+    /// The user has not looked in YouTube Studio first (LIV-03).
+    NotLooked,
+    /// There is one stream at a time, and one conversation in it.
+    AlreadyLive,
     /// The computer's keychain did not do what it was asked.
     Keychain,
     /// The setup is not possible. The reason is written directly, such as `"same_name"`.
