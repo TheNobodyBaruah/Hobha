@@ -15,6 +15,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 
 use crate::flv::{Kind, Tag};
 use crate::rtmp::Client;
+use crate::steady::Steady;
 use crate::{StreamAddress, StreamKey, lock};
 
 /// How long a server may take to answer.
@@ -29,6 +30,8 @@ const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2000 
 const GOODBYE: Duration = Duration::from_secs(2);
 /// So many bytes go to the network at once. What is still here can be taken back, so this is small.
 const AT_ONCE: usize = 64 * 1024;
+/// If so much waits, in thousandths of a second, nothing is filled up any more, so that the network can catch up.
+const FULL: i64 = 500;
 /// If so much waits, in thousandths of a second, the connection is too slow, and the user hears of it.
 const SLOW: i64 = 3000;
 /// If so much waits, the oldest part is left out.
@@ -104,6 +107,8 @@ pub struct Health {
 pub(crate) struct Line(Mutex<Inside>);
 
 struct Inside {
+    /// How many bits one second of pictures has (LIV-05).
+    rate: u32,
     /// What every connection needs first.
     setup: Vec<Tag>,
     waiting: VecDeque<Tag>,
@@ -146,8 +151,9 @@ impl Inside {
 }
 
 impl Line {
-    pub fn new(setup: Vec<Tag>) -> Line {
+    pub fn new(setup: Vec<Tag>, rate: u32) -> Line {
         Line(Mutex::new(Inside {
+            rate,
             setup,
             waiting: VecDeque::new(),
             broken: true,
@@ -295,6 +301,7 @@ fn connection(
     let mut client = Client::new(address, key.clone());
     let (begun, mut moved) = (Instant::now(), Instant::now());
     let mut first = None;
+    let mut steady = Steady::new(lock(&line.0).rate);
     let mut goodbye: Option<Instant> = None;
     let mut read = vec![0; 16 * 1024];
     loop {
@@ -338,9 +345,14 @@ fn connection(
                 }
                 tag.at
             });
+            let others_wait = inside.span() > FULL;
             drop(inside);
             let at = u32::try_from(tag.at - begins).unwrap_or(0);
-            client.send(&tag, at);
+            let body = match tag.kind {
+                Kind::Picture { .. } => steady.fill(&tag, others_wait),
+                _ => tag.body.clone(),
+            };
+            client.send(&Tag { body, ..tag }, at);
         }
         if client.out().is_empty() {
             moved = Instant::now();
@@ -542,13 +554,18 @@ mod tests {
     }
 
     impl Trial {
+        /// Nothing is filled up, so the tests know every byte.
         fn new(dial: Arc<dyn Dial>) -> Trial {
+            Trial::steady(dial, 0)
+        }
+
+        fn steady(dial: Arc<dyn Dial>, rate: u32) -> Trial {
             let setup = Tag {
                 kind: Kind::PictureSetup,
                 at: 0,
                 body: [99; 8].into(),
             };
-            let line = Arc::new(Line::new(vec![setup]));
+            let line = Arc::new(Line::new(vec![setup], rate));
             let sends = {
                 let line = line.clone();
                 let key = StreamKey::new(KEY).unwrap();
@@ -589,6 +606,50 @@ mod tests {
         assert_eq!(numbers, (10..50).collect::<Vec<_>>());
         assert_eq!((rest[0].at, rest[1].at), (0, 33));
         assert_eq!(all[0].commands.last().unwrap(), "deleteStream");
+    }
+
+    /// The sign above every screen shows this speed too.
+    #[test]
+    fn liv_05_small_pictures_arrive_as_large_as_the_stream_should_be() {
+        let youtube = YouTube::open();
+        let trial = Trial::steady(youtube.dial(), 8_000_000);
+        trial.until(|link| *link == Link::Good);
+        for n in 0..60 {
+            trial.line.push(picture(n, 100));
+            thread::sleep(ms(5));
+        }
+        thread::sleep(ms(300));
+        let sizes: Vec<usize> = youtube.all()[0].messages[1..]
+            .iter()
+            .map(|one| one.body.len())
+            .collect();
+        assert_eq!(sizes.len(), 60);
+        assert!(sizes[1..].iter().all(|size| *size == 33_000), "{sizes:?}");
+        assert!(
+            trial.line.health().speed > 5000,
+            "{:?}",
+            trial.line.health()
+        );
+    }
+
+    /// Filling up would only push real pictures out.
+    #[test]
+    fn liv_08_while_much_waits_for_the_network_nothing_is_filled_up() {
+        let youtube = YouTube::open();
+        let trial = Trial::steady(youtube.dial(), 8_000_000);
+        trial.until(|link| *link == Link::Good);
+        // All at once, as after a time in which the network stood still.
+        let pictures = (0..200).map(|n| picture(n, 100));
+        lock(&trial.line.0).waiting.extend(pictures);
+        thread::sleep(ms(500));
+        let all = youtube.all();
+        let sizes: Vec<usize> = all[0].messages[1..]
+            .iter()
+            .map(|one| one.body.len())
+            .collect();
+        assert_eq!(sizes.len(), 200);
+        assert!(sizes[..180].iter().all(|size| *size == 100), "{sizes:?}");
+        assert!(sizes[185..].iter().all(|size| *size == 33_000), "{sizes:?}");
     }
 
     #[test]

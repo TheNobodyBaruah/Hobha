@@ -21,7 +21,7 @@ use super::{
     STUCK, Shared, SoundDoor, Sources, Streaming, Why, film, is_full, new_file, size, time_for,
     time_of, wait_for_first,
 };
-use crate::ffmpeg::{FPS, Ffmpeg, STREAM_RATE, Said, wait};
+use crate::ffmpeg::{FPS, Ffmpeg, STREAM_RATE, Said, stream_rate, wait};
 use crate::fit::holding;
 use crate::flv::{HEADER, Kind, Tag, read_header, read_tag};
 use crate::late::{Holding, Late, SOUND_FRAMES};
@@ -164,7 +164,8 @@ impl Recorder {
         // What is older has lost its place already. It only has the holding screen in it, which is seen there in any case.
         let in_time = first.tags.into_iter().filter(|tag| tag.at > begins);
         in_time.for_each(|tag| late.push(tag));
-        let line = Arc::new(Line::new(first.setup.clone()));
+        let rate = stream_rate(target.small);
+        let line = Arc::new(Line::new(first.setup.clone(), rate));
         let outlet = Arc::new(Mutex::new(Outlet {
             late,
             setup: first.setup,

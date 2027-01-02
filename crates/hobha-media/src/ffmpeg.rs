@@ -365,21 +365,23 @@ fn sources(command: &mut Command, sound: &str) {
         .args(["-map", "0:v", "-map", "1:a"]);
 }
 
+/// How many bits one second of the video of a stream has (LIV-05).
+pub(crate) const fn stream_rate(small: bool) -> u32 {
+    if small { 8_000_000 } else { 14_000_000 }
+}
+
 /// How the video of a stream is encoded (LIV-05). The numbers are YouTube's own for H.264 with 30 pictures a second:
 /// <https://support.google.com/youtube/answer/2853702?hl=en>. Each picture needs only older ones, although YouTube recommends
 /// two "B-frames": with those, the holding screen could not be put between any two groups of pictures.
 fn steady_video(encoder: Encoder, small: bool) -> Vec<String> {
-    let (size, rate) = if small {
-        ("1280:720:", "8M")
-    } else {
-        ("", "14M")
-    };
+    let size = if small { "1280:720:" } else { "" };
+    let rate = &stream_rate(small).to_string();
     let pixels = encoder.pixels;
     let scale = format!("scale={size}out_color_matrix=bt709:out_range=tv,format={pixels}");
-    // Each encoder has its own words for "always the same bitrate". Filler keeps it up while nothing moves.
+    // Each encoder has its own words for "always the same bitrate". None of them fills up small pictures: see `Steady`.
     let steady: &[&str] = match encoder.name {
-        "h264_nvenc" => &["-rc", "cbr", "-cbr_padding", "1", "-no-scenecut", "1"],
-        "h264_amf" => &["-rc", "cbr", "-filler_data", "1"],
+        "h264_nvenc" => &["-rc", "cbr", "-no-scenecut", "1"],
+        "h264_amf" => &["-rc", "cbr", "-filler_data", "0"],
         "h264_mf" => &["-rate_control", "cbr"],
         "h264_videotoolbox" => &["-realtime", "1"],
         "libopenh264" => &["-rc_mode", "bitrate"],
@@ -392,7 +394,7 @@ fn steady_video(encoder: Encoder, small: bool) -> Vec<String> {
         steady,
         &same,
         &groups,
-        &COLOURS,
+        &["-bsf:v", &format!("{NO_FILLER},{COLOURS}")],
     ]
     .concat()
     .into_iter()
@@ -401,10 +403,12 @@ fn steady_video(encoder: Encoder, small: bool) -> Vec<String> {
 }
 
 /// Says which colours these are. Without it, red looks dull in some players.
-const COLOURS: [&str; 2] = [
-    "-bsf:v",
-    "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
-];
+const COLOURS: &str =
+    "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1";
+
+/// Takes away what an encoder filled up (type 12). AMD's leaves out the mark at its end, and then the step that names the
+/// colours throws the whole picture away.
+const NO_FILLER: &str = "filter_units=remove_types=12";
 
 /// How a recording alone is encoded.
 fn video(encoder: Encoder) -> Vec<String> {
@@ -422,8 +426,8 @@ fn video(encoder: Encoder) -> Vec<String> {
         "16M",
         "-g",
         "60",
-        COLOURS[0],
-        COLOURS[1],
+        "-bsf:v",
+        COLOURS,
     ]
     .map(String::from)
     .into()
@@ -440,4 +444,81 @@ pub(crate) fn free_name(wanted: &Path) -> PathBuf {
         number += 1;
     }
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A video without a container: its parts, each after the bytes 0, 0, 1.
+    fn run(arguments: &[&str]) -> Vec<u8> {
+        let folder = std::env::var_os("HOBHA_FFMPEG_DIR").unwrap();
+        let output = Command::new(Path::new(&folder).join("bin").join("ffmpeg"))
+            .args(["-v", "error"])
+            .args(arguments)
+            .arg("pipe:1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        output.stdout
+    }
+
+    /// Where each part begins, and its type.
+    fn parts(video: &[u8]) -> Vec<(usize, u8)> {
+        let starts = video.windows(4).enumerate();
+        starts
+            .filter(|(_, bytes)| bytes.starts_with(&[0, 0, 1]))
+            .map(|(at, bytes)| (at, bytes[3] & 0x1f))
+            .collect()
+    }
+
+    /// The encoder of AMD fills up small pictures without the mark at the end that the rules of H.264 want. The step that
+    /// names the colours then threw the whole picture away: of 240 pictures that stood still, 23 were left.
+    #[test]
+    #[ignore = "needs HOBHA_FFMPEG_DIR"]
+    fn liv_05_filler_of_an_encoder_costs_no_picture() {
+        // The last one is there on every computer.
+        let (name, pixels) = ENCODERS[ENCODERS.len() - 1];
+        let source = format!("color=gray:size=640x360:rate=30,format={pixels}");
+        let (ways, out) = (["-f", "lavfi", "-i", &source], ["-f", "h264"]);
+        let encoded = run(&[&ways[..], &["-frames:v", "20", "-c:v", name], &out].concat());
+        let pictures = |video: &[u8]| {
+            let kinds = parts(video).into_iter().map(|(_, kind)| kind);
+            kinds.filter(|kind| [1, 5].contains(kind)).count()
+        };
+        let all = pictures(&encoded);
+        assert!(all >= 20, "{all}");
+
+        // The same with such filler after each picture.
+        let mut filled = Vec::new();
+        let begins = parts(&encoded);
+        for (n, (at, kind)) in begins.iter().enumerate() {
+            let end = begins.get(n + 1).map_or(encoded.len(), |(next, _)| *next);
+            filled.extend(&encoded[*at..end]);
+            if [1, 5].contains(kind) {
+                filled.extend([0, 0, 1, 12]);
+                filled.extend([0xff; 500]);
+            }
+        }
+        let file = std::env::temp_dir().join(format!("hobha filler {}.h264", std::process::id()));
+        fs::write(&file, &filled).unwrap();
+        let arguments = steady_video(Encoder { name, pixels }, true);
+        let chain = arguments.iter().skip_while(|one| *one != "-bsf:v").nth(1);
+        let path = file.to_str().unwrap();
+        let out = run(&[
+            "-f",
+            "h264",
+            "-i",
+            path,
+            "-c",
+            "copy",
+            "-bsf:v",
+            chain.unwrap(),
+            "-f",
+            "h264",
+        ]);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(pictures(&out), all);
+        assert!(parts(&out).iter().all(|(_, kind)| *kind != 12));
+    }
 }

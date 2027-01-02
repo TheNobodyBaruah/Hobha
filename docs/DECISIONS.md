@@ -2,6 +2,27 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: Hobha fills up the stream itself (M8.3, LIV-05)
+
+**What the first stream to the real YouTube showed.** The owner streamed from Windows, and YouTube said "Good". But it also warned twice that only 3.7 and 4.4 Mbit/s came,
+and that it wants 6.8.
+
+- **The reason was worse than the warning: pictures were missing.** AMD's encoder fills up small pictures, but leaves out the mark that H.264 wants at the end of what it
+  filled. The next step in ffmpeg, which names the colours, then threw the whole picture away. Measured with a picture that stands still: 23 of 240 pictures were left. A
+  recording made together with the stream had the same gaps. A recording alone was never touched by this, because nothing is filled up there.
+- **The connection was not the reason.** The owner's upload carries about 27 Mbit/s, and a Windows program that sends as Hobha does reached 20 to 95 in four short tries.
+
+**What was decided**
+
+- **No encoder fills up anything any more.** What one fills up all the same is taken away before the colours are named.
+- **Hobha's sender fills up each small picture** with a part that every player skips (type 12, "filler data"). So it works with every encoder, also with
+  Microsoft's, which cannot do it. After a large picture, less is filled, for at most one second.
+- **Only the network gets it.** The file of the stream stays small, and the 10 seconds that wait need less memory.
+- **While more than half a second waits for the network, nothing is filled up.** Otherwise it would push real pictures out on a slow connection.
+
+Measured with the new settings and the real encoders `h264_amf` and `h264_mf`, in 1080p and 720p, standing still, moving a little and much: 240 of 240 pictures each time.
+**Not tried yet:** whether YouTube's warning is gone. Only the next real stream shows that.
+
 ## 2027-01-01: Streaming with a stream key: how it is built (M8.3, LIV-01 to LIV-08, SEC-01)
 
 **The way of a picture**
@@ -30,8 +51,7 @@ Newest first. Each entry says what was decided and why.
 - **The numbers are [YouTube's own](https://support.google.com/youtube/answer/2853702?hl=en):** constant 14 Mbit/s for 1080p or 8 for 720p, a keyframe at least every 2 seconds, AAC
   with 128 kbit/s and 44.1 kHz stereo.
 - **No B-frames, although YouTube recommends two.** Those pictures need later ones too. Then the holding screen could not be put between any two groups.
-- **Filler for AMD's encoder.** Without it, a picture that stands still was sent with nearly 0 Mbit/s on the owner's PC, and with it 13.7. Microsoft's encoder and openh264 know
-  no filler. Whether YouTube complains then, only a real stream can show.
+- **Filler for AMD's encoder.** This was wrong, and cost pictures: see the entry of 2027-01-02.
 
 **The sender is our own code,** about 900 lines with the protocol RTMP, and not the crate `rml_rtmp`. That one had its last release in April 2023, and the stream key would go
 through it. Ours can do only what a sender needs. Our pretended YouTube could have the same mistakes as our sender, so a test also sends to ffmpeg, which others wrote.
@@ -47,7 +67,7 @@ through it. Ours can do only what a sender needs. Our pretended YouTube could ha
   are good.
 - `rcgen`, only for tests: it makes the certificate of the pretended YouTube.
 
-**What nobody has tried yet:** the real YouTube, streaming on a Mac, and the encoders of NVIDIA, Intel and Apple with a constant bitrate.
+**What nobody has tried yet:** streaming on a Mac, and the encoders of NVIDIA, Intel and Apple with a constant bitrate.
 
 ## 2027-01-01: Streaming with a stream key: the owner's answers (M8.3, LIV-01 to LIV-08)
 
