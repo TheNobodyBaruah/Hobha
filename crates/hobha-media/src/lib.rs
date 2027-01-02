@@ -24,6 +24,7 @@ mod rtmp;
 mod seen;
 mod sender;
 mod speech;
+mod steady;
 mod tape;
 mod target;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]

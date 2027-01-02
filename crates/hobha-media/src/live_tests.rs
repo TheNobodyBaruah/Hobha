@@ -167,6 +167,18 @@ fn liv_03_a_stream_begins_and_ends_with_the_holding_screen_and_its_file_shows_th
         live.youtube.all()[0].commands.last().unwrap(),
         "deleteStream"
     );
+    // Almost nothing moved, but as much arrived as YouTube expects, and no picture is missing (LIV-05).
+    let pictures = all.iter().filter(|one| one.kind == 9 && one.body[1] == 1);
+    let (places, sizes): (Vec<u32>, Vec<usize>) =
+        pictures.map(|one| (one.at, one.body.len())).unzip();
+    let bits = sizes[1..].iter().sum::<usize>() as f64 * 8.0;
+    let rate = bits / f64::from(places.last().unwrap() - places[0]) / 1000.0;
+    assert!((7.9..8.5).contains(&rate), "{rate} Mbit/s");
+    let gaps = places.windows(2).map(|two| two[1] - two[0]);
+    assert!(gaps.max().unwrap() < 50, "{places:?}");
+    // The file needs no filler.
+    let size = fs::metadata(&recorded.file).unwrap().len() as f64;
+    assert!(size * 8.0 / recorded.length.as_secs_f64() < 2e6, "{size}");
 
     assert_eq!(recorded.why, Why::Asked);
     let video = live.trial.recorder.ffmpeg.convert(&recorded.file).unwrap();
