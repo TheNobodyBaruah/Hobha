@@ -4,16 +4,17 @@ Newest first. Each entry says what was decided and why.
 
 ## 2027-01-02: Emberling, Sproutkin and Voltkit in the realistic look (M9.5, part 2, group 2, STG-07, STG-12, STG-14, STG-15, STG-16)
 
-- **The same decisions as for group 1:** the known shapes, velvet instead of fur, round shiny eyes, and at most 25,000 triangles for each. They have 24,692, 24,658 and 24,946.
+- **The same decisions as for group 1:** the known shapes, velvet instead of fur, round shiny eyes, and at most 25,000 triangles for each. They have 24,688, 24,658 and 24,946.
 - **Emberling keeps the stove in its belly,** although the owner's picture has only a dark ring there. The stove is its known shape, and it glows when it speaks. New are rings on the
   horns, hooves of horn with a gap, and an iron ring with rivets.
 - **Sproutkin has nine petals instead of seven,** a nose and whiskers, and leaves with veins. Leaves and petals use the recipe of Dewdrop's fins, because light shines through them
   and drops lie on them. So no new kind of surface was needed.
 - **Voltkit's wire stands in the foot of a lamp,** with a thread of brass. The mask, the hollow ears and the whiskers come from the owner's picture.
 - **Dark horn stays dark while a character floats.** Hooves and noses turned grey in the white light, as Clankcub's glass did before. Horn gets a brighter colour instead, as rock does.
+  This also changes the horn of group 1 while it floats: Frostpip's beak keeps its orange better. Their models did not change.
 - No new dependency and no new picture. The three files have 2.5 MB together.
 
-**Measured** in the same way as group 1, with both builds in turns:
+**Measured** in the same way as group 1, one run after the other. The values of group 1 for Medium and for memory are those of its own entry, from earlier the same day:
 
 | | Group 1 | Group 2 |
 |---|---|---|

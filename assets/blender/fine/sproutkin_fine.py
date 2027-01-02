@@ -93,7 +93,7 @@ def body(one):
 
         def place(v, t, angle=angle + turn, long=long, lift=lift):
             t = 1 - (1 - t) ** 1.7  # more points near the round end
-            x = v * (0.04 + 0.075 * np.sin(np.pi / 2 * np.clip(t / 0.75, 0, 1))) * np.sqrt(np.clip(1 - np.clip((t - 0.62) / 0.42, 0, 1) ** 2.6, 0.03, 1))
+            x = v * (0.04 + 0.075 * np.sin(np.pi / 2 * np.clip(t / 0.75, 0, 1))) * np.sqrt(np.clip(1 - np.clip((t - 0.62) / 0.38, 0, 1) ** 2.6, 0.03, 1))
             y = long * t * (1 - 0.05 * v**2 * t)
             far = 0.1 + y * 0.95
             high = 1.085 + lift - 0.9 * y**1.4 - 1.6 * x**2 + 0.16 * x - 0.012 * np.exp(-((v / 0.3) ** 2)) * t + 0.022 * soft(t, 0.7, 1.0)

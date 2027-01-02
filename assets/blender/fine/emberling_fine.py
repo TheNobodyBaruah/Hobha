@@ -83,9 +83,9 @@ def head(one):
 def body(one):
     trunk = melted(0.14, ball((0, 0.78, 0), (0.36, 0.34, 0.325)), ball((0, 1.0, 0), (0.25, 0.17, 0.22)))
     belly = ball((0, 0.79, 0.36), (0.255, 0.3, 0.25))
-    chest = melted(0.03, *[limb((x, 1.04, 0.2, 0.05), (x * 1.3, 0.985, 0.262, 0.03), (x * 1.2, 0.94 + 0.3 * abs(x), 0.29, 0.008)) for x in (-0.07, 0, 0.07)])
+    chest = melted(0.03, *[limb((x, 1.04, 0.19, 0.05), (x * 1.3, 0.99, 0.243, 0.032), (x * 1.2, 0.95 + 0.3 * abs(x), 0.262, 0.014)) for x in (-0.07, 0, 0.07)])
     tone = coat((inside(belly, 0.04, 47, 0.018), CREAM), (inside(grown(chest, 0.012), 0.014), CREAM))
-    one.add_skin("velvet", melted(0.02, trunk, chest), tone, "body", (-0.44, 0.36, -0.41), (0.44, 1.26, 0.41), 0.0425)
+    one.add_skin("velvet", melted(0.05, trunk, chest), tone, "body", (-0.44, 0.36, -0.41), (0.44, 1.26, 0.41), 0.0425)
 
     # The window of a small stove: an iron ring with rivets, two bars, and a fire behind them.
     at = np.array((0, 0.775, 0.318))
