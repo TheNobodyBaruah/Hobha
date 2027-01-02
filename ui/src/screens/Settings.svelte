@@ -111,8 +111,7 @@
     horror: { name: 'Horror', about: 'An old haunted house. It is spooky, but without blood, sudden scares or flashing light.' },
   }
   const views: Record<View, string> = {
-    realistic:
-      'Real light, a burning fire and a moving view out of the windows. Wispling, Petalmoth, Starlet and your own figure have no finer models yet, and look like painted toys in it.',
+    realistic: 'Real light, a burning fire and a moving view out of the windows.',
     '3d': 'A drawn room in 3D, with dark outlines.',
     flat: 'A simple picture of the table, for slow computers.',
   }

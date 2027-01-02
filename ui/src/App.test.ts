@@ -1262,7 +1262,7 @@ test('stg-16 the look is also in the settings, which say what is still missing',
   expect(field.querySelector('select')!.value, 'as this computer begins').toBe('flat')
   choose('How the stage looks', 'realistic')
   await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d', realistic: true, room: 'living_room' })]))
-  await see('have no finer models yet')
+  await see('a moving view out of the windows')
   expect(shown()).not.toContain('In this room you see the drawn one')
   await vi.waitFor(() => expect(document.querySelector('select')!.disabled).toBe(false))
   choose('Room around the table', 'simple')

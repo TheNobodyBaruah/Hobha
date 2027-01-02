@@ -11,16 +11,17 @@ import numpy as np
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent)]
 from figure import Figure, linear  # noqa: E402
-from sculpt import ball, crystal, flattened, limb, melted, moved, round_normals, slope, surface  # noqa: E402
+from sculpt import ball, crystal, flattened, limb, melted, moved, plate, round_normals, slope, smooth_line, surface  # noqa: E402
 
 # The kinds of surfaces. Hobha has a recipe for each of them in `ui/src/stage/real/skins.ts`.
-KINDS = ("skin", "steel", "glass", "rubber", "wet", "fin", "water", "rock", "crystal", "velvet", "ice", "horn", "mist", "glow", "eyes", "mouth")
+KINDS = ("skin", "steel", "glass", "rubber", "wet", "fin", "water", "rock", "crystal", "velvet", "ice", "horn", "hide", "hair", "cloth", "wing", "mist", "glow", "eyes", "mouth")
 # How dark the deepest corners are, and their tint.
 WORN = (0.16, (1.0, 0.94, 0.86))
 DIRT = {
     "skin": WORN, "steel": WORN, "rubber": WORN, "horn": WORN,
     "wet": (0.34, (0.86, 0.94, 1.0)), "fin": (0.6, (0.9, 0.96, 1.0)),
     "rock": (0.2, (1.0, 0.92, 0.84)), "velvet": (0.42, (0.9, 0.95, 1.0)),
+    "hide": (0.5, (1.0, 0.82, 0.72)), "hair": (0.3, WORN[1]), "cloth": (0.3, (0.94, 0.96, 1.0)), "wing": (0.6, (1.0, 0.9, 0.92)),
 }  # fmt: skip
 
 
@@ -86,11 +87,34 @@ class Fine(Figure):
         self.dirt = {**DIRT, **dirt}
 
     def add_skin(self, kind, shape, colours, bone, low, high, grain):
-        """A soft shape. `colours` is one colour, or a function that gives every point its own."""
+        """A soft shape. `colours` is one colour, or a function that gives every point its own. `bone` is a name, or a function
+        that says how much each point follows which bones."""
         points, faces = surface(shape, low, high, grain)
         own = colours(points) if callable(colours) else np.broadcast_to(linear(colours), (len(points), 3))
-        self.pieces.append((kind, points, unit(slope(shape, points)), faces, own, {bone: np.ones(len(points))}, None))
+        weights = {bone: np.ones(len(points))} if isinstance(bone, str) else bone(points)
+        self.pieces.append((kind, points, unit(slope(shape, points)), faces, own, weights, None))
+        print(f"  {bone if isinstance(bone, str) else 'soft'} {kind}: {len(faces)} triangles")
+
+    def add_flat(self, kind, flat, thick, colours, bone, low, high, grain, place, borders=()):
+        """A thin shape as in `add_plate`, of any kind. `colours` is a function of the points while they still lie in x and y.
+        It gets points along the `borders`, so that a colour can end there in a clean line."""
+        points, faces, _ = plate(flat, thick, 1, [(border, 2) for border in borders], low, high, grain)
+        own, put = colours(points), place(points)
+        normals = round_normals(put, faces)
+        if (place(points + [0, 0, 1e-3]) - put)[np.argmax(points[:, 2])] @ normals[np.argmax(points[:, 2])] < 0:  # on the other side
+            faces, normals = faces[:, ::-1], -normals
+        self.pieces.append((kind, put, normals, faces, own, {bone: np.ones(len(points))}, None))
         print(f"  {bone} {kind}: {len(faces)} triangles")
+
+    def add_ray(self, line, thick, thin, colour, bone, around=7, steps=3, kind="velvet"):
+        """A tube that gets thinner to its end."""
+        self.add_tube(line, 1.0, colour, bone, around=around, steps=steps, kind=kind)
+        piece = list(self.pieces[-1])
+        middle = smooth_line(line, steps)
+        at = np.concatenate([[0, 0], np.arange(len(middle)), [len(middle) - 1] * 2])  # each end is closed by two rings more
+        size = (thick + (thin - thick) * at / (len(middle) - 1))[:, None, None]
+        piece[1] = (middle[at][:, None] + (piece[1].reshape(len(at), around, 3) - middle[at][:, None]) * size).reshape(-1, 3)
+        self.pieces[-1] = tuple(piece)
 
     def recolour(self, colours):
         """Gives the newest piece other colours."""
@@ -141,6 +165,14 @@ class Fine(Figure):
             faces = faces[:, ::-1]
         self.pieces.append((kind, points, unit(np.array(normals)), faces, np.full(len(faces), colour), {bone: np.ones(len(points))}, None))
 
+    def specks(self, shape, places, sizes, colour, bone):
+        """Tiny stars that shine: flat diamonds just above the surface, with six triangles each."""
+        for at, n, size in zip(places, unit(slope(shape, places)), sizes):
+            side = unit(np.cross(n, [0.31, 0.9, 0.3]))
+            ring = [at + n * 0.002 + size * (np.cos(a) * side + np.sin(a) * np.cross(n, side)) for a in np.arange(6) * np.pi / 3]
+            faces = np.array([[6, k, (k + 1) % 6] for k in range(6)])
+            self.pieces.append(("glow", np.array([*ring, at + n * (0.002 + 0.5 * size)]), np.tile(n, (7, 1)), faces, np.full(6, colour), {bone: np.ones(7)}, None))
+
     def rivets(self, shape, points, size, bone, colour):
         for at, n in zip(points, slope(shape, points)):
             self.dome(at, n, size, colour, bone)
@@ -151,7 +183,8 @@ class Fine(Figure):
         self.add_solid(crystal(tip + way * 0.01, tip + way * (0.01 + long), wide, sides=6, shoulder=0.3), colour, bone, edge=0.001, kind="horn")
 
     def paws(self, arms, legs, claw, thick=0.079, out=0.185, grain=(0.0235, 0.0235), long=1.0):
-        """Soft arms and legs with fingers and toes, in the places of those in `figure.py`. `arms` and `legs` are their colours."""
+        """Soft arms and legs with fingers and toes, in the places of those in `figure.py`. `arms` and `legs` are their colours.
+        Without a colour for the claws there are none."""
 
         def arm(side, name):
             x, y, z = self.bones[f"arm_{name}"][1]
@@ -162,7 +195,7 @@ class Fine(Figure):
             shape = melted(0.02, line, paw(wrist, tips, 0.042, 0.027, 0.018))
             low = (min(side * (x - 0.19), side * (x + 0.24)), y - 0.42, z - 0.15), (max(side * (x - 0.19), side * (x + 0.24)), y + 0.15, z + 0.22)
             self.add_skin("velvet", shape, arms, f"arm_{name}", *low, grain[0])
-            for tip in tips:
+            for tip in tips if claw else ():
                 self.claw(wrist, tip + unit(tip - wrist) * 0.012, claw, f"arm_{name}", 0.034 * long, 0.0105)
 
         def leg(side, _):
@@ -172,7 +205,7 @@ class Fine(Figure):
             shape = melted(0.02, line, paw(heel, tips, 0.052, 0.036, 0.018))
             low = (min(side * (out - 0.21), side * (out + 0.21)), 0.36, -0.1), (max(side * (out - 0.21), side * (out + 0.21)), 0.77, 0.6)
             self.add_skin("velvet", shape, legs, "feet", *low, grain[1])
-            for tip in tips:
+            for tip in tips if claw else ():
                 self.claw(heel, tip + unit(tip - heel) * 0.014, claw, "feet", 0.05 * long)
 
         self.pair(arm)
@@ -205,6 +238,7 @@ class Fine(Figure):
         print(f"  {bone} {kind}: {len(faces)} triangles")
 
     def save(self, path):
+        assert not (lost := {piece[0] for piece in self.pieces} - set(KINDS)), f"no such surface: {lost}"
         bpy.ops.wm.read_factory_settings(use_empty=True)
         skeleton = self._skeleton()
         for kind in KINDS:

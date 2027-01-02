@@ -83,6 +83,20 @@ const SKINS: Record<string, Skin> = {
     light: 'float rim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.2); reflectedLight.directDiffuse *= 1.0 + 1.1 * rim; reflectedLight.indirectDiffuse *= 1.0 + 1.6 * rim;',
   },
   horn: { rough: 0.3, mirrors: 1.3, deep: true },
+  // The skin of a person: even, with a warm light in it. `skin` above is painted steel.
+  hide: {
+    rough: 0.5, mirrors: 0.9, stained: true, deep: true,
+    colour: 'diffuseColor.rgb *= 0.93 + 0.14 * around(stains, 2.3).r;',
+    light: 'reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.035, 0.020, 0.014);',
+  },
+  // Strands that shine.
+  hair: { rough: 0.48, mirrors: 1.5, bumps: ['velvet', 1.5, 1.0], colour: 'diffuseColor.rgb *= 0.55 + 0.85 * high; roughnessFactor += 0.25 * (1.0 - high);' },
+  cloth: { rough: 0.95, mirrors: 0.8, bumps: ['velvet', 4.6, 0.55], colour: 'diffuseColor.rgb *= 0.78 + 0.38 * high;' },
+  // The wing of a moth or a small dragon: dry, and thin enough for some light.
+  wing: {
+    rough: 0.62, mirrors: 1.0, bumps: ['velvet', 3.4, 0.25],
+    light: 'reflectedLight.indirectDiffuse *= 1.5; reflectedLight.directDiffuse = reflectedLight.directDiffuse * 0.85 + diffuseColor.rgb * 0.08;',
+  },
   // A small cloud, thin at its edge.
   mist: { rough: 1, mirrors: 1, thin: true, light: 'diffuseColor.a = 0.55 * pow(saturate(dot(geometryNormal, geometryViewDir)), 1.6);' },
 } // prettier-ignore
@@ -108,7 +122,7 @@ const bumpy = (often: number) => `
   float high = dot(much_, vec3(atX.b, atY.b, atZ.b));
   vec3 leans = much_.x * vec3(0.0, atX.g - 0.5, atX.r - 0.5) + much_.y * vec3(atY.r - 0.5, 0.0, atY.g - 0.5) + much_.z * vec3(atZ.r - 0.5, atZ.g - 0.5, 0.0);`
 
-/** What a character is made of who has no finer model yet: smooth, like a painted toy. */
+/** What a character is made of whose finer model could not be read: smooth, like a painted toy. */
 export const toy = () => new MeshStandardMaterial({ vertexColors: true, roughness: 0.62, envMapIntensity: 1.1 })
 
 /** One surface of a finer model. Without its pictures (on Low) it is smooth, and only its colour and its shine are left. */
