@@ -506,8 +506,8 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
 ### 7.13 YouTube Live
 
 - LIV-01 (P0) **First version: stream key.** The user pastes the stream key from YouTube Studio. It is stored in the keychain. Hobha sends video over RTMPS.
-- LIV-02 (P1) **Second version: sign in with Google.** Hobha creates the broadcast with a title, description and privacy setting, starts it, and shows its link and state. Use the desktop OAuth flow with PKCE in the user's own browser.
-- LIV-03 (P0) Going live always takes a click by the user, followed by a check screen: channel, title, privacy, what will be visible. New broadcasts are **unlisted** by default. No agent or tool can start, change or end a stream. A stream begins and ends with the holding screen. With only a stream key, Hobha cannot know channel, title and privacy. The check screen says so and asks the user to look in YouTube Studio.
+- LIV-02 (P2, after v1.0, owner's decision) **Second version: sign in with Google.** Hobha creates the broadcast with a title, description and privacy setting, starts it, and shows its link and state. Use the desktop OAuth flow with PKCE in the user's own browser.
+- LIV-03 (P0) Going live always takes a click by the user, followed by a check screen: channel, title, privacy, what will be visible. With the sign-in of LIV-02, new broadcasts are **unlisted** by default. No agent or tool can start, change or end a stream. A stream begins and ends with the holding screen. With only a stream key, Hobha cannot know channel, title and privacy. The check screen says so and asks the user to look in YouTube Studio.
 - LIV-04 (P1) Recording and streaming can run together from one encoder.
 - LIV-05 (P0) Video H.264, constant bitrate, keyframe every 2 seconds; audio AAC. Always send an audio track, silent if voices are off, because YouTube rejects streams without one. Take bitrates from YouTube's current table; offer 720p for slow connections.
 - LIV-06 (P0) **On-air protection.** While live or recording, only the conversation that is on air is seen. Every other screen, such as those with keys, billing or account details, and also private talks, is covered in the captured picture, while the user sees it as always. If Hobha is not sure what is on the screen, it covers it. Agent thoughts stays hidden unless the user chooses to show it, and what the conversation costs is not seen (owner's decisions).
@@ -518,9 +518,9 @@ Everything in this list that goes beyond version 1.1 is the owner's decision.
   - A stream is sent about 10 seconds late, as a choice that is on at first. The holding screen then also takes back everything that was not sent yet, and a recording made together with the stream shows the same. Without a stream, or without the delay, it comes too late for words that were heard already.
 - LIV-08 (P1) Show stream health. Reconnect after a short network drop. If it cannot, tell the user and keep the conversation and recording going.
 - LIV-09 (P1) A setup checklist: the channel must be verified, with no live-streaming restriction in the past 90 days, and enabling live streaming for the first time can take 24 hours.
-- LIV-10 (P1) When creating a broadcast, default the audience setting to "not made for kids" and explain why: cute creatures can make a stream look like children's content, and YouTube does not allow violent or adult themes in cartoons aimed at young children. Also remind the user to use YouTube's AI disclosure setting where it applies.
+- LIV-10 (P1) With only a stream key, the check screen reminds the user of the audience setting and of YouTube's AI disclosure. With the sign-in of LIV-02 (after v1.0): when creating a broadcast, default the audience setting to "not made for kids" and explain why: cute creatures can make a stream look like children's content, and YouTube does not allow violent or adult themes in cartoons aimed at young children. Also remind the user to use YouTube's AI disclosure setting where it applies.
 
-Note for LIV-02: while the Google Cloud project is in "Testing" status, sign-in lapses after 7 days. The app must handle this with a simple "Reconnect" prompt.
+Note for LIV-02: while the Google Cloud project is in "Testing" status, sign-in lapses after 7 days. The app must handle this with a simple "Reconnect" prompt. What Google's pages said on 2 January 2027 is in `docs/DECISIONS.md`.
 
 ---
 
@@ -853,7 +853,7 @@ Served on `127.0.0.1` at a random port. Every request needs the token created at
 | `PUT /api/sessions/{id}/model` | Another model for an after-talk |
 | `GET /api/recordings` · `POST /api/recordings/start` · `/stop` · `/discard` · `/cover` · `/uncover` · `/holding-screen` · `/come-back` | Recording, and what may be seen in it (LIV-06, LIV-07) |
 | `GET/PUT /api/stream` · `DELETE /api/stream/key` · `POST /api/stream/start` · `/try-again` · `/end` | Streaming with a stream key (LIV-01). The key goes in and never comes out |
-| `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live |
+| `POST /api/broadcasts` · `/{id}/start` · `/{id}/holding-screen` · `/{id}/end` | YouTube Live with the sign-in of LIV-02. After v1.0 |
 
 The event stream uses server-sent events read with `fetch`, not the browser's `EventSource`, which cannot send the `Authorization` header.
 
@@ -988,7 +988,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 - M8.6 A summary is prepared while others still speak, so that nobody waits half a minute for it (CTX-03).
 - M8.7 A new look for the app, in the owner's colours and with the owner's pattern (UI-08 to UI-11). First drafts to choose from, then the conversation screen, then the other screens.
 - M8.3 Streaming with a stream key; stream health; reconnecting.
-- M8.4 Google sign-in and creating broadcasts.
+- M8.4 Moved to after v1.0 (section 14): Google sign-in and creating broadcasts (owner's decision).
 
 **Done when** a 2-hour unlisted test stream on the owner's channel meets the targets while recording, and a review of the video shows no key or account detail.
 
@@ -1019,6 +1019,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 
 ## 14. After v1.0
 
+- **Google sign-in and creating broadcasts** (M8.4, LIV-02). Until then, the user streams with a stream key and sets title, privacy and audience in YouTube Studio.
 - **Web app:** the same UI and server, plus login, per-user data, encrypted keys, and no local MCP servers or local bash.
 - **Android app:** connects to a Hobha running elsewhere. Android cannot run the database, containers or local MCP servers. The first version can use the simple view.
 - To protect both: no Tauri call outside `apps/desktop` and one small UI file, and no file paths in API responses.
@@ -1035,7 +1036,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 | R4 | Raw thoughts are not available from OpenAI, Anthropic or Gemini | Labels in the drawer; stated clearly in the UI |
 | R5 | Some models cannot turn thinking off | Capabilities file, lowest level, visible notice |
 | R6 | Cost grows with the square of the number of turns, since each turn re-reads the thread | Summaries, caching, limits, live cost display |
-| R7 | An agent says something harmful on a public stream | Unlisted by default, holding screen, Stop |
+| R7 | An agent says something harmful on a public stream | The check screen asks who can watch, holding screen, Stop. Unlisted by default comes with LIV-02, after v1.0 |
 | R8 | A model refuses the elimination action | Accept it; the rule is optional for agents |
 | R9 | Agents all start agreeing | Opening round, mixed models, private thoughts, distinct prompts |
 | R10 | Ten polished characters take a long time | Shared skeleton and face system, toon look, placeholders first, approve two before making eight |

@@ -2,6 +2,33 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: The sign-in with Google comes after version 1 (M8.4, LIV-02, LIV-03, LIV-10)
+
+**What the owner decided:** M8.4 is postponed until after version 1. Nothing of it was built.
+
+- **Nothing else needs it.** LIV-02 was P1, "can slip". Streaming with the stream key stays, and the 2-hour test at the end of Phase 8 works with it.
+- **For other people it is a question of its own.** Each of them would need a Google project, or Google may have to review Hobha. That is easier to decide when it is
+  known who uses it.
+- **The price:** the user sets title, privacy and audience in YouTube Studio. Hobha cannot make a stream unlisted by itself, and YouTube makes a new one public unless the
+  user changes it. The check screen warns of that, and nobody goes live without confirming it.
+- **The table `broadcasts` stays** in the first migration, and nothing uses it.
+
+**What Google's pages said on 2027-01-02.** Read them again before building.
+
+- **The user type ["Personal"](https://support.google.com/cloud/answer/15549945)** has no 7-day limit and needs no review. Only the account that made the project can sign in, and
+  the type can never be changed. The page says nothing about YouTube or Brand Accounts. In "Testing", a sign-in ends after 7 days.
+- **The client secret is shown [only once](https://support.google.com/cloud/answer/15549257),** and may not be in a repository. Clients that nobody uses for six months are deleted.
+- **The permission `youtube` is enough** to [create and end a broadcast](https://developers.google.com/youtube/v3/live/docs/liveBroadcasts). `youtube.force-ssl` can also
+  [delete comments](https://developers.google.com/youtube/v3/docs/comments/delete). Nothing narrower is listed.
+- **[10,000 units a day](https://developers.google.com/youtube/v3/determine_quota_cost),** and each live request costs 1.
+- **YouTube's [developer policies](https://developers.google.com/youtube/terms/developer-policies)** ask for a privacy policy, a link to YouTube's terms and a way to disconnect. Only a part was read.
+
+**What was suggested for the design, and not decided**
+
+- The user types client ID and secret into Settings. The secret and the lasting token go into the keychain, and the short token stays in memory.
+- The key that Google sends for a stream counts as a stream key (SEC-01), and its address goes through `StreamAddress`.
+- "Auto-stop" stays off, because it would end a stream about a minute after the network drops. So a broadcast can stay open after a crash, and Hobha has to offer to end it.
+
 ## 2027-01-02: Hobha fills up the stream itself (M8.3, LIV-05)
 
 **What the first stream to the real YouTube showed.** The owner streamed from Windows, and YouTube said "Good". But it also warned twice that only 3.7 and 4.4 Mbit/s came,
