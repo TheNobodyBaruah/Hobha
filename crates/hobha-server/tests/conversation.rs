@@ -222,15 +222,15 @@ async fn prd_10_mistakes_in_a_request_are_not_repeated() {
 }
 
 #[tokio::test]
-async fn stg_07_stg_08_stg_09_stg_10_ui_07_how_the_stage_looks_is_remembered() {
+async fn stg_07_stg_08_stg_09_stg_10_stg_16_ui_07_how_the_stage_looks_is_remembered() {
     let (api, _) = Api::new(says("Tea")).await;
-    for (look, quality, movement, room, automatic) in [
-        ("3d", "low", "less", "living_room", true),
-        ("flat", "medium", "system", "sci_fi", false),
-        ("3d", "high", "system", "horror", true),
+    for (look, realistic, quality, movement, room, automatic) in [
+        ("3d", true, "low", "less", "living_room", true),
+        ("flat", true, "medium", "system", "sci_fi", false),
+        ("3d", false, "high", "system", "horror", true),
     ] {
         let chosen = json!({
-            "user_name": null, "confirm_stop": true, "look": look, "quality": quality, "movement": movement,
+            "user_name": null, "confirm_stop": true, "look": look, "realistic": realistic, "quality": quality, "movement": movement,
             "room": room, "automatic_camera": automatic, "menu_open": true, "summary_model": null, "volume": 80, "muted": false, "sound_effects": true,
             "voice_speed": "1.2",
         });
@@ -341,7 +341,7 @@ async fn voi_05_voi_10_voi_13_a_shot_is_heard_from_the_seats() {
 async fn agt_05_the_users_name_goes_into_new_conversations() {
     let (api, _) = Api::new(says("Tea")).await;
     let mut all = json!({
-        "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "quality": "high", "movement": "system",
+        "user_name": " Asha\n", "confirm_stop": false, "look": "usual", "realistic": false, "quality": "high", "movement": "system",
         "room": "simple", "automatic_camera": false, "menu_open": true, "volume": 80, "muted": false, "sound_effects": true,
         "voice_speed": "1.2",
     });
@@ -369,6 +369,7 @@ async fn agt_05_the_users_name_goes_into_new_conversations() {
     for name in [
         "confirm_stop",
         "look",
+        "realistic",
         "quality",
         "movement",
         "room",

@@ -2,7 +2,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
-  import type { Choices } from '../choices.svelte'
+  import type { Choices, View } from '../choices.svelte'
   import type { AgentId } from '../generated/AgentId'
   import type { Quality } from '../generated/Quality'
   import { LOWER } from '../stage/lower'
@@ -38,7 +38,10 @@
 
   onMount(() => choices.arrived())
 
-  function show(next: typeof look) {
+  const realistic = $derived(choices.isRealistic)
+  const views: [View, string][] = [['realistic', 'Realistic'], ['3d', '3D'], ['flat', 'Flat']] // prettier-ignore
+
+  function show(next: View) {
     slow = false
     choices.show(next)
   }
@@ -51,6 +54,11 @@
   function draw(quality: Quality) {
     slow = false
     void choices.choose({ quality })
+  }
+  /** A file of the realistic look can be missing on a computer that shows the drawn room without trouble. */
+  function fail() {
+    if (realistic) choices.unreal = true
+    else choices.broken = true
   }
 </script>
 
@@ -66,10 +74,22 @@
         <button onclick={() => (choices.offers3d = false)}>Close</button>
       </div>
     {/if}
+    {#if look === '3d' && choices.now.realistic}
+      {#if choices.unreal}
+        <p class="note" role="alert">The realistic look could not be opened, so this is the drawn room.</p>
+      {:else if !choices.hasRealistic && !choices.knows}
+        <div class="note row" role="status">
+          Only the living room has the realistic look so far, so this room is drawn.
+          <button onclick={() => void choices.choose({ room: 'living_room' })}>Use the living room</button>
+          <button onclick={() => (choices.knows = true)}>Keep this room</button>
+        </div>
+      {/if}
+    {/if}
     {#if slow && !choices.quiet}
       <div class="note row" role="status">
         The 3D room is slow on this computer.
         {#if lower}<button onclick={() => draw(lower)}>Use {lower} quality</button>{/if}
+        {#if realistic}<button onclick={() => show('3d')}>Show the drawn room</button>{/if}
         <button onclick={() => show('flat')}>Show the flat view</button>
         <button onclick={() => (choices.quiet = true)}>Leave it</button>
       </div>
@@ -80,7 +100,7 @@
   </div>
   <div class="view">
     {#if look === '3d'}
-      {#key `${quality} ${choices.now.room}`}
+      {#key `${quality} ${choices.now.room} ${realistic}`}
         <RoomStage
           bind:this={room}
           {talk}
@@ -88,9 +108,10 @@
           {onfocus}
           {quality}
           theme={choices.now.room}
+          {realistic}
           {calm}
           {follows}
-          onfail={() => (choices.broken = true)}
+          onfail={fail}
           onslow={() => (slow = true)}
         />
       {/key}
@@ -111,8 +132,9 @@
   <div class="under row">
     <div class="tools row">
       <div class="choice" role="group" aria-label="How the stage looks">
-        <button aria-pressed={look === '3d'} onclick={() => show('3d')}>3D</button>
-        <button aria-pressed={look === 'flat'} onclick={() => show('flat')}>Flat</button>
+        {#each views as [view, name] (view)}
+          <button aria-pressed={choices.view === view} onclick={() => show(view)}>{name}</button>
+        {/each}
       </div>
       {#if look === '3d'}
         <button class="quiet" onclick={() => room?.reset()}>Reset view</button>

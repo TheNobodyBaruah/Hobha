@@ -139,6 +139,7 @@ async fn read_choices(State(rooms): App) -> Result<Json<AppChoices>, Problem> {
         user_name: settings.user_name,
         confirm_stop: settings.confirm_stop,
         look: settings.look,
+        realistic: settings.realistic,
         quality: settings.quality,
         movement: settings.movement,
         room: settings.room,
@@ -171,6 +172,7 @@ async fn save_choices(State(rooms): App, Body(choices): Body<AppChoices>) -> Don
     settings.user_name = name.filter(|name| !name.is_empty());
     settings.confirm_stop = choices.confirm_stop;
     settings.look = choices.look;
+    settings.realistic = choices.realistic;
     settings.quality = choices.quality;
     settings.movement = choices.movement;
     settings.room = choices.room;

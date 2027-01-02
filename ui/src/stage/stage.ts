@@ -75,7 +75,7 @@ export interface Options {
   quality: Quality
   /** Stays the same too (STG-10). */
   theme: RoomTheme
-  /** The realistic look, a trial. There is only a living room for it. */
+  /** The realistic look (STG-16). There is only a living room for it. */
   realistic?: boolean
   /** Where the user left the camera before, or nothing for the whole table. */
   view: Kept | null

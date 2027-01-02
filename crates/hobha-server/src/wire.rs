@@ -457,6 +457,8 @@ pub struct AppChoices {
     /// Does Stop ask first (RUN-06)?
     pub confirm_stop: bool,
     pub look: StageLook,
+    /// Is the 3D room drawn in the realistic look (STG-16)?
+    pub realistic: bool,
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,

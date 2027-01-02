@@ -385,6 +385,30 @@ fn stg_07_stg_08_stg_09_stg_10_ui_07_older_settings_get_the_usual_stage() {
     assert_eq!(old.summary_model, None);
 }
 
+/// A Hobha from before the realistic look knows only these three words for the look, and cannot open settings with another
+/// one. So the realistic look is a field of its own, which an older Hobha leaves out.
+#[test]
+fn stg_16_an_older_hobha_can_still_read_the_settings() {
+    let older: AppSettings = serde_json::from_value(serde_json::json!({ "look": "3d" })).unwrap();
+    assert!(!older.realistic && !AppSettings::default().realistic);
+    let realistic = AppSettings {
+        look: StageLook::Room,
+        realistic: true,
+        ..AppSettings::default()
+    };
+    let saved = serde_json::to_value(realistic).unwrap();
+    assert_eq!(saved["look"], "3d");
+    assert_eq!(saved["realistic"], true);
+    for look in [StageLook::Usual, StageLook::Room, StageLook::Flat] {
+        let word = serde_json::to_value(look).unwrap();
+        assert!(["usual", "3d", "flat"].contains(&word.as_str().unwrap()));
+    }
+    // What this Hobha does with a field that only a newer one knows.
+    let newer = serde_json::json!({ "user_name": "Asha", "from_the_future": true });
+    let read: AppSettings = serde_json::from_value(newer).unwrap();
+    assert_eq!(read.user_name.as_deref(), Some("Asha"));
+}
+
 #[test]
 fn ui_08_older_settings_get_an_open_menu() {
     let old: AppSettings = serde_json::from_value(serde_json::json!({ "muted": true })).unwrap();
@@ -407,6 +431,7 @@ async fn the_users_choices_are_kept(store: Store) {
             user_name: Some(name.into()),
             confirm_stop: false,
             look: StageLook::Room,
+            realistic: true,
             quality: Quality::Low,
             movement: Movement::Less,
             room: RoomTheme::Horror,

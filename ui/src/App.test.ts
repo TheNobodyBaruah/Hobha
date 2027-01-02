@@ -22,13 +22,15 @@ vi.mock('./tauri', () => ({
 /** Stands in for the 3D room, because there is no graphics card in a test. */
 const room = vi.hoisted(() => ({
   works: true,
+  /** The files of the realistic look can be read. */
+  realistic: true,
   shown: [] as unknown[][],
   played: [] as unknown[],
   did: [] as string[],
   /** Each time the automatic camera was turned on or off. */
   follows: [] as boolean[],
   pick: (_id: string) => {},
-  options: null as null | { onslow: () => void; onsteer: () => void; calm: () => boolean; quality: string; theme: string; view: unknown },
+  options: null as null | { onslow: () => void; onsteer: () => void; calm: () => boolean; quality: string; theme: string; realistic: boolean; view: unknown },
   /** Where the user has put the camera. */
   view: null as unknown,
 }))
@@ -37,6 +39,7 @@ vi.mock('./stage/stage', () => ({
     static open = async (canvas: unknown, options: any) => new Stage(canvas, options)
     constructor(_canvas: unknown, options: any) {
       if (!room.works) throw new Error('no 3D here')
+      if (options.realistic && !room.realistic) throw new Error('a file is missing')
       room.pick = options.onpick
       room.options = options
     }
@@ -124,7 +127,7 @@ const said = (seq: number, author: unknown, text: string, more = {}) =>
 
 /** What was saved before. These are the defaults, but on a computer where 3D was not chosen. */
 const chosen = (more: object = {}) =>
-  ({ user_name: null, confirm_stop: true, look: 'flat', quality: 'high', movement: 'system', room: 'simple', automatic_camera: false, menu_open: true, summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
+  ({ user_name: null, confirm_stop: true, look: 'flat', realistic: false, quality: 'high', movement: 'system', room: 'simple', automatic_camera: false, menu_open: true, summary_model: null, volume: 80, muted: false, sound_effects: true, voice_speed: '1', ...more })
 /** What the computer says about movement. */
 const computer = (matches: boolean) => Object.assign(new EventTarget(), { matches })
 const saves = () => asked.filter((one) => one.what === 'PUT /api/settings').map((one) => one.body)
@@ -134,7 +137,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }) // nothing has a size here
   // The first look of the stage depends on the system, but the tests may not.
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('X11; Linux x86_64')
-  Object.assign(room, { works: true, view: null, shown: [], played: [], did: [], follows: [] })
+  Object.assign(room, { works: true, realistic: true, view: null, shown: [], played: [], did: [], follows: [] })
   vi.stubGlobal('matchMedia', () => computer(false))
   answers = {
     'GET /api/settings': () => chosen(),
@@ -1151,6 +1154,122 @@ test('stg-10 the room is a choice for the whole app, and the camera stays where 
   press('Conversation')
   await vi.waitFor(() => expect(room.shown).toHaveLength(2))
   expect(room.options).toMatchObject({ theme: 'horror', view: room.view })
+})
+
+const pressed = () => [...document.querySelectorAll('[aria-label="How the stage looks"] button[aria-pressed=true]')].map((one) => one.textContent)
+
+test('stg-16 the realistic look is a third choice beside 3D and flat, and is remembered', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', room: 'living_room' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options!.realistic).toBe(false)
+  expect(pressed()).toEqual(['3D'])
+  press('Realistic')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2)) // it was opened again, with everyone in it
+  expect(room.options).toMatchObject({ realistic: true, theme: 'living_room' })
+  expect(pressed()).toEqual(['Realistic'])
+  // An older Hobha still finds a word that it knows.
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d', realistic: true, room: 'living_room' })]))
+  press('Flat')
+  expect(canvas()).toBeNull()
+  expect(pressed()).toEqual(['Flat'])
+  press('3D')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(3))
+  expect(room.options!.realistic).toBe(false)
+  await vi.waitFor(() => expect(saves().at(-1)).toEqual(chosen({ look: '3d', room: 'living_room' })))
+})
+
+test('stg-16 a room without the realistic look is drawn, and the page says so and offers the living room', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', realistic: true, room: 'horror' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options).toMatchObject({ realistic: false, theme: 'horror' })
+  expect(pressed()).toEqual(['Realistic'])
+  expect(shown()).toContain('Only the living room has the realistic look so far')
+  expect(saves(), 'nothing changes by itself').toEqual([])
+  press('Use the living room')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect(room.options).toMatchObject({ realistic: true, theme: 'living_room' })
+  expect(shown()).not.toContain('Only the living room')
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d', realistic: true, room: 'living_room' })]))
+})
+
+test('stg-16 who wants to keep another room is told only once, and the flat view and the drawn room say nothing', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', realistic: true, room: 'simple' })
+  talking()
+  await see('Only the living room has the realistic look so far')
+  press('Flat')
+  expect(shown()).not.toContain('Only the living room')
+  press('3D')
+  expect(shown()).not.toContain('Only the living room')
+  press('Realistic')
+  expect(shown()).toContain('Only the living room')
+  press('Keep this room')
+  expect(shown()).not.toContain('Only the living room')
+  press('Library')
+  await vi.waitFor(() => press('Conversation'))
+  await vi.waitFor(() => expect(canvas()).not.toBeNull())
+  expect(shown()).not.toContain('Only the living room')
+})
+
+test('stg-16 if the realistic look cannot be opened, the drawn room comes, and the choice stays', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  answers['GET /api/settings'] = () => chosen({ look: '3d', realistic: true, room: 'living_room' })
+  room.realistic = false
+  talking()
+  await see('The realistic look could not be opened, so this is the drawn room.')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  expect(room.options!.realistic).toBe(false)
+  expect(shown()).not.toContain('does not work on this computer')
+  expect(saves()).toEqual([])
+  room.realistic = true
+  press('Realistic') // the next try works
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect(room.options!.realistic).toBe(true)
+  expect(shown()).not.toContain('could not be opened')
+  vi.mocked(console.error).mockRestore()
+})
+
+test('stg-07 stg-16 a slow realistic room also offers the drawn one, and without 3D the flat view comes', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: '3d', realistic: true, room: 'living_room' })
+  talking()
+  await vi.waitFor(() => expect(room.shown).toHaveLength(1))
+  room.options!.onslow()
+  flushSync()
+  expect(shown()).toContain('The 3D room is slow on this computer.')
+  expect(shown()).toContain('Use medium quality')
+  press('Show the drawn room')
+  await vi.waitFor(() => expect(room.shown).toHaveLength(2))
+  expect(room.options).toMatchObject({ realistic: false, quality: 'high' })
+  expect(shown()).not.toContain('is slow')
+  room.options!.onslow()
+  flushSync()
+  expect(shown(), 'it is drawn already').not.toContain('Show the drawn room')
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  room.works = false
+  press('Realistic')
+  await see('The 3D room does not work on this computer.')
+  expect(canvas()).toBeNull()
+  vi.mocked(console.error).mockRestore()
+})
+
+test('stg-16 the look is also in the settings, which say what is still missing', async () => {
+  answers['GET /api/settings'] = () => chosen({ look: 'usual', room: 'living_room' })
+  open()
+  await vi.waitFor(() => press('Settings'))
+  await see('Key saved')
+  const field = [...document.querySelectorAll('label')].find((one) => one.textContent!.trim().startsWith('How the stage looks'))!
+  expect(field.querySelector('select')!.value, 'as this computer begins').toBe('flat')
+  choose('How the stage looks', 'realistic')
+  await vi.waitFor(() => expect(saves()).toEqual([chosen({ look: '3d', realistic: true, room: 'living_room' })]))
+  await see('Only Clankcub has its finer model so far')
+  expect(shown()).not.toContain('In this room you see the drawn one')
+  await vi.waitFor(() => expect(document.querySelector('select')!.disabled).toBe(false))
+  choose('Room around the table', 'simple')
+  await see('In this room you see the drawn one')
+  await vi.waitFor(() => expect(document.querySelector('select')!.disabled).toBe(false))
+  choose('How the stage looks', 'flat')
+  await vi.waitFor(() => expect(saves().at(-1)).toMatchObject({ look: 'flat' }))
 })
 
 const automatic = () => [...document.querySelectorAll('button')].find((one) => one.textContent!.startsWith('Automatic camera'))
