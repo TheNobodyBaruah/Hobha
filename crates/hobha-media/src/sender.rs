@@ -632,6 +632,26 @@ mod tests {
         );
     }
 
+    /// Filling up would only push real pictures out.
+    #[test]
+    fn liv_08_while_much_waits_for_the_network_nothing_is_filled_up() {
+        let youtube = YouTube::open();
+        let trial = Trial::steady(youtube.dial(), 8_000_000);
+        trial.until(|link| *link == Link::Good);
+        // All at once, as after a time in which the network stood still.
+        let pictures = (0..200).map(|n| picture(n, 100));
+        lock(&trial.line.0).waiting.extend(pictures);
+        thread::sleep(ms(500));
+        let all = youtube.all();
+        let sizes: Vec<usize> = all[0].messages[1..]
+            .iter()
+            .map(|one| one.body.len())
+            .collect();
+        assert_eq!(sizes.len(), 200);
+        assert!(sizes[..180].iter().all(|size| *size == 100), "{sizes:?}");
+        assert!(sizes[185..].iter().all(|size| *size == 33_000), "{sizes:?}");
+    }
+
     #[test]
     fn liv_08_after_a_short_drop_it_goes_on_with_a_fresh_picture() {
         let youtube = YouTube::open();
