@@ -2,6 +2,40 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: A realistic, lively room, and what is seen when a tool runs (M9.5, STG-05, STG-10, STG-16)
+
+**What the owner decided**
+
+- **It is built now,** before the rest of Phase 9, as a third look beside the flat view and the drawn 3D room. Hobha stays with three.js and does not move to Bevy, because
+  that would mean writing the stage again.
+- **A globe for the web, floating for every other tool,** in both 3D looks. Nothing is shown while a tool waits for permission. The rules are in STG-05.
+- **Nothing in the room reacts to a click for now.** The snake, the man on the sofa and the ghost come later.
+- **Claude makes everything** in Blender and code. No tool that makes models from pictures is used.
+- After the trial the owner said that they like it very much, and that it goes on.
+
+**How the trial is built, and why**
+
+- **The light of the room is calculated before, in Blender,** and saved as pictures, one for the evening and one for the fire. So soft shadows cost almost nothing while Hobha
+  runs, and the fire can still flicker. The price: when a piece of furniture changes, its light has to be calculated again, which took about ten minutes.
+- **Fire, view and glow are made in code** (shaders), so they never repeat. The landscape is two pictures from Blender, one behind the other, that move against each other.
+- **The Earth is drawn by hand.** A map of Natural Earth (public domain) was planned, but not needed: the globe is small and easy to recognise.
+- **No new dependency.** The files in `assets/room` add about 9 MB.
+- **The look has no setting yet.** `ui/src/stage/trial.ts` turns it on for tests, and goes away when the setting comes.
+
+**How fast it is.** Measured on 2027-01-02 on the owner's Windows PC, on the graphics inside the AMD processor, in a real window with ten agents:
+
+| | Today's look | Realistic look |
+|---|---|---|
+| Alone | 60 pictures a second | 60 |
+| While recording, with tools and a moving camera | 60 | 60 |
+| Full screen, while recording, with tools | 60 | 60 |
+| Load of the graphics, full screen | 34 %, recording 48 % | 38 %, recording 49 % |
+| Load in a pause | 3 to 4 % | 11 to 28 % |
+
+- No picture took longer than 34 ms in any of these parts, apart from the pause.
+- The drawn look did not become slower: 8.3 to 8.9 ms for one picture before and after, in a hidden browser.
+- **Not measured:** the Mac, a stream, a second computer, and all ten creatures in their finer form. Only Clankcub has one.
+
 ## 2027-01-02: The sign-in with Google comes after version 1 (M8.4, LIV-02, LIV-03, LIV-10)
 
 **What the owner decided:** M8.4 is postponed until after version 1. Nothing of it was built.

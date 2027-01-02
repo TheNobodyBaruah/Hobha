@@ -390,18 +390,18 @@ What each provider allows (check again when building the adapter):
 - STG-02 (P0) Camera: drag to turn, scroll to zoom, right-drag to move, double-click a character to focus on it, Reset view button. The camera cannot go through the floor, the walls or too far away.
 - STG-03 (P0) Seating. The user sits at the left end of the table. For `n` agents, with `g = 0.8` radians kept clear around the user, seat `i` is at angle `θ = π + g/2 + (2π − g)(i + 0.5)/n`, position `x = 4.2 cos θ`, `z = 2.4 sin θ` (metres), facing the centre. This leaves at least 1.3 m between seats with 10 agents; characters must be narrower than 1.1 m, including ears, wings and tails. Seats are backless stools, so tails, wings and the wind-up key have room.
 - STG-04 (P0) The speaker is obvious: speaking animation, a soft light, and a speech bubble with the last 140 characters that always faces the camera. `...` marks text that was left out. The chat column always has the whole message (owner's decision). Others turn to look at the speaker.
-- STG-05 (P0) Character states: idle, listening, thinking, speaking, using a tool, firing, hit, eliminated, silenced. Each has a body animation and a face (STG-14).
+- STG-05 (P0) Character states: idle, listening, thinking, speaking, using a tool, firing, hit, eliminated, silenced. Each has a body animation and a face (STG-14). Whoever searches the web or reads a web page has a turning globe, the Earth, above the head. Whoever uses another tool floats in a soft glow. Both begin only when the tool really runs, and not while it waits for permission. They stay about 2 seconds, also for a fast tool, and the conversation never waits for them. A shot is not a tool here, and its scene goes first. With less movement nobody floats (UI-07) (owner's decisions).
 - STG-06 (P0) The stage is driven only by the event stream. It never changes conversation state. If it falls behind, it catches up.
 - STG-07 (P0) Target 60 frames per second at 1080p with 11 characters on a mid-range laptop, and at least 30 on integrated graphics. Quality setting: Low, Medium, High.
-- STG-08 (P1) **Simple view:** a flat 2D version of the stage for machines where 3D is slow, and for reduced motion. It shows the same information. On Linux, offer it on first run.
+- STG-08 (P1) **Simple view:** a flat 2D version of the stage for machines where 3D is slow, and for reduced motion. It shows the same information, with a small sign for somebody who searches the web. On Linux, offer it on first run.
 - STG-09 (P1) Optional automatic camera that gently frames the current speaker and stops as soon as the user moves the camera. It is off at first, and is one choice for the whole app, with its button beside "Reset view". It goes a little nearer and slowly around the table, so that the speaker is seen from the front, and some listeners can be outside the picture. It begins again only with the button, or in the next conversation. It shows the whole table before a shot is fired and at the end. In a pause it stays where it is. There is none with less movement (UI-07), in the flat view and in private talks (owner's decision).
-- STG-10 (P1) **Themes** for the room around the table: a living room, sci-fi and horror, beside the simple room. One choice for the whole app, which can be changed at any time and is remembered. The seats and the limits of the camera are the same in all of them, and every creature must be easy to see in each (owner's decision).
+- STG-10 (P1) **Themes** for the room around the table: a living room, sci-fi and horror, beside the simple room. One choice for the whole app, which can be changed at any time and is remembered. The seats and the limits of the camera are the same in all of them, and every creature must be easy to see in each (owner's decision). In the realistic look (STG-16), the room is alive: the fire burns, and outside the window clouds, trees and light move. It goes on in a pause with fewer pictures a second, and stands still with less movement (UI-07). Nothing in it reacts to a click for now. It is only decoration and never changes the conversation (STG-06) (owner's decisions).
 - STG-11 (P0) **Proportions.** Small mascot creatures about 2.5 heads tall: big expressive head, round belly, stubby paws.
 - STG-12 (P0) **Three colours per creature:** one bold main colour, one soft neutral (belly or muzzle) and one bright accent (glow, gem or cheek dots). Colour is never the only cue. Several main colours look alike to people with colour blindness (Emberling and Pebblepuff, Dewdrop and Wispling, Petalmoth and Clankcub), so each head must be recognisable as a plain black shape at 40 pixels, and names are always shown.
 - STG-13 (P0) **Toon shading.** `MeshToonMaterial` with a 3-step `gradientMap` (nearest-neighbour filtering), plus a thin dark outline. Three.js ships `OutlineEffect` for this; it needs `WebGLRenderer` and draws each mesh a second time, so measure it in spike S2 and turn it off on Low quality. glTF files do not carry toon materials: the loader assigns them by material name. This is the drawn look; STG-16 adds a second one.
 - STG-14 (P0) **Swappable faces.** Eyes and mouth are flat textures on the face, picked from a shared layout so any creature can show any expression. Eyes and mouth change separately; the mouth has closed, half-open and open shapes and follows loudness (VOI-03).
 - STG-15 (P0) **Original designs only.** Do not use names, reference images, models or textures from any existing game, show or brand, in the files or in prompts to image or 3D tools. The owner compares each finished creature with well-known characters before approving it.
-- STG-16 (P1) **Realistic look,** beside the drawn one: wet skin, stone, ice, metal and glossy eyes, close to the owner's pictures. It is a good game character and not a photo. The same ten creatures and the user, with the same states, seats and names. Eyes and mouth still show every expression of STG-14. The drawn look stays as a choice for slower computers, and STG-07 holds for both. The owner decides at M9.5 which look a new installation starts with (owner's decision).
+- STG-16 (P1) **Realistic look,** a third choice beside the flat view and the drawn 3D room, for the creatures and for the room: real light and materials without dark outlines, wet skin, stone, ice, metal and glossy eyes, close to the owner's pictures. It is a good game character and not a photo, and needs no fur. It uses three.js like the drawn look, and nothing of it is loaded while the drawn look is open. The same ten creatures and the user, with the same states, seats and names. Eyes and mouth still show every expression of STG-14. The drawn look stays as a choice for slower computers, and STG-07 holds for both. The owner decides at M9.5 which look a new installation starts with (owner's decision).
 
 **The cast.** All ten share one two-legged seated skeleton, so body animations are made once. Ears, tails, wings and similar parts use a few extra bones per creature with their own small looping movement.
 
@@ -433,7 +433,7 @@ What each provider allows (check again when building the adapter):
 
 The user's avatar is a simple smiling human figure in the same toon style. Chat avatars are head shots rendered from the same models, so both sides match.
 
-**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px face texture, 1.5 MB. The colours are in the model itself, without a texture. Whole scene: 250,000 triangles, not counting outlines. The movements for the states in STG-05 are in the code of the stage and not in the files, so that they are the same for all creatures (owner's decision).
+**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px face texture, 1.5 MB. The colours are in the model itself, without a texture. Whole scene: 250,000 triangles, not counting outlines. The trial of the realistic look used more for one creature (about 52,000) and about 44,000 for the room. Its budgets are set when all its creatures can be measured together. The movements for the states in STG-05 are in the code of the stage and not in the files, so that they are the same for all creatures (owner's decision).
 
 Build the stage with **placeholder characters made of simple shapes in code first**. Final models replace them one at a time without changing stage code. Toon shading and outlines hide a lot of the simplicity of scripted models, but faces, fur tufts and wings will probably still need hand polishing by the owner or an artist.
 
@@ -992,6 +992,16 @@ Built in the order of this list. The later additions have new numbers, so that t
 
 **Done when** a 2-hour unlisted test stream on the owner's channel meets the targets while recording, and a review of the video shows no key or account detail.
 
+### Before Phase 9: The realistic look
+
+- M9.5 The realistic, lively look (STG-05, STG-10, STG-16). Built before the rest of Phase 9 (owner's decision). Claude makes all models and pictures with Blender and code, and nothing is uploaded. The trial is done, and the owner likes it: the back of the living room, Clankcub, the globe and the floating. Still to build, each part shown to the owner before the next:
+  - the whole living room, and the choice in the settings in place of the switch for the trial;
+  - the other creatures and the user's figure;
+  - the other themes;
+  - later: more life, such as a snake, a man on the sofa and a ghost.
+
+**Done when** the user can switch between the drawn and the realistic look, a 10-agent conversation meets STG-07 in both, and the owner has compared every new design with well-known characters (STG-15).
+
 ### Phase 9: Conversation quality
 
 - M9.1 Dropped: agents never talk over each other (RUN-03, owner's decision).
@@ -1000,12 +1010,6 @@ Built in the order of this list. The later additions have new numbers, so that t
 - M9.4 Estimated tokens and cost before the start (CONV-06).
 
 **Done when** 6 agents sharing one key talk with no visible rate-limit error.
-
-### Before Phase 10: The realistic look
-
-- M9.5 Realistic creatures (STG-16). First one creature, moving in the real room, with its speed measured also while Hobha records. Compare building it in Blender with having a tool make a model from a picture; cost, licence and what happens to uploaded pictures are checked first, and the owner agrees before anything is uploaded. The owner approves this one before the others and the user's figure are made.
-
-**Done when** the user can switch between the drawn and the realistic look, a 10-agent conversation meets STG-07 in both, and the owner has compared every new design with well-known characters (STG-15).
 
 ### Phase 10: Release
 
