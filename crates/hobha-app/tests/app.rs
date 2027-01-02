@@ -69,7 +69,7 @@ async fn set_name(connection: &Connection, name: &str) {
         .put(url)
         .bearer_auth(&connection.token);
     let body = format!(
-        r#"{{"user_name":"{name}","confirm_stop":true,"look":"usual","quality":"high","movement":"system","room":"simple","automatic_camera":false,"menu_open":true,"volume":80,"muted":false,"sound_effects":true,"voice_speed":"1"}}"#
+        r#"{{"user_name":"{name}","confirm_stop":true,"look":"usual","realistic":false,"quality":"high","movement":"system","room":"simple","automatic_camera":false,"menu_open":true,"volume":80,"muted":false,"sound_effects":true,"voice_speed":"1"}}"#
     );
     let request = request
         .header("Content-Type", "application/json")

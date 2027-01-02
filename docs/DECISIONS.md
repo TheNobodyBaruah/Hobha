@@ -2,6 +2,119 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: The whole realistic living room, and the choice (M9.5, part 1, STG-07, STG-10, STG-16)
+
+**What the owner decided**
+
+- **"Realistic | 3D | Flat"** in the settings and below the room.
+- **In a room without the realistic look, the drawn one is shown,** with a note and a button "Use the living room".
+- **A piano in the middle of the right wall,** where the drawn room has its fireplace. Everything else is as in the drawn room.
+- **The other characters stay as they are until part 2.** The settings say so.
+- **For now 80,000 triangles for the room and 270,000 for the whole scene.** The final numbers come in part 2.
+- A new installation starts with the drawn look. That is decided again after part 2.
+
+**How it is built, and why**
+
+- **The choice is saved as a yes or no of its own (`realistic`), beside `look: "3d"`.** An older Hobha cannot open settings in which `look` has a word that it does not
+  know, and it would not even start. It leaves out a field that it does not know. If a choice is changed there, only "realistic" is forgotten.
+- **If a file of the realistic look is missing, the drawn room comes,** and not "3D does not work". If the room is slow, the note also offers the drawn one.
+- **Each wall is a piece of its own,** so three.js leaves out the walls and windows that are not in the picture. What stands there is in `assets/blender/room/walls.py`.
+- **The new things have two light pictures of their own.** So the light of the back wall, which the owner knows, stays as fine as it was.
+- **Each window has its own land, trees, clouds and birds.** It is one evening with one sun: it is behind the left window, where the sky is brightest, and the right window
+  looks away from it. The pictures are from `outside.py`, which now knows four sides.
+- **The low shelf under the back window was left out,** because the owner liked that wall as it is.
+- **Small black spots where two bars of a window cross are gone,** also at the back. Two boxes lay in exactly the same plane there.
+- **Low and Medium draw fewer dots,** and have a simpler fire and simpler windows. Low also has no shadows, no bumps and no reflections in the room.
+- **No hidden switch is left in the app.** Films of the room are made with a build configuration outside of the repository.
+- **Past its edge the picture of the land goes on mirrored.** Who looks out of a window from the side sees farther than the picture is wide.
+- No new dependency.
+
+**Measured** on the owner's PC (AMD Radeon graphics in the processor) in a hidden browser, eleven figures, 2027-01-02. It is the time for one picture; 60 pictures a second leave
+16.7 ms.
+
+| Look and quality | Dots | First view | Corner with two windows |
+|---|---|---|---|
+| Realistic, High | 1602 x 1248 | 10.6 ms | 10.0 ms |
+| Realistic, Medium | 1281 x 998 | | 8.4 ms |
+| Realistic, Low | 1041 x 811 | | 5.4 ms |
+| Drawn, High, before the trial and now | 1602 x 1248 | 8.8 to 9.1 ms in both | |
+
+The room has 75,464 triangles. The files in `assets/room` have 13.8 MB, and they are read only for this look. The fine light takes 17 minutes to calculate.
+
+**In a real window** on the same PC and day, with ten agents and High:
+
+| | Drawn look | Realistic look |
+|---|---|---|
+| Alone, recording with tools, full screen, full screen recording with tools | 60 pictures a second in each | 60 in each |
+| Longest time between two pictures in these parts | 17.8 ms | 17.5 ms |
+| Load of the graphics, full screen | 34 %, recording 42 % | 39 %, recording 49 % |
+| From the click until the room is there, three times | 276 to 284 ms | 1,042 to 1,136 ms |
+
+- **Memory:** in a hidden browser the drawn room needed about 670 to 720 MB for the whole browser, and the realistic one 1,190 to 1,440 MB. Most of it is on the graphics
+  card, which shares the memory of the computer here. After opening and closing it eight times nothing was left over. Smaller pictures can be looked at in part 2.
+- Medium is only a little faster than High on this computer. No weaker computer and no Mac has shown the room yet.
+
+## 2027-01-02: A realistic, lively room, and what is seen when a tool runs (M9.5, STG-05, STG-10, STG-16)
+
+**What the owner decided**
+
+- **It is built now,** before the rest of Phase 9, as a third look beside the flat view and the drawn 3D room. Hobha stays with three.js and does not move to Bevy, because
+  that would mean writing the stage again.
+- **A globe for the web, floating for every other tool,** in both 3D looks. Nothing is shown while a tool waits for permission. The rules are in STG-05.
+- **Nothing in the room reacts to a click for now.** The snake, the man on the sofa and the ghost come later.
+- **Claude makes everything** in Blender and code. No tool that makes models from pictures is used.
+- After the trial the owner said that they like it very much, and that it goes on.
+
+**How the trial is built, and why**
+
+- **The light of the room is calculated before, in Blender,** and saved as pictures, one for the evening and one for the fire. So soft shadows cost almost nothing while Hobha
+  runs, and the fire can still flicker. The price: when a piece of furniture changes, its light has to be calculated again, which took about ten minutes.
+- **Fire, view and glow are made in code** (shaders), so they never repeat. The landscape is two pictures from Blender, one behind the other, that move against each other.
+- **The Earth is drawn by hand.** A map of Natural Earth (public domain) was planned, but not needed: the globe is small and easy to recognise.
+- **No new dependency.** The files in `assets/room` add about 9 MB.
+- **The look had no setting in the trial.** It has one since part 1 (the entry above).
+
+**How fast it is.** Measured on 2027-01-02 on the owner's Windows PC, on the graphics inside the AMD processor, in a real window with ten agents:
+
+| | Today's look | Realistic look |
+|---|---|---|
+| Alone | 60 pictures a second | 60 |
+| While recording, with tools and a moving camera | 60 | 60 |
+| Full screen, while recording, with tools | 60 | 60 |
+| Load of the graphics, full screen | 34 %, recording 48 % | 38 %, recording 49 % |
+| Load in a pause | 3 to 4 % | 11 to 28 % |
+
+- No picture took longer than 34 ms in any of these parts, apart from the pause.
+- The drawn look did not become slower: 8.3 to 8.9 ms for one picture before and after, in a hidden browser.
+- **Not measured:** the Mac, a stream, a second computer, and all ten creatures in their finer form. Only Clankcub has one.
+
+## 2027-01-02: The sign-in with Google comes after version 1 (M8.4, LIV-02, LIV-03, LIV-10)
+
+**What the owner decided:** M8.4 is postponed until after version 1. Nothing of it was built.
+
+- **Nothing else needs it.** LIV-02 was P1, "can slip". Streaming with the stream key stays, and the 2-hour test at the end of Phase 8 works with it.
+- **For other people it is a question of its own.** Each of them would need a Google project, or Google may have to review Hobha. That is easier to decide when it is
+  known who uses it.
+- **The price:** the user sets title, privacy and audience in YouTube Studio. Hobha cannot make a stream unlisted by itself, and YouTube makes a new one public unless the
+  user changes it. The check screen warns of that, and nobody goes live without confirming it.
+- **The table `broadcasts` stays** in the first migration, and nothing uses it.
+
+**What Google's pages said on 2027-01-02.** Read them again before building.
+
+- **The user type ["Personal"](https://support.google.com/cloud/answer/15549945)** has no 7-day limit and needs no review. Only the account that made the project can sign in, and
+  the type can never be changed. The page says nothing about YouTube or Brand Accounts. In "Testing", a sign-in ends after 7 days.
+- **The client secret is shown [only once](https://support.google.com/cloud/answer/15549257),** and may not be in a repository. Clients that nobody uses for six months are deleted.
+- **The permission `youtube` is enough** to [create and end a broadcast](https://developers.google.com/youtube/v3/live/docs/liveBroadcasts). `youtube.force-ssl` can also
+  [delete comments](https://developers.google.com/youtube/v3/docs/comments/delete). Nothing narrower is listed.
+- **[10,000 units a day](https://developers.google.com/youtube/v3/determine_quota_cost),** and each live request costs 1.
+- **YouTube's [developer policies](https://developers.google.com/youtube/terms/developer-policies)** ask for a privacy policy, a link to YouTube's terms and a way to disconnect. Only a part was read.
+
+**What was suggested for the design, and not decided**
+
+- The user types client ID and secret into Settings. The secret and the lasting token go into the keychain, and the short token stays in memory.
+- The key that Google sends for a stream counts as a stream key (SEC-01), and its address goes through `StreamAddress`.
+- "Auto-stop" stays off, because it would end a stream about a minute after the network drops. So a broadcast can stay open after a crash, and Hobha has to offer to end it.
+
 ## 2027-01-02: Hobha fills up the stream itself (M8.3, LIV-05)
 
 **What the first stream to the real YouTube showed.** The owner streamed from Windows, and YouTube said "Good". But it also warned twice that only 3.7 and 4.4 Mbit/s came,

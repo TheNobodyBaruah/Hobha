@@ -16,9 +16,11 @@
     talk: Talk
     focus: AgentId | null
     onfocus: (agent: AgentId) => void
-    /** The room has to be opened again to change these two. */
+    /** The room has to be opened again to change these three. */
     quality: Quality
     theme: RoomTheme
+    /** The realistic look (STG-16). Only the living room has it. */
+    realistic: boolean
     /** Less movement (UI-07). */
     calm: boolean
     /** The camera goes to whoever speaks (STG-09). */
@@ -27,7 +29,7 @@
     onfail: () => void
     onslow: () => void
   }
-  let { talk, focus, onfocus, quality, theme, calm, follows, onfail, onslow }: Props = $props()
+  let { talk, focus, onfocus, quality, theme, realistic, calm, follows, onfail, onslow }: Props = $props()
 
   let canvas: HTMLCanvasElement
   let stage = $state.raw<Stage>()
@@ -55,6 +57,7 @@
           calm: () => calm,
           quality,
           theme,
+          realistic,
           view: talk.view,
           onslow: () => onslow(),
         })
@@ -81,6 +84,7 @@
       // The bubble can still show the last words of somebody else.
       voice: talk.turn?.agent === talk.spoken?.agent ? (talk.turn?.voice ?? null) : null,
       scene: talk.scene,
+      using: talk.using,
       runs: talk.moves,
       over: talk.session?.status === 'ended',
     }),

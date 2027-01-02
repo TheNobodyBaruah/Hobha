@@ -1,10 +1,10 @@
 <!-- What an agent is doing: a small drawing and a word (STG-08). -->
 <script lang="ts">
   import type { Mood } from '../stage/moods'
-  import { SIGNS } from '../stage/signs'
+  import { SEARCH, SIGNS } from '../stage/signs'
 
-  let { mood, id }: { mood: Mood; id?: string } = $props()
-  const sign = $derived(SIGNS[mood])
+  let { mood, id, searches = false }: { mood: Mood; id?: string; searches?: boolean } = $props()
+  const sign = $derived(searches && mood === 'tool' ? SEARCH : SIGNS[mood])
 </script>
 
 <span class="sign" {id}>

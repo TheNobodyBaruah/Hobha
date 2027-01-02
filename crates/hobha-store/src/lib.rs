@@ -144,6 +144,9 @@ pub struct AppSettings {
     /// Does Stop ask first (RUN-06)?
     pub confirm_stop: bool,
     pub look: StageLook,
+    /// Is the 3D room drawn in the realistic look (STG-16)? Apart from `look`, because an older Hobha cannot open settings
+    /// in which `look` has a word that it does not know.
+    pub realistic: bool,
     pub quality: Quality,
     pub movement: Movement,
     pub room: RoomTheme,
@@ -270,6 +273,7 @@ impl Default for AppSettings {
             user_name: None,
             confirm_stop: true,
             look: StageLook::default(),
+            realistic: false,
             quality: Quality::default(),
             movement: Movement::default(),
             room: RoomTheme::default(),

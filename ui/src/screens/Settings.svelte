@@ -2,7 +2,7 @@
 <script lang="ts">
   import type { Air } from '../air.svelte'
   import { explain, Refusal, type Api } from '../api'
-  import type { Choices } from '../choices.svelte'
+  import { asSaved, type Choices, type View } from '../choices.svelte'
   import type { AppChoices } from '../generated/AppChoices'
   import type { Movement } from '../generated/Movement'
   import type { ProviderKind } from '../generated/ProviderKind'
@@ -99,6 +99,8 @@
     save({ quality: list.value as Quality }, () => (list.value = choices.now.quality))
   const setRoom = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
     save({ room: list.value as RoomTheme }, () => (list.value = choices.now.room))
+  const setView = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
+    save(asSaved(list.value as View), () => (list.value = choices.view))
   const setMovement = ({ currentTarget: list }: { currentTarget: HTMLSelectElement }) =>
     save({ movement: list.value as Movement }, () => (list.value = choices.now.movement))
 
@@ -107,6 +109,17 @@
     living_room: { name: 'Living room', about: 'A cosy evening with a fire, books and a sleeping cat.' },
     sci_fi: { name: 'Sci-fi', about: 'A quiet station with a window onto the stars.' },
     horror: { name: 'Horror', about: 'An old haunted house. It is spooky, but without blood, sudden scares or flashing light.' },
+  }
+  const views: Record<View, string> = {
+    realistic:
+      'Real light, a burning fire and a moving view out of the windows. Only Clankcub has its finer model so far: the others look like painted toys in it.',
+    '3d': 'A drawn room in 3D, with dark outlines.',
+    flat: 'A simple picture of the table, for slow computers.',
+  }
+  const realQualities: Record<Quality, string> = {
+    high: 'Soft shadows, reflections, and as sharp as your screen allows.',
+    medium: 'Less sharp, with simpler shadows, fire and windows.',
+    low: 'Much less sharp, without shadows and without reflections on the floor. For slow computers.',
   }
   const qualities: Record<Quality, string> = {
     high: 'Dark outlines, soft shadows, and as sharp as your screen allows.',
@@ -388,6 +401,20 @@
   <section class="part" id="stage">
     <h2>Stage</h2>
     <label class="field">
+      How the stage looks
+      <select value={choices.view} disabled={busy} onchange={setView}>
+        <option value="realistic">Realistic</option>
+        <option value="3d">3D</option>
+        <option value="flat">Flat</option>
+      </select>
+      <span class="soft">
+        {views[choices.view]}
+        {#if choices.view === 'realistic' && !choices.hasRealistic}
+          Only the living room has it so far. In this room you see the drawn one.
+        {/if}
+      </span>
+    </label>
+    <label class="field">
       Room around the table
       <select value={choices.now.room} disabled={busy} onchange={setRoom}>
         {#each Object.entries(rooms) as [room, { name }] (room)}<option value={room}>{name}</option>{/each}
@@ -401,7 +428,7 @@
         <option value="medium">Medium</option>
         <option value="low">Low</option>
       </select>
-      <span class="soft">{qualities[choices.now.quality]}</span>
+      <span class="soft">{(choices.isRealistic ? realQualities : qualities)[choices.now.quality]}</span>
     </label>
     <label class="field">
       Less movement

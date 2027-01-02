@@ -17,7 +17,11 @@ user_name: string | null,
 /**
  * Does Stop ask first (RUN-06)?
  */
-confirm_stop: boolean, look: StageLook, quality: Quality, movement: Movement, room: RoomTheme, 
+confirm_stop: boolean, look: StageLook, 
+/**
+ * Is the 3D room drawn in the realistic look (STG-16)?
+ */
+realistic: boolean, quality: Quality, movement: Movement, room: RoomTheme, 
 /**
  * Does the camera of the 3D room go to whoever speaks (STG-09)?
  */

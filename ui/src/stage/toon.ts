@@ -9,6 +9,7 @@ import {
   RedFormat,
   type ColorRepresentation,
   type Material,
+  type MeshStandardMaterial,
 } from 'three'
 
 const steps = new DataTexture(new Uint8Array([110, 190, 255]), 3, 1, RedFormat)
@@ -24,7 +25,7 @@ export const painted = new MeshToonMaterial({ vertexColors: true, gradientMap: s
 export const skin = new MeshToonMaterial({ vertexColors: true, gradientMap: steps })
 
 /** How much of its light a material shows, from 0 to 1, and how much it shines by itself. */
-export function lit(material: MeshToonMaterial, own: number, more: number): void {
+export function lit(material: MeshToonMaterial | MeshStandardMaterial, own: number, more: number): void {
   material.color.setScalar(own)
   material.emissive.setScalar(more)
 }
