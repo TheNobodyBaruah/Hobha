@@ -1,120 +1,19 @@
 """Clankcub with more detail, for the realistic look (M9.5, a trial): the same shape as in `clankcub.py`, with a visor of
 glass, a steel frame, seams, rivets, and dirt where things meet. Made up for Hobha (STG-15).
 
-    blender --background --python assets/blender/room/clankcub_fine.py -- FILE [PICTURE]"""
+    blender --background --python assets/blender/fine/clankcub_fine.py -- FILE"""
 
 import sys
 from pathlib import Path
 
-import bpy
 import numpy as np
 
-here = Path(__file__).resolve().parent
-sys.path[:0] = [str(here), str(here.parent)]
-from clankcub import DARK, MAIN, METAL, SOFT, TRIM, ring, rounded  # noqa: E402
-from figure import Figure  # noqa: E402
-from sculpt import ball, bar, limb, melted, slope  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fine import Fine, cut_out, grown, made, onto  # noqa: E402
+from clankcub import MAIN, METAL, SOFT, TRIM, ring, rounded  # noqa: E402
+from sculpt import ball, bar, limb, melted  # noqa: E402
 
 BRASS, GLASS, RUBBER = 0xC9A25A, 0x0C1518, 0x23272A
-KINDS = ("skin", "steel", "glass", "rubber", "glow", "eyes", "mouth")
-
-
-def unit(v):
-    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
-
-
-def grown(shape, much):
-    return lambda p: shape(p) - much
-
-
-def cut_out(shape, *fields):
-    """What is in all of them, with slightly round edges."""
-    return lambda p: -melted(0.012, *[(lambda q, f=f: -f(q)) for f in (shape, *fields)])(p)
-
-
-def onto(shape, start, way):
-    """Goes along `way` until it touches the shape."""
-    p, way = np.array(start, float), unit(np.array(way, float))
-    p = np.broadcast_to(p, (len(np.atleast_2d(p)), 3)).copy()
-    for _ in range(120):
-        p += way * np.clip(shape(p) * 0.7, -0.05, 0.05)[:, None]
-    return p
-
-
-class Fine(Figure):
-    def dome(self, at, normal, size, colour, bone, kind="steel", flat=0.6):
-        """The head of a rivet."""
-        n = unit(np.array(normal, float))
-        side = unit(np.cross(n, [0.31, 0.9, 0.3]))
-        other = np.cross(n, side)
-        points, normals, faces = [], [], []
-        around = 9
-        for a in (0.0, 0.55, 1.05):
-            for k in range(around):
-                t = k / around * 2 * np.pi
-                out = np.cos(t) * side + np.sin(t) * other
-                points.append(np.array(at) + (out * np.cos(a) + n * np.sin(a) * flat) * size)
-                normals.append(out * np.cos(a) * flat + n * np.sin(a))
-        points.append(np.array(at) + n * size * flat)
-        normals.append(n)
-        for r in (0, 1):
-            for k in range(around):
-                m = (k + 1) % around
-                faces += [[r * around + k, r * around + m, (r + 1) * around + m], [r * around + k, (r + 1) * around + m, (r + 1) * around + k]]
-        faces += [[2 * around + k, 2 * around + (k + 1) % around, 3 * around] for k in range(around)]
-        points, faces = np.array(points), np.array(faces)
-        p = points[faces[0]]
-        if np.cross(p[1] - p[0], p[2] - p[0]) @ (p.mean(0) - np.array(at)) < 0:
-            faces = faces[:, ::-1]
-        self.pieces.append((kind, points, unit(np.array(normals)), faces, np.full(len(faces), colour), {bone: np.ones(len(points))}, None))
-
-    def rivets(self, shape, points, size, bone, colour=METAL):
-        for at, n in zip(points, slope(shape, points)):
-            self.dome(at, n, size, colour, bone)
-
-    def save(self, path, picture=None):
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        skeleton = self._skeleton()
-        for kind in KINDS:
-            pieces = [piece[1:] for piece in self.pieces if piece[0] == kind]
-            if pieces:
-                self._mesh(kind, pieces, skeleton)
-        self._dirt()
-        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_animations=False, export_vertex_color="NAME", export_vertex_color_name="Color", export_all_vertex_colors=False, export_image_format="NONE")
-        print("triangles", sum(len(one.data.polygons) for one in bpy.data.objects if one.type == "MESH"))
-
-    def _dirt(self):
-        """Little light comes to where things meet, and dirt stays there."""
-        scene = bpy.context.scene
-        scene.render.engine, scene.cycles.samples = "CYCLES", 48
-        scene.world = bpy.data.worlds.new("world")
-        scene.world.light_settings.distance = 0.16
-        scene.render.bake.target = "VERTEX_COLORS"
-        for thing in [one for one in bpy.data.objects if one.name in ("skin", "steel", "rubber")]:
-            data = thing.data
-            for material in data.materials:
-                material.use_nodes = True
-            open_ = data.color_attributes.new("open", "FLOAT_COLOR", "POINT")
-            data.color_attributes.active_color = open_
-            bpy.ops.object.select_all(action="DESELECT")
-            thing.select_set(True)
-            bpy.context.view_layer.objects.active = thing
-            bpy.ops.object.bake(type="AO")
-            light = np.empty(len(data.vertices) * 4, np.float32)
-            data.color_attributes["open"].data.foreach_get("color", light)
-            light = light.reshape(-1, 4)[:, 0]
-            corners = np.empty(len(data.loops), np.int32)
-            data.loops.foreach_get("vertex_index", corners)
-            layer = data.color_attributes["Color"]
-            colour = np.empty(len(data.loops) * 4, np.float32)
-            layer.data.foreach_get("color", colour)
-            colour = colour.reshape(-1, 4)
-            clean = np.clip((light[corners] - 0.15) / 0.75, 0, 1)[:, None] ** 0.8
-            colour[:, :3] = colour[:, :3] * (0.16 + 0.84 * clean) * np.array([1.0, 1 - 0.06, 1 - 0.14]) ** (1 - clean)
-            layer.data.foreach_set("color", colour.ravel())
-            data.color_attributes.remove(data.color_attributes["open"])
-            data.color_attributes.active_color = data.color_attributes["Color"]
-            print(thing.name, "open", np.round(np.percentile(light, [5, 50, 95]), 2))
 
 
 def head(one):
@@ -145,7 +44,7 @@ def head(one):
     one.add_tube(line, 0.009, METAL, "head", around=6, steps=2, kind="steel")
     for z in (-0.125, -0.195):
         at = np.stack([np.cos(arc), np.sin(arc), np.full(23, z)], 1)[1::2] + [0, 1.42, 0]
-        one.rivets(face, onto(face, at, -np.stack([np.cos(arc), np.sin(arc), 0 * arc], 1)[1::2]), 0.0085, "head")
+        one.rivets(face, onto(face, at, -np.stack([np.cos(arc), np.sin(arc), 0 * arc], 1)[1::2]), 0.0085, "head", METAL)
 
     # A bar over the visor that goes up while it thinks.
     one.bone("brow", "head", (0, 1.58, 0.02))
@@ -192,7 +91,7 @@ def body(one):
     line = onto(trunk, (way * 0.6 + [0, 0.8, 0])[back], -way[back])
     one.add_tube(line, 0.008, METAL, "body", around=6, steps=2, kind="steel")
     line = onto(trunk, (way * 0.6 + [0, 0.765, 0])[back], -way[back])
-    one.rivets(trunk, line[1::2], 0.0085, "body")
+    one.rivets(trunk, line[1::2], 0.0085, "body", METAL)
 
     # A round gauge in the middle, under glass.
     at = onto(trunk, [(0, 0.8, 0.6)], (0, 0, -1))[0] + [0, 0, 0.018]
@@ -259,9 +158,7 @@ def body(one):
         one.add_tube(ring((side * 0.1, 0.82, -0.49), 0.08, 0.07), 0.021, BRASS, "key", closed=True, around=10, steps=3, kind="steel")
 
 
-file = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 one = Fine("clankcub", shoulder=(0.31, 0.95, 0.04))
 head(one)
 body(one)
-one.save(str(file))
-print(file.name, file.stat().st_size // 1024, "kB")
+made(one)

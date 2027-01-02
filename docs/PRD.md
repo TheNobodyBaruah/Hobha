@@ -433,7 +433,7 @@ What each provider allows (check again when building the adapter):
 
 The user's avatar is a simple smiling human figure in the same toon style. Chat avatars are head shots rendered from the same models, so both sides match.
 
-**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px face texture, 1.5 MB. The colours are in the model itself, without a texture. Whole scene: 250,000 triangles, not counting outlines. In the realistic look (STG-16), for now: at most 80,000 triangles for the room and 270,000 for the whole scene. One finer creature (Clankcub) has about 52,000. The final numbers are set when all its creatures can be measured together (owner's decision). The movements for the states in STG-05 are in the code of the stage and not in the files, so that they are the same for all creatures (owner's decision).
+**Asset pipeline.** Blender Python scripts in `assets/blender/` build each character and export it with `blender --background --python`. Budgets per character: 15,000 triangles, one 512 px face texture, 1.5 MB. The colours are in the model itself, without a texture. Whole scene: 250,000 triangles, not counting outlines. In the realistic look (STG-16): at most 80,000 triangles for the room, 25,000 for each finer creature and 400,000 for the whole scene. Clankcub, the first one, keeps its 52,000 (owner's decision). The movements for the states in STG-05 are in the code of the stage and not in the files, so that they are the same for all creatures (owner's decision).
 
 Build the stage with **placeholder characters made of simple shapes in code first**. Final models replace them one at a time without changing stage code. Toon shading and outlines hide a lot of the simplicity of scripted models, but faces, fur tufts and wings will probably still need hand polishing by the owner or an artist.
 
@@ -996,7 +996,7 @@ Built in the order of this list. The later additions have new numbers, so that t
 
 - M9.5 The realistic, lively look (STG-05, STG-10, STG-16). Built before the rest of Phase 9 (owner's decision). Claude makes all models and pictures with Blender and code, and nothing is uploaded. The trial is done, and the owner likes it: the back of the living room, Clankcub, the globe and the floating. Still to build, each part shown to the owner before the next:
   - the whole living room with a window in each wall, and the choice in the settings in place of the switch for the trial;
-  - the other creatures and the user's figure;
+  - the other creatures and the user's figure, in three groups: Dewdrop, Pebblepuff and Frostpip; Emberling, Sproutkin and Voltkit; Wispling, Petalmoth, Starlet and the user's figure;
   - the other themes;
   - later: more life, such as a snake, a man on the sofa and a ghost.
 

@@ -19,7 +19,7 @@ import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
 import type { Quality } from '../generated/Quality'
 import type { RoomTheme } from '../generated/RoomTheme'
 import { CAST, type Who } from './cast'
-import { Creature } from './creature'
+import { Creature, type Means } from './creature'
 import { effectPictures, Effects, GLOBE_HIGH, loadEffects } from './effects'
 import { Follow, type Move, moveTime } from './follow'
 import type { Furniture } from './furniture'
@@ -299,10 +299,16 @@ export class Stage {
   }
 
   private seat({ id, avatar }: Person, place: Place): void {
-    const creature = new Creature(avatar, place, this.seated.size, { model: this.real?.modelOf(avatar) ?? modelOf(avatar), solid: this.real?.solid(avatar) })
+    const creature = new Creature(avatar, place, this.seated.size, this.means(avatar))
     creature.group.userData.id = id
     this.people.add(creature.group)
     this.seated.set(id, { avatar, creature, place })
+  }
+
+  /** In the realistic look, some have a finer model, and all are made of something that real light falls on (STG-16). */
+  private means(who: Who): Means {
+    const fine = this.real?.figures
+    return { model: fine?.modelOf(who) ?? modelOf(who), solid: fine?.solid(who), wet: fine?.eyesOf(who) }
   }
 
   private empty(): void {

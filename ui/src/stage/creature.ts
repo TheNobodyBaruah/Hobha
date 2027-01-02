@@ -3,7 +3,7 @@
 
 import { Box3, Euler, Group, Quaternion, type Texture, Vector3 } from 'three'
 import { CAST, type Who } from './cast'
-import { drawFaces, Face, type FaceColours } from './faces'
+import { drawFaces, Face, type FaceColours, SHINE } from './faces'
 import { towards } from './lives'
 import { finished, modelOf, type Solid } from './model'
 import { face, pose, type Moment, type Pose } from './moods'
@@ -39,6 +39,8 @@ export interface Means {
   model?: Group | undefined
   /** What it is made of in the realistic look. */
   solid?: Solid | undefined
+  /** With these its eyes are wet and mirror the room, and light falls on its face. They replace some of its usual colours. */
+  wet?: Partial<FaceColours> | undefined
 }
 
 export class Creature {
@@ -62,11 +64,11 @@ export class Creature {
     private readonly who: Who,
     private readonly place: Place,
     private readonly late: number,
-    { draw = drawFaces, model, solid }: Means = { model: modelOf(who) },
+    { draw = drawFaces, model, solid, wet }: Means = { model: modelOf(who) },
   ) {
     const { main, eyes } = CAST[who]
     const { apart, high, size, ...colours } = eyes
-    this.face = new Face(draw({ white: '#ffffff', pupil: '#2b2420', lid: css(main), line: '#2b2420', shut: '#2b2420', ...colours }))
+    this.face = new Face(draw({ white: '#ffffff', pupil: '#2b2420', lid: css(main), line: '#2b2420', shut: '#2b2420', ...colours, ...wet }), wet ? draw(SHINE) : undefined)
     this.figure = model ? finished(who, model, this.face, solid) : shapes(who, this.face)
     this.group.add(this.figure.group)
     this.hand.position.set(-0.085, -0.27, 0.05)

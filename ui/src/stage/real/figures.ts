@@ -1,0 +1,72 @@
+// The finer characters of the realistic look (STG-16). They are read together with the room.
+
+import { type Group, Mesh, RepeatWrapping, TextureLoader } from 'three'
+import type { Who } from '../cast'
+import { noisePicture } from '../effects'
+import type { FaceColours } from '../faces'
+import { finished, read, type Solid } from '../model'
+import { skinOf, type SkinPicture, type SkinPictures, toy } from './skins'
+
+const named = (files: Record<string, string>) =>
+  Object.fromEntries(Object.entries(files).map(([path, file]) => [path.slice(path.lastIndexOf('/') + 1).split('.')[0]!, file]))
+const MODELS = named(import.meta.glob<string>('../../../../assets/fine/*.glb', { query: '?url', import: 'default', eager: true }))
+const PICTURES = named(import.meta.glob<string>('../../../../assets/fine/*.jpg', { query: '?url', import: 'default', eager: true }))
+/** Who has a finer model. */
+export const FINE = Object.keys(MODELS) as Who[]
+/** Their eyes are wet, and their lids have the colour of their skin. Clankcub is not here: its eyes are pictures on a screen. */
+const EYES: Partial<Record<Who, Partial<FaceColours>>> = {
+  dewdrop: { iris: '#3f7fae', lid: '#2766ad', line: '#13243c', shut: '#10203a' },
+  pebblepuff: { iris: '#8f5526', lid: '#9a6138', line: '#2f1d10', shut: '#2b1a0e' },
+  frostpip: { iris: '#4f93ad', lid: '#d8ecf4', line: '#243a47', shut: '#243a47' },
+}
+
+export class Figures {
+  constructor(
+    private readonly models: Map<Who, Group>,
+    private readonly pictures: SkinPictures,
+  ) {}
+
+  /** The finer model of a character, if there is one. */
+  modelOf = (who: Who): Group | undefined => this.models.get(who)
+
+  /** What a character is made of. The lamps of the stage light it, and the room is mirrored in it. */
+  solid = (who: Who): Solid => (this.models.has(who) ? (kind) => skinOf(kind, this.pictures) : toy)
+
+  eyesOf = (who: Who): Partial<FaceColours> | undefined => (this.models.has(who) ? EYES[who] : undefined)
+
+  dispose(): void {
+    for (const [name, picture] of Object.entries(this.pictures)) if (name !== 'stains') picture.dispose()
+    for (const model of this.models.values()) model.traverse((one) => one instanceof Mesh && one.geometry.dispose())
+  }
+}
+
+const fetched = async (file: string) => (await fetch(file)).arrayBuffer()
+
+/** Reads all of them. A character whose file is missing or damaged keeps its drawn shape, and the others are not touched by that.
+ * `plain` leaves out the bumps of the skins. */
+export async function openFigures(plain: boolean, get = fetched): Promise<Figures> {
+  const [models, pictures] = [new Map<Who, Group>(), {} as SkinPictures]
+  const noise = noisePicture()
+  if (noise) pictures.stains = noise
+  const shape = async (who: Who) => {
+    try {
+      const model = await read(await get(MODELS[who]!))
+      finished(who, model, undefined, (kind) => skinOf(kind, {})).dispose() // so that a file without all its parts is noticed now
+      models.set(who, model)
+    } catch (error) {
+      console.error(`the finer model of ${who} could not be read`, error)
+    }
+  }
+  const picture = async (name: string) => {
+    try {
+      const one = await new TextureLoader().loadAsync(PICTURES[name]!)
+      one.wrapS = one.wrapT = RepeatWrapping
+      one.anisotropy = 2
+      pictures[name as SkinPicture] = one
+    } catch (error) {
+      console.error(`the picture of ${name} could not be read`, error) // the skin is smooth then
+    }
+  }
+  await Promise.all([...FINE.map(shape), ...(plain ? [] : Object.keys(PICTURES).map(picture))])
+  return new Figures(models, pictures)
+}

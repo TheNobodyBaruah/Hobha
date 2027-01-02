@@ -112,7 +112,7 @@
   }
   const views: Record<View, string> = {
     realistic:
-      'Real light, a burning fire and a moving view out of the windows. Only Clankcub has its finer model so far: the others look like painted toys in it.',
+      'Real light, a burning fire and a moving view out of the windows. Clankcub, Dewdrop, Pebblepuff and Frostpip have their finer models so far: the others look like painted toys in it.',
     '3d': 'A drawn room in 3D, with dark outlines.',
     flat: 'A simple picture of the table, for slow computers.',
   }

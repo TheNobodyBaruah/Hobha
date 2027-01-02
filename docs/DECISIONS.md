@@ -2,6 +2,45 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: Dewdrop, Pebblepuff and Frostpip in the realistic look (M9.5, part 2, group 1, STG-07, STG-12, STG-14, STG-15, STG-16)
+
+**What the owner decided**
+
+- **25,000 triangles for each new character and 400,000 for the whole scene,** instead of 270,000. Clankcub keeps its 52,000. Ten Clankcubs at the table, more than can ever
+  sit there, needed 13.5 ms for a picture instead of 10.6 ms.
+- **The known shapes stay,** and only materials and details come from the owner's pictures. So the characters still match their small heads in the chat.
+- **Short velvet instead of fur** for the characters that are furry in the pictures.
+- **Today's eyes with all their expressions, but round and shiny.**
+- **Three groups,** each shown to the owner before the next. Emberling is made from the small picture of the group, if there is no larger one until then.
+
+**How it is built, and why**
+
+- **The models are in `assets/fine`, their scripts in `assets/blender/fine`.** `fine.py` has what all of them share, also Clankcub. The bones are those of the drawn characters,
+  so every movement works with both, and a test compares them.
+- **The detail of a skin is in the shader and not in the shape.** Three pictures (wet skin with drops, cracked rock, velvet), calculated from noise by `skins.py`, are laid around
+  a character from three sides. That gives bumps, cracks and threads without triangles. Each kind of surface has its recipe in `real/skins.ts`.
+- **Water, crystal and ice show the room behind them, bent and tinted,** read from the picture of the room that is there for reflections. three.js can do this exactly with
+  `transmission`, but it would draw the whole room once more for it.
+- **`MeshStandardMaterial` with small additions, not `MeshPhysicalMaterial`.** The three.js page says that the physical one costs more for every dot, and more with each effect.
+- **The eyes lie on round eyeballs under the skin.** So closed eyes look like lids. A second sheet says which part is wet and which is lid. The drawn look keeps its flat eyes.
+- **A character whose file is broken keeps its drawn shape.** Before, one broken file would have cost the whole realistic room.
+- **Repaired on the way:** one who only listens (ELM-07) got darker only on its paint, and Clankcub's steel stayed bright. And the flat picture of a mouth counted as a wall
+  when the dirt was calculated, which left a dark square around Clankcub's mouth.
+- No new dependency. The files in `assets/fine` have 5.1 MB, of which Clankcub's 1.7 MB were there before.
+
+**Measured** on the owner's PC in a hidden browser, eleven figures, 1468 x 1248 dots on High. It is the time for one picture; 60 pictures a second leave 16.7 ms.
+
+| | Before | Now |
+|---|---|---|
+| Realistic, High, whole table | 10.6 to 10.8 ms | 11.3 to 11.5 ms |
+| Realistic, High, two new characters from near | 10.3 to 10.5 ms | 12.2 to 12.3 ms |
+| Realistic, Medium / Low, whole table | 9.0 to 9.1 ms / not measured | 9.8 to 10.1 ms / 6.5 to 6.6 ms |
+| Drawn, High, whole table | 8.6 to 9.0 ms | 8.7 to 9.1 ms |
+| Memory of the whole browser, realistic | 1,243 to 1,417 MB | 1,261 to 1,452 MB |
+
+- Each new character costs about 0.27 ms, half for its shape and half for its skin. With all of them that gives about 13 ms. Shadows cost almost nothing.
+- Not measured: the real window, a recording, a Mac, and a weaker computer.
+
 ## 2027-01-02: The whole realistic living room, and the choice (M9.5, part 1, STG-07, STG-10, STG-16)
 
 **What the owner decided**

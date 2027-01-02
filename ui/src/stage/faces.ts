@@ -1,7 +1,7 @@
 // The faces (STG-14). Eyes and mouth are flat pictures from one sheet, which has the same order for every
 // creature, so that each of them can show every expression.
 
-import { BufferGeometry, CanvasTexture, Float32BufferAttribute, MeshBasicMaterial, SRGBColorSpace, type Texture } from 'three'
+import { BufferGeometry, CanvasTexture, Float32BufferAttribute, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, SRGBColorSpace, type Texture } from 'three'
 import { withoutOutline } from './toon'
 
 export const EYES = [
@@ -29,7 +29,12 @@ export interface FaceColours {
   line: string
   /** Of eyes that are only a line: closed or dizzy. Bright where the skin is dark. */
   shut: string
+  /** A ring around the pupil, for eyes that are seen from near (STG-16). Without it the eye is drawn flat. */
+  iris?: string
 }
+
+/** The same sheet in these colours says how rough each part of a wet eye is, in its green: the eye like glass, its lids like skin. */
+export const SHINE: FaceColours = { white: '#001000', pupil: '#000c00', lid: '#00d000', line: '#00b000', shut: '#00d000' }
 
 const PIXELS = 512
 const CELL = PIXELS / SIDE
@@ -69,7 +74,14 @@ function oval(pen: Pen, x: number, y: number, wide: number, high: number) {
   pen.ellipse(x, y, wide, high, 0, 0, 2 * Math.PI)
 }
 
-function drawEye(pen: Pen, eyes: Eyes, { white, pupil, lid, line, shut }: FaceColours) {
+/** Dark in the middle and at the edge, with the colour between them, brighter below, where light falls in. */
+function ringed(pen: Pen, x: number, y: number, high: number, pupil: string, iris: string): CanvasGradient {
+  const colours = pen.createRadialGradient(x, y - high * 0.1, high * 0.42, x, y + high * 0.12, high * 1.02)
+  for (const [at, colour] of [[0, pupil], [0.14, pupil], [0.3, iris], [0.62, iris], [1, pupil]] as const) colours.addColorStop(at, colour) // prettier-ignore
+  return colours
+}
+
+function drawEye(pen: Pen, eyes: Eyes, { white, pupil, lid, line, shut, iris }: FaceColours) {
   pen.strokeStyle = eyes === 'closed' || eyes === 'dizzy' ? shut : line
   pen.lineWidth = 9
   if (eyes === 'closed') {
@@ -95,7 +107,7 @@ function drawEye(pen: Pen, eyes: Eyes, { white, pupil, lid, line, shut }: FaceCo
   pen.fill()
   pen.clip()
   oval(pen, eyes === 'up' ? 4 : -4, look, wide ? 14 : 23, wide ? 17 : 30)
-  pen.fillStyle = pupil
+  pen.fillStyle = iris ? ringed(pen, eyes === 'up' ? 4 : -4, look, wide ? 17 : 30, pupil, iris) : pupil
   pen.fill()
   oval(pen, eyes === 'up' ? 12 : 4, look - 12, wide ? 5 : 8, wide ? 6 : 10)
   pen.fillStyle = '#ffffff'
@@ -114,11 +126,12 @@ function drawEye(pen: Pen, eyes: Eyes, { white, pupil, lid, line, shut }: FaceCo
     pen.closePath()
     pen.fillStyle = lid
     pen.fill()
+    if (iris) pen.lineWidth = 6
     pen.stroke()
   }
   pen.restore()
   oval(pen, 0, 0, across, high)
-  pen.lineWidth = 6
+  pen.lineWidth = iris ? 5 : 6
   pen.stroke()
 }
 
@@ -193,30 +206,44 @@ export function sticker(on: Round, [x, y]: [number, number], [wide, high]: [numb
   return geometry
 }
 
+const texturesOf = (material: MeshBasicMaterial | MeshStandardMaterial): Texture[] =>
+  [material.map, 'roughnessMap' in material ? material.roughnessMap : null].filter((one) => one !== null)
+
 /** The eyes and the mouth of one creature. */
 export class Face {
   /** For the small sheets that lie on the head. */
-  readonly eyes: MeshBasicMaterial
-  readonly mouth: MeshBasicMaterial
+  readonly eyes: MeshBasicMaterial | MeshStandardMaterial
+  readonly mouth: MeshBasicMaterial | MeshStandardMaterial
 
-  constructor(private readonly sheet: Texture) {
-    // Both show a small part of the same sheet, which is in the memory of the graphics card only once.
-    const part = () => {
-      const texture = sheet.clone()
+  /** `shine` is the sheet in the colours of `SHINE`. With it the eyes are wet, and light falls on the face (STG-16). */
+  constructor(
+    private readonly sheet: Texture,
+    private readonly shine?: Texture,
+  ) {
+    // All show a small part of the same sheet, which is in the memory of the graphics card only once.
+    const part = (of: Texture) => {
+      const texture = of.clone()
       texture.repeat.set(1 / SIDE, 1 / SIDE)
-      return withoutOutline(new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }))
+      return texture
     }
-    this.eyes = part()
-    this.mouth = part()
+    const usual = { transparent: true, depthWrite: false }
+    if (shine) {
+      shine.colorSpace = NoColorSpace // it holds numbers
+      this.eyes = new MeshStandardMaterial({ ...usual, map: part(sheet), roughnessMap: part(shine), roughness: 1, envMapIntensity: 1.6 })
+      this.mouth = new MeshStandardMaterial({ ...usual, map: part(sheet), roughness: 0.55 })
+    } else {
+      this.eyes = withoutOutline(new MeshBasicMaterial({ ...usual, map: part(sheet) }))
+      this.mouth = withoutOutline(new MeshBasicMaterial({ ...usual, map: part(sheet) }))
+    }
     this.show('open', 'closed')
   }
 
   show(eyes: Eyes, mouth: Mouth): void {
-    for (const [{ map }, { column, row }] of [
+    for (const [material, { column, row }] of [
       [this.eyes, cell({ eyes })],
       [this.mouth, cell({ mouth })],
     ] as const) {
-      map!.offset.set(column / SIDE, 1 - (row + 1) / SIDE) // the sheet is measured from below
+      for (const texture of texturesOf(material)) texture.offset.set(column / SIDE, 1 - (row + 1) / SIDE) // measured from below
     }
   }
 
@@ -227,9 +254,10 @@ export class Face {
 
   dispose(): void {
     for (const material of [this.eyes, this.mouth]) {
-      material.map!.dispose()
+      for (const texture of texturesOf(material)) texture.dispose()
       material.dispose()
     }
     this.sheet.dispose()
+    this.shine?.dispose()
   }
 }
