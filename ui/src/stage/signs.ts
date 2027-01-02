@@ -9,6 +9,12 @@ export interface Sign {
   lines: string
 }
 
+/** Stands in place of `tool` while it looks for something in the web. */
+export const SEARCH: Sign = {
+  word: 'searching the web',
+  lines: 'M2 8a6 6 0 1 0 12 0 6 6 0 1 0-12 0h12M8 2c-3.4 3.4-3.4 8.6 0 12c3.4-3.4 3.4-8.6 0-12',
+}
+
 const BUBBLE = 'M2.5 3h11v7.5H8l-3 3v-3H2.5z'
 
 export const SIGNS: Record<Mood, Sign> = {

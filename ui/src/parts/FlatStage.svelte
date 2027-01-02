@@ -81,7 +81,7 @@
     >
       <Creature avatar={agent.avatar} {size} />
       <span class="name">{agent.name}</span>
-      <MoodSign mood={talk.mood(agent)} id="doing-{agent.id}" />
+      <MoodSign mood={talk.mood(agent)} searches={talk.searches(agent.id)} id="doing-{agent.id}" />
     </button>
   {/each}
   {#if spot}

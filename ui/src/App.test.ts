@@ -949,7 +949,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   await see('Tea?')
   press('3D')
   await vi.waitFor(() => expect(room.played).toHaveLength(1))
-  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, voice: null, scene: null, runs: true, over: false })
+  expect(room.played[0]).toEqual({ moods: { a1: 'idle', a2: 'idle' }, speaker: null, said: 0, voice: null, scene: null, using: [], runs: true, over: false })
   expect(document.querySelector('.bubble')).toBeNull()
   send(event(2, 'TurnStarted', { agent: 'a1' }))
   await vi.waitFor(() => expect(room.played.at(-1)).toMatchObject({ moods: { a1: 'thinking', a2: 'idle' }, speaker: 'a1' }))
@@ -957,7 +957,7 @@ test('stg-04 stg-05 the 3D room is told who thinks, speaks and listens, and show
   expect(document.querySelector('.bubble strong')!.textContent).toBe('Sam')
   send({ type: 'text', agent: 'a1', turn: 2, text: 'Tea <b>is</b> ' + 'x'.repeat(200) })
   await vi.waitFor(() =>
-    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, voice: null, scene: null, runs: true, over: false }),
+    expect(room.played.at(-1)).toEqual({ moods: { a1: 'speaking', a2: 'listening' }, speaker: 'a1', said: 214, voice: null, scene: null, using: [], runs: true, over: false }),
   )
   expect(document.querySelector('.bubble span')!.textContent).toBe('...' + 'x'.repeat(140))
   now({ status: 'paused', clock_runs: false, last_seq: 3 })
@@ -2276,6 +2276,24 @@ test('tool-06 the grid says where to look if commands cannot run', async () => {
   answers['GET /api/tools'] = () => [reading, { ...own, name: 'bash', dangerous: true, usual: 'deny', works: false }]
   await fillIn()
   expect(shown()).toContain('“Run commands” does not work yet. It needs Docker or Podman.')
+})
+
+test('stg-05 the flat stage says that somebody searches the web, but only while the tool really runs', async () => {
+  const { send } = talking()
+  const doing = () => document.querySelector('#doing-a1')!.textContent!.trim()
+  send(event(2, 'TurnStarted', { agent: 'a1', tools: ['web_search', 'bash'] }))
+  // It asks for two at once, and gets them one after the other.
+  send(asks(3, { command: 'ls' }, { tool: 'bash' }))
+  send(asks(4, { query: 'tea' }, { tool: 'web_search' }))
+  await vi.waitFor(() => expect(doing()).toBe('using a tool'))
+  send(gets(5, 3, 'tea.txt'))
+  await vi.waitFor(() => expect(doing()).toBe('searching the web'))
+  send(event(6, 'ToolApprovalAsked', { agent: 'a1', call: 4 }))
+  await vi.waitFor(() => expect(doing()).toBe('using a tool'))
+  send(event(7, 'ToolApprovalDecided', { agent: 'a1', call: 4, approved: true, by: 'user' }))
+  await vi.waitFor(() => expect(doing()).toBe('searching the web'))
+  send(gets(8, 4, 'Tea is a drink.'))
+  await vi.waitFor(() => expect(doing()).not.toBe('searching the web'))
 })
 
 test('tool-02 the user allows or refuses each call', async () => {

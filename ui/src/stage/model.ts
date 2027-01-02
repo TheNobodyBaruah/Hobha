@@ -1,6 +1,6 @@
 // Finished creatures (PRD section 7.8). The scripts in `assets/blender` make the files, and this reads them.
 
-import { type Group, MeshBasicMaterial, SkinnedMesh } from 'three'
+import { type Group, MeshBasicMaterial, type MeshStandardMaterial, SkinnedMesh } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import type { Who } from './cast'
@@ -43,12 +43,16 @@ export async function loadModels(get = async (file: string) => (await fetch(file
   )
 }
 
-/** One figure of a model. Its shape is in the memory of the graphics card only once, however many sit there. */
-export function finished(who: Who, model: Group, face?: Face): Figure {
+/** What a creature is made of in the realistic look: its skin, and for a finer model also steel, glass and rubber. */
+export type Solid = (kind: string) => MeshStandardMaterial
+
+/** One figure of a model. `solid` is only for the realistic look. Its shape is in the memory of the graphics card only once, however many sit there. */
+export function finished(who: Who, model: Group, face?: Face, solid?: Solid): Figure {
   const group = clone(model)
   const part = partOf(group)
   const glow = withoutOutline(new MeshBasicMaterial({ vertexColors: true }))
-  const own = skin.clone() // only this one can be dimmed
+  const own = solid?.('skin') ?? skin.clone() // only this one can be dimmed
+  const more = new Map<string, MeshStandardMaterial>()
   let [strength, light] = [1, 1]
   const shine = () => glow.color.setScalar(strength * light)
   const meshes: SkinnedMesh[] = []
@@ -56,6 +60,13 @@ export function finished(who: Who, model: Group, face?: Face): Figure {
   const materials = { skin: own, glow, eyes: face?.eyes, mouth: face?.mouth }
   for (const mesh of meshes) {
     const name = (mesh.material as { name: string }).name
+    if (solid && !(name in materials)) {
+      if (!more.has(name)) more.set(name, solid(name))
+      mesh.material = more.get(name)!
+      mesh.castShadow = true
+      mesh.frustumCulled = false
+      continue
+    }
     if (!(name in materials)) throw new Error(`the model has an unknown material ${name}`)
     mesh.material = materials[name as keyof typeof materials] ?? mesh.material
     mesh.castShadow = name === 'skin'
@@ -79,6 +90,7 @@ export function finished(who: Who, model: Group, face?: Face): Figure {
     dispose: () => {
       glow.dispose()
       own.dispose()
+      for (const one of more.values()) one.dispose()
       for (const { skeleton } of meshes) skeleton.dispose()
     },
   }

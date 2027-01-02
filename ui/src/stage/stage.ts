@@ -18,18 +18,21 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js'
 import type { Quality } from '../generated/Quality'
 import type { RoomTheme } from '../generated/RoomTheme'
-import type { Who } from './cast'
+import { CAST, type Who } from './cast'
 import { Creature } from './creature'
+import { effectPictures, Effects, GLOBE_HIGH, loadEffects } from './effects'
 import { Follow, type Move, moveTime } from './follow'
 import type { Furniture } from './furniture'
 import { towards } from './lives'
-import { loadModels } from './model'
+import { loadModels, modelOf } from './model'
 import { loadSketch, sketch } from './pictures'
 import { loudAt, type Moment, type Mood, type Voice } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
+import { Powers, type Using } from './powers'
 import { type Finish, FINISHES } from './quality'
 import { room, stools } from './room'
+import type { RealRoom } from './real/room'
 import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt, userAt } from './scene'
 import { seats, USER_PLACE, type Place } from './seats'
 import { Shooting } from './shooting'
@@ -53,6 +56,8 @@ export interface Scenery {
   voice: Voice | null
   /** The scene of a shot (ELM-07). It goes on by itself, also when the conversation stands still. */
   scene: Shot | null
+  /** The tools of the turn that is going on (STG-05). */
+  using: Using[]
   /** The conversation goes on. If not, everyone sits still, and nothing has to be drawn. */
   runs: boolean
   /** It has ended, and is not just standing still. */
@@ -70,6 +75,8 @@ export interface Options {
   quality: Quality
   /** Stays the same too (STG-10). */
   theme: RoomTheme
+  /** The realistic look, a trial. There is only a living room for it. */
+  realistic?: boolean
   /** Where the user left the camera before, or nothing for the whole table. */
   view: Kept | null
   /** The room has been slow for several seconds. Called at most once (STG-08). */
@@ -84,11 +91,15 @@ const SETTLE_MS = 1500
 /** The mouth goes on for this long after the last words. */
 const TALK_MS = 450
 const GLOW = 4
+/** In the realistic look, a pause still shows the fire, but with fewer pictures. */
+const PAUSE_MS = 50
 
 interface Seated {
   avatar: Who
   creature: Creature
   place: Place
+  /** Only for somebody who has used a tool. */
+  effects?: Effects
 }
 
 export class Stage {
@@ -104,11 +115,14 @@ export class Stage {
   /** The soft light on whoever speaks. */
   private readonly glow = new PointLight(0xffd9a0, 0, 4.5, 1.1)
   private bubble: HTMLElement | null = null
-  private scenery: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, runs: false, over: false }
+  private scenery: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, using: [], runs: false, over: false }
   /** The user only listens, and is here just for the scene of their own shot (ELM-14). */
   private visits = false
   /** What flies in the scene that is shown now, and who is in it. */
   private shooting: { who: string; what: Shooting } | null = null
+  private readonly powers = new Powers()
+  /** Never seen. It keeps the programs of the graphics card ready, so that the first tool does not stop the picture. */
+  private readonly ready = new Effects(0xffffff)
   private lastWords = -Infinity
   private settled = 0
   private before = 0
@@ -116,7 +130,8 @@ export class Stage {
   private readonly resized: ResizeObserver
   private readonly finish: Finish
   private readonly theme: Theme
-  private readonly furniture: Furniture
+  private readonly furniture: Pick<Furniture, 'makeWay'>
+  private later = 0
   private readonly pace = new Pace()
   /** The next picture, if one was asked for. A still room is not drawn again and again. */
   private frame = 0
@@ -134,25 +149,34 @@ export class Stage {
   /** Reads the files first, so that nothing changes its shape while the user looks. Fails if this computer cannot
    * show 3D. */
   static async open(canvas: HTMLCanvasElement, options: Options): Promise<Stage> {
-    await Promise.all([loadModels(), options.theme === 'living_room' && loadSketch()])
-    return new Stage(canvas, options)
+    await Promise.all([loadModels(), loadEffects(), options.theme === 'living_room' && loadSketch()])
+    const real = options.realistic && options.theme === 'living_room' ? await (await import('./real/room')).openRealRoom() : null
+    return new Stage(canvas, options, real)
   }
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly options: Options,
+    private readonly real: RealRoom | null,
   ) {
     this.finish = FINISHES[options.quality]
     this.renderer = new WebGLRenderer({ canvas, antialias: this.finish.smooth })
     this.renderer.shadowMap.enabled = this.finish.shadows !== null
     if (this.finish.shadows !== null) this.renderer.shadowMap.type = this.finish.shadows
     this.lines = new OutlineEffect(this.renderer, { defaultThickness: 0.0032, defaultColor: [0.09, 0.06, 0.05] })
-    this.lines.enabled = this.finish.outlines
+    this.lines.enabled = this.finish.outlines && !real
     this.theme = THEMES[options.theme]
-    const { group, background, furniture } = room(this.theme)
+    const { group, background, furniture } = real ? { group: real.group, background: real.background, furniture: real } : room(this.theme)
     this.furniture = furniture
     this.scene.background = background
-    this.scene.add(group, this.stools, this.people, this.glow)
+    this.scene.add(group)
+    real?.prepare(this.renderer, this.scene, this.camera.position)
+    this.scene.add(this.stools, this.people, this.glow)
+
+    this.scene.add(this.ready.warm().group)
+    this.renderer.compile(this.ready.group, this.camera, this.scene)
+    for (const one of effectPictures()) this.renderer.initTexture(one)
+    this.scene.remove(this.ready.group)
 
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
@@ -192,7 +216,7 @@ export class Stage {
   show(agents: Person[], userTakesPart: boolean): void {
     this.empty()
     const places = seats(agents.length)
-    this.stools.add(...stools([USER_PLACE, ...places], this.theme))
+    this.stools.add(...(this.real?.stools([USER_PLACE, ...places]) ?? stools([USER_PLACE, ...places], this.theme)))
     if (userTakesPart) this.seat({ id: 'user', avatar: 'user' }, USER_PLACE)
     for (const [i, place] of places.entries()) this.seat(agents[i]!, place)
     this.pace.restart()
@@ -205,6 +229,7 @@ export class Stage {
     if (next.speaker === before.speaker && next.said > before.said) this.lastWords = performance.now()
     if (next.speaker !== before.speaker && next.said > 0) this.lastWords = performance.now()
     this.scenery = next
+    this.powers.hear(next.using, performance.now())
     this.wake()
   }
 
@@ -252,6 +277,8 @@ export class Stage {
 
   dispose(): void {
     cancelAnimationFrame(this.frame)
+    clearTimeout(this.later)
+    this.real?.dispose()
     this.resized.disconnect()
     this.controls.dispose()
     this.canvas.removeEventListener('pointerdown', this.down)
@@ -264,13 +291,15 @@ export class Stage {
     this.canvas.removeEventListener('keydown', this.key)
     this.canvas.removeEventListener('webglcontextrestored', this.draw)
     this.empty()
+    this.ready.dispose()
+    for (const one of effectPictures()) one.dispose()
     sketch()?.dispose() // only its copy on the graphics card: the next stage makes a new one
     this.renderer.dispose()
     this.renderer.forceContextLoss() // a window can have only a few of them
   }
 
   private seat({ id, avatar }: Person, place: Place): void {
-    const creature = new Creature(avatar, place, this.seated.size)
+    const creature = new Creature(avatar, place, this.seated.size, { model: this.real?.modelOf(avatar) ?? modelOf(avatar), solid: this.real?.solid(avatar) })
     creature.group.userData.id = id
     this.people.add(creature.group)
     this.seated.set(id, { avatar, creature, place })
@@ -278,7 +307,11 @@ export class Stage {
 
   private empty(): void {
     this.endShooting()
-    for (const { creature } of this.seated.values()) creature.dispose()
+    for (const { creature, effects } of this.seated.values()) {
+      creature.dispose()
+      if (effects) this.scene.remove(effects.group)
+      effects?.dispose()
+    }
     for (const stool of this.stools.children) if (stool instanceof Mesh) stool.geometry.dispose()
     this.people.clear()
     this.stools.clear()
@@ -353,24 +386,30 @@ export class Stage {
     if (move === 'wait') this.draw() // also if nothing else moves
     else if (move) this.lead(move, now)
     if (this.glide) this.step(now)
-    this.act(now, seconds)
+    const changes = this.act(now, seconds)
     const seen = this.canvas.clientWidth > 0
     if (seen) this.paint()
     // Only then one picture follows the other. In a pause there are few of them on purpose.
     if (!seen || !this.scenery.runs || document.hidden) this.pace.restart()
     else if (this.pace.isSlow(now)) this.options.onslow()
     const { scene, runs } = this.scenery
-    if (runs || now < this.settled || (scene?.goes && sceneAt(scene, now) < SCENE)) this.draw()
+    if (runs || changes || now < this.settled || (scene?.goes && sceneAt(scene, now) < SCENE)) this.draw()
+    else if (this.real && seen && !document.hidden && !this.options.calm()) {
+      clearTimeout(this.later)
+      this.later = window.setTimeout(this.draw, PAUSE_MS)
+    }
   }
 
   private paint(): void {
     this.furniture.makeWay(this.camera.position)
+    this.real?.show(this.options.calm() ? 0 : performance.now() / 1000, this.camera.position)
     this.lines.render(this.scene, this.camera)
     this.placeNames()
   }
 
-  /** Everyone does a little more of what they are doing. */
-  private act(now: number, seconds: number): void {
+  /** Everyone does a little more of what they are doing. Says if what belongs to a tool still comes or goes. */
+  private act(now: number, seconds: number): boolean {
+    let changes = this.powers.holds(now)
     const { moods, speaker, voice, runs } = this.scenery
     const calm = this.options.calm()
     // With less movement, faces and the words of the page tell what happens.
@@ -379,7 +418,8 @@ export class Stage {
     this.visit(scene?.shooter === 'user')
     const talking = runs && now - this.lastWords < TALK_MS
     const heard = speaker === null ? undefined : this.seated.get(speaker)
-    for (const [id, { creature, place }] of this.seated) {
+    for (const [id, one] of this.seated) {
+      const { creature, place } = one
       const mood = moods[id] ?? (moods[speaker ?? ''] === 'speaking' ? 'listening' : 'idle')
       const role = this.roleOf(id, mood, scene, time)
       const acts = id === scene?.shooter || id === scene?.target
@@ -395,11 +435,27 @@ export class Stage {
         blinks: runs,
       }
       const target = acts && scene ? this.seated.get(scene.target) : undefined
-      creature.live(moment, looks ? turnTo(place, seen.place) : 0, seconds, role, target ? aimAt(place, target.place) : undefined)
+      const effects = this.toolsOf(id, one, seconds, now, scene !== null)
+      changes ||= effects !== undefined && effects.globe % 1 + effects.lift % 1 > 0
+      creature.live(moment, looks ? turnTo(place, seen.place) : 0, seconds, role, target ? aimAt(place, target.place) : undefined, calm ? 0 : (effects?.lift ?? 0))
+      effects?.show(moment.moves ? now / 1000 : 0, creature.top, creature.group.position.y)
     }
     this.shoot(scene, time) // after the others, because the laser begins at the eyes
     this.glow.intensity = towards(this.glow.intensity, heard ? GLOW : 0, seconds, 6)
     if (heard) this.glow.position.set(heard.place.x * 0.8, 2.5, heard.place.z * 0.8)
+    return changes
+  }
+
+  /** What is seen around somebody who uses a tool. Nothing is made for it before. A shot goes before it (STG-04). */
+  private toolsOf(id: string, one: Seated, seconds: number, now: number, shot: boolean): Effects | undefined {
+    const [globe, lift] = [!shot && this.powers.has(id, 'globe', now), !shot && this.powers.has(id, 'lift', now)]
+    if (!one.effects && (globe || lift)) {
+      one.effects = new Effects(CAST[one.avatar].accent)
+      one.effects.group.position.set(one.place.x, 0, one.place.z)
+      this.scene.add(one.effects.group)
+    }
+    one.effects?.move({ globe, lift }, seconds)
+    return one.effects
   }
 
   private roleOf(id: string, mood: Mood, scene: Shot | null, time: number): Role {
@@ -461,7 +517,7 @@ export class Stage {
       const one = this.seated.get(id)
       if (!one) element.style.visibility = 'hidden' // the page can be faster than the room
       if (!one) continue
-      const point = new Vector3(one.place.x, one.creature.top + 0.12, one.place.z).project(this.camera)
+      const point = new Vector3(one.place.x, one.creature.top + 0.12 + GLOBE_HIGH * (one.effects?.globe ?? 0), one.place.z).project(this.camera)
       element.style.visibility = point.z < 1 ? 'visible' : 'hidden' // not if it is behind the camera
       element.style.zIndex = String(Math.round((1 - point.z) * 10_000)) // the nearest is on top
       const [x, y] = [((point.x + 1) / 2) * width, ((1 - point.y) / 2) * height]

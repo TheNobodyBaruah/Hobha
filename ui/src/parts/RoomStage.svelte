@@ -8,6 +8,7 @@
   import type { Quality } from '../generated/Quality'
   import type { RoomTheme } from '../generated/RoomTheme'
   import type { Person, Stage } from '../stage/stage'
+  import { trial } from '../stage/trial'
   import type { Talk } from '../talk.svelte'
   import { bubble } from '../words'
   import MoodSign from './MoodSign.svelte'
@@ -55,7 +56,8 @@
           calm: () => calm,
           quality,
           theme,
-          view: talk.view,
+          realistic: trial().realistic,
+          view: talk.view ?? trial().view,
           onslow: () => onslow(),
         })
         if (gone) opened.dispose()
@@ -81,6 +83,7 @@
       // The bubble can still show the last words of somebody else.
       voice: talk.turn?.agent === talk.spoken?.agent ? (talk.turn?.voice ?? null) : null,
       scene: talk.scene,
+      using: talk.using,
       runs: talk.moves,
       over: talk.session?.status === 'ended',
     }),

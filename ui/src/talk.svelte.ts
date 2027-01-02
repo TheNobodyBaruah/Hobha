@@ -18,6 +18,7 @@ import type { Update } from './generated/Update'
 import type { WhyNoTools } from './generated/WhyNoTools'
 import { Replay } from './replay.svelte'
 import { type Mood, moodAt, type Voice } from './stage/moods'
+import { powerOf, type Using } from './stage/powers'
 import { BEATS, SCENE, type Shot } from './stage/scene'
 import type { Kept } from './stage/view'
 import { advance, happenedBy, moment, saidBy, timeline, type Timeline } from './timeline'
@@ -251,6 +252,26 @@ export class Talk {
     if (agent.id === this.scene?.shooter) return 'firing'
     if (agent.id === this.scene?.target) return 'hit'
     return moodAt(agent, this.turn, this.spoken)
+  }
+
+  /** The tools of the turn that is going on. If it asked for several at once, it gets them one after the other. */
+  get using(): Using[] {
+    const turn = this.turn
+    if (!turn) return []
+    const calls: Using[] = []
+    for (let i = this.lines.length - 1; i >= 0 && this.lines[i]!.seq > turn.seq; i--) {
+      const { seq, call } = this.lines[i]!
+      if (!call) continue
+      const is = call.is === 'done' || call.is === 'failed' ? 'over' : call.is === 'running' ? 'runs' : 'not'
+      calls.unshift({ agent: call.agent, call: seq, tool: call.tool, is })
+    }
+    const now = calls.findIndex(({ call }) => ['running', 'asking'].includes(this.#call(call)!.is))
+    return calls.map((one, i) => (now >= 0 && i > now ? { ...one, is: 'not' } : one))
+  }
+
+  /** It looks for something in the web right now. The 3D room shows a globe for it (STG-05). */
+  searches(agent: AgentId): boolean {
+    return this.using.some((one) => one.agent === agent && one.is === 'runs' && powerOf(one.tool) === 'globe')
   }
 
   isOut(agent: { id: AgentId; state: AgentState }): boolean {

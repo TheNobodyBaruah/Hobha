@@ -12,6 +12,8 @@ vi.mock('three', async (original) => ({
     shadowMap = {}
     setPixelRatio() {}
     setSize() {}
+    compile() {}
+    initTexture() {}
     dispose() {}
     forceContextLoss() {}
   },
@@ -24,6 +26,7 @@ vi.mock('three/addons/effects/OutlineEffect.js', () => ({
     }
   },
 }))
+vi.mock('./effects', async (original) => ({ ...(await original<object>()), loadEffects: async () => {} }))
 vi.mock('./model', () => ({ loadModels: async () => {}, modelOf: () => undefined }))
 vi.mock('./faces', async (original) => ({ ...(await original<object>()), drawFaces: () => new Texture() }))
 
@@ -38,7 +41,7 @@ const LONG = MOVE_MS + REST_MS + 4000 + 400
 const steered = vi.fn()
 const picked = vi.fn()
 
-const quiet: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, runs: true, over: false }
+const quiet: Scenery = { moods: {}, speaker: null, said: 0, voice: null, scene: null, using: [], runs: true, over: false }
 const says = (speaker: string | null, more: Partial<Scenery> = {}) => stage.play({ ...quiet, speaker, said: 1, ...more })
 /** Draws picture after picture, 60 in a second. */
 function pass(ms: number) {
@@ -367,4 +370,74 @@ test('stg-02 without the automatic camera nothing moves by itself', async () => 
   }
   expect(moved(whole)).toBeCloseTo(0)
   expect(stage.view()).toBeNull()
+})
+
+/** How high the name of `a` is, in pixels from above. */
+function nameOf(id: string) {
+  const element = document.createElement('span')
+  stage.name(id, element)
+  return () => Number(/, (-?[\d.]+)px\)/.exec(element.style.transform)![1])
+}
+const uses = (tool: string, is: 'runs' | 'over' | 'not' = 'runs') => [{ agent: 'a', call: 1, tool, is }]
+
+test('stg-05 whoever uses a tool floats, its name goes with it, and it comes down when the tool is over', async () => {
+  await open()
+  const [name, other] = [nameOf('a'), nameOf('b')]
+  says('a', { moods: { a: 'tool' } })
+  pass(3000)
+  const [low, still] = [name(), other()]
+  says('a', { moods: { a: 'tool' }, using: uses('bash', 'not') })
+  pass(1000)
+  expect(Math.abs(name() - low), 'it waits for the user').toBeLessThan(2)
+  says('a', { moods: { a: 'tool' }, using: uses('bash') })
+  pass(1500)
+  expect(name()).toBeLessThan(low - 25)
+  expect(Math.abs(other() - still)).toBeLessThan(2)
+  says('a', { moods: { a: 'thinking' }, using: uses('bash', 'over') })
+  pass(4000)
+  expect(Math.abs(name() - low)).toBeLessThan(6)
+})
+
+test('stg-05 a globe is over the head of whoever searches the web, and the name over the globe', async () => {
+  await open()
+  const name = nameOf('a')
+  pass(2000)
+  const low = name()
+  says('a', { moods: { a: 'tool' }, using: uses('web_search') })
+  pass(1500)
+  expect(name()).toBeLessThan(low - 35)
+})
+
+test('ui-07 with less movement nobody floats, and a shot goes before every tool', async () => {
+  await open(null, true)
+  const name = nameOf('a')
+  pass(2000)
+  const low = name()
+  says('a', { moods: { a: 'tool' }, using: uses('bash') })
+  pass(2000)
+  expect(Math.abs(name() - low)).toBeLessThan(1)
+  stage.dispose()
+
+  await open()
+  const again = nameOf('a')
+  pass(2000)
+  const high = again()
+  says('a', { using: uses('web_search'), scene: { shooter: 'b', target: 'c', at: 0, since: now, goes: true, reason: '' } })
+  pass(1000)
+  expect(Math.abs(again() - high)).toBeLessThan(6)
+})
+
+test('stg-05 what belongs to a tool comes to its end, also when the conversation stops, and then nothing is drawn', async () => {
+  await open()
+  const name = nameOf('a')
+  says('a', { moods: { a: 'tool' }, using: uses('bash') })
+  pass(200)
+  says(null, { runs: false })
+  pass(6000)
+  const [end, times] = [name(), drawn.times]
+  pass(3000)
+  expect(drawn.times).toBe(times)
+  says(null, { runs: false })
+  pass(3000)
+  expect(Math.abs(name() - end), 'nobody hangs in the air').toBeLessThan(2)
 })
