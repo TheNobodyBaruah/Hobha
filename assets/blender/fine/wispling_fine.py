@@ -76,7 +76,7 @@ def body(one):
     one.add_skin("mist", smoke, SMOKE, "tail", (-0.04, 0.9, -0.62), (0.17, 1.18, -0.44), 0.019)
 
 
-one = Fine("wispling", shoulder=(0.26, 0.95, 0.04), velvet=(0.34, (0.94, 0.88, 1.0)))
+one = Fine("wispling", shoulder=(0.26, 0.95, 0.04), velvet=(0.56, (0.96, 0.92, 1.0)))
 head(one)
 body(one)
 made(one)

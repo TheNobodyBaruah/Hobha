@@ -14,7 +14,7 @@ from sculpt import box, outline  # noqa: E402
 
 MAIN, DEEP, LIGHT, CREAM = 0xEC85AA, 0xB0486F, 0xF9BBD0, 0xFFF7EC
 STALK, CHEEK, NOSE = 0xA8446C, 0xF0648F, 0x9A3F5F
-WING, EDGE, VEIN, SHADE, WARM = 0xF9CFDD, 0xD9648F, 0xC0557E, 0xE7BFB4, 0xFFE2DC
+WING, EDGE, VEIN, SHADE, WARM = 0xF9CFDD, 0xD9648F, 0xC0557E, 0xE7BFB4, 0xFFD6D0
 
 
 def coat(*more):
@@ -138,7 +138,7 @@ def wing(one, side, name):
                 one.add_tube(place(np.array([(*q, out) for q in points], float)), 0.0042, VEIN, bone, around=3, steps=1, kind="wing")
 
 
-one = Fine("petalmoth", shoulder=(0.25, 0.95, 0.05), velvet=(0.66, (1.0, 0.9, 0.9)))
+one = Fine("petalmoth", shoulder=(0.25, 0.95, 0.05), velvet=(0.8, (1.0, 0.9, 0.9)))
 head(one)
 body(one)
 made(one)

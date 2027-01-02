@@ -49,12 +49,12 @@ def head(one):
         for x, y, size in ((0.265, 1.285, 0.0135), (0.31, 1.32, 0.0095), (0.305, 1.25, 0.0095)):  # stars on its cheeks
             at = onto(face, [(side * x, y, 0.6)], (0, 0, -1))
             one.dome(at[0], (side * 0.7, 0, 0.7), size, GOLD, "head", kind="glow", flat=0.5)
-    # The star shines, and lies in an edge of gold.
+    # The star shines to both sides, and has an edge of gold around it.
     one.star((0, 1.665, 0.285), 0.13, GOLD, "head", wide=0.3, deep=0.22, lean=0.6)
     s, c = np.sin(0.6), np.cos(0.6)
     for x, y in ((1, 0.34), (0.34, 1)):
-        corners = np.array([(x, 0, 0), (-x, 0, 0), (0, y, 0), (0, -y, 0), (0, 0, 0.12), (0, 0, -0.16)]) * 0.152
-        one.add_solid(corners @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) + (0, 1.662, 0.281), OLD, "head", edge=0.003, kind="steel")
+        corners = np.array([(x, 0, 0), (-x, 0, 0), (0, y, 0), (0, -y, 0), (0, 0, 0.06), (0, 0, -0.06)]) * 0.152
+        one.add_solid(corners @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) + (0, 1.665, 0.285), OLD, "head", edge=0.003, kind="steel")
 
     def sides(side, _):
         horn = limb((side * 0.19, 1.66, -0.05, 0.085), (side * 0.255, 1.79, -0.11, 0.066), (side * 0.3, 1.89, -0.13, 0.042), (side * 0.32, 1.95, -0.12, 0.02))
