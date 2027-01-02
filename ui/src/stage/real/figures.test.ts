@@ -24,7 +24,7 @@ const kindOf = ({ material }: Mesh) => (material as { name: string }).name
 afterEach(() => vi.restoreAllMocks())
 
 test('stg-16 the finer characters have all parts that move, a recipe for every surface, and the height of the drawn ones', async () => {
-  expect([...FINE].sort()).toEqual(['clankcub', 'dewdrop', 'frostpip', 'pebblepuff'])
+  expect([...FINE].sort()).toEqual(['clankcub', 'dewdrop', 'emberling', 'frostpip', 'pebblepuff', 'sproutkin', 'voltkit'])
   for (const who of FINE) {
     const [fine, drawn] = [await file(`fine/${who}`), await file(`models/${who}`)]
     for (const mesh of meshes(fine)) expect(isSkin(kindOf(mesh)) || ['glow', 'eyes', 'mouth'].includes(kindOf(mesh)), `${who}: ${kindOf(mesh)}`).toBe(true)
@@ -93,15 +93,15 @@ test('elm-07 stg-16 clankcub gets darker everywhere, but its black glass, steel 
   figure.dispose()
 })
 
-test('stg-12 stg-16 cracked rock gets a brighter colour while it floats, and white only in the flash of a hit', async () => {
+test.each(['rock', 'horn'])('stg-12 stg-16 %s gets a brighter colour while it floats, and white only in the flash of a hit', async (kind) => {
   const figure = finished('pebblepuff', await file('fine/pebblepuff'), undefined, (kind) => skinOf(kind, {}))
-  const rock = meshes(figure.group).find((mesh) => kindOf(mesh) === 'rock')!.material as unknown as MeshStandardMaterial
+  const one = meshes(figure.group).find((mesh) => kindOf(mesh) === kind)!.material as unknown as MeshStandardMaterial
   figure.light(1, 0.07)
-  expect([rock.color.r, rock.emissive.r]).toEqual([1.28, 0])
+  expect([one.color.r, one.emissive.r]).toEqual([1.28, 0])
   figure.light(1, 0.4)
-  expect(rock.emissive.r).toBeCloseTo(0.33)
+  expect(one.emissive.r).toBeCloseTo(0.33)
   figure.light(1, 0)
-  expect([rock.color.r, rock.emissive.r]).toEqual([1, 0])
+  expect([one.color.r, one.emissive.r]).toEqual([1, 0])
   figure.dispose()
 })
 
