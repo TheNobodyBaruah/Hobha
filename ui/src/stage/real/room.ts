@@ -32,15 +32,15 @@ import {
   type WebGLRenderTarget,
 } from 'three'
 import { noisePicture } from '../effects'
-import type { Who } from '../cast'
 import { inTheWay, type Side } from '../furniture'
-import { read as model, type Solid } from '../model'
+import { read as model } from '../model'
 import { SKETCH, sketch } from '../pictures'
 import type { RealFinish } from '../quality'
 import type { Place } from '../seats'
+import { type Figures, openFigures } from './figures'
 import { coals, Fire } from './fire'
 import { Outside, WINDOWS } from './outside'
-import { creatureSurface, lights, MIRROR, surface } from './surfaces'
+import { lights, MIRROR, surface } from './surfaces'
 
 const files = import.meta.glob<string>('../../../../assets/room/*.{jpg,webp,glb}', { query: '?url', import: 'default', eager: true })
 const FILES = Object.fromEntries(Object.entries(files).map(([path, file]) => [path.slice(path.lastIndexOf('/') + 1).split('.')[0]!, file]))
@@ -98,11 +98,11 @@ export function makeWay(free: { box: Box3; parts: Object3D[] }[], camera: Vector
 }
 
 export async function openRealRoom(finish: RealFinish): Promise<RealRoom> {
-  const other = ['living', 'clankcub-fine', 'earth', 'noise']
+  const other = ['living', 'earth', 'noise']
   const names = Object.keys(FILES).filter((name) => !other.includes(name) && !(finish.plain && name.endsWith('-relief')))
   const shape = async (name: string) => model(await (await fetch(FILES[name]!)).arrayBuffer())
-  const [living, bear, ...pictures] = await Promise.all([shape('living'), shape('clankcub-fine'), ...names.map(read)])
-  return new RealRoom(living, bear, new Map(pictures), finish)
+  const [living, figures, ...pictures] = await Promise.all([shape('living'), openFigures(finish.plain), ...names.map(read)])
+  return new RealRoom(living, figures, new Map(pictures), finish)
 }
 
 export class RealRoom {
@@ -120,7 +120,7 @@ export class RealRoom {
 
   constructor(
     model: Group,
-    private readonly bear: Group,
+    readonly figures: Figures,
     private readonly pictures: Map<string, Texture>,
     private readonly finish: RealFinish,
   ) {
@@ -152,15 +152,6 @@ export class RealRoom {
       [[0, 0.02], [0.27, 0.02], [0.29, 0.05], [0.27, 0.12], [0.285, 0.36], [0.34, 0.39], [0.352, 0.41], [0.352, 0.44], [0.335, 0.458], [0, 0.46]].map(([x, y]) => new Vector2(x, y)), 40) // prettier-ignore
     this.shade = new MeshBasicMaterial({ map: shadeUnder(), transparent: true, depthWrite: false, color: 0x000000 })
   }
-
-  /** What a creature is made of. The lamps of the stage light it, and the room is mirrored in it. */
-  solid = (who: Who): Solid => {
-    const fine = this.modelOf(who) !== undefined
-    return (kind) => creatureSurface(kind, fine, noisePicture())
-  }
-
-  /** The finer model of a creature, if there is one. So far there is only one. */
-  modelOf = (who: Who): Group | undefined => (who === 'clankcub' ? this.bear : undefined)
 
   prepare(renderer: WebGLRenderer, scene: Scene, camera: Vector3): void {
     renderer.toneMapping = ACESFilmicToneMapping
@@ -211,6 +202,7 @@ export class RealRoom {
     this.stool.dispose()
     for (const one of this.materials.values()) one.dispose()
     for (const one of this.pictures.values()) one.dispose()
+    this.figures.dispose()
     this.group.traverse((one) => one instanceof Mesh && one.geometry.dispose())
   }
 

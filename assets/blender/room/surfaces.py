@@ -175,5 +175,6 @@ def brick_dust():
     save("clay-relief", relief(0.25 * small + 0.15 * big - 0.6 * spots, 1.6), 84)
 
 
-for make in (planks, oak, plaster, stone, weave, carpet, brick_dust):
-    make()
+if __name__ == "__main__":
+    for make in (planks, oak, plaster, stone, weave, carpet, brick_dust):
+        make()
