@@ -1,7 +1,7 @@
 """What is seen through the window of the realistic living room (M9.5): far mountains, hills with woods, a lake, and trees
 near the house. The sky and the clouds are not here: the stage draws them, because they move.
 
-    blender --background --python assets/blender/room/outside.py -- OUTPUT land|trees WIDTH SAMPLES
+    blender --background --python assets/blender/room/outside.py -- OUTPUT land|trees WIDTH SAMPLES [left|right|front]
 
 Each picture has an empty sky, so that the stage can put one behind the other and move them by themselves. Made up for
 Hobha (STG-15)."""
@@ -15,7 +15,19 @@ from mathutils import Matrix, Vector, noise
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :]
 OUT, DO, WIDE, SAMPLES = Path(ARGS[0]), ARGS[1], int(ARGS[2]), int(ARGS[3])
+SIDE = ARGS[4] if len(ARGS) > 4 else "back"
 dice = np.random.default_rng(8)
+
+#: What is different behind each window. `moved`: another part of the same land. `ridge`: how high the mountains are. `sun`: where its
+#: light goes, to the right, away from the window and up. It is one sun: it stands behind the left window, and a little in front of it.
+#: `trees`: to the right, away, and a number.
+VIEWS = {
+    "back": dict(moved=(0, 0), ridge=1.0, lake=1, sun=(0.90, 0.30, -0.44), trees=((-9.4, 12.5, 4), (10.6, 16.0, 7), (-17.5, 19.0, 12))),
+    "left": dict(moved=(2300, 700), ridge=0.42, lake=0, sun=(0.30, -0.90, -0.30), trees=((5.9, 14.5, 21), (-9.5, 17.0, 9))),
+    "right": dict(moved=(-1900, 400), ridge=0.85, lake=0, sun=(-0.30, 0.90, -0.44), trees=((-6.4, 14.5, 16), (9.8, 18.0, 30))),
+    "front": dict(moved=(700, -2600), ridge=0.55, lake=0, sun=(-0.90, -0.30, -0.44), trees=((7.2, 14.0, 25), (-8.6, 17.5, 13))),
+}
+VIEW = VIEWS[SIDE]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -82,15 +94,21 @@ def place(shape, matrix=None):
     return one
 
 
-def height(x, y):
+def height(x, y, view=VIEW):
     """The land, in metres. y goes away from the window."""
-    near = 6 * noise.noise((x * 0.012, y * 0.012, 1)) + 2.2 * noise.noise((x * 0.04, y * 0.04, 2))
+    here, (right, away) = x, view["moved"]
+    x, far_away = x + right, y + away
+    near = 6 * noise.noise((x * 0.012, far_away * 0.012, 1)) + 2.2 * noise.noise((x * 0.04, far_away * 0.04, 2))
     far = np.clip((y - 260) / 500, 0, 1)
-    hills = far * (52 * (noise.noise((x * 0.0042 + 3, y * 0.0042, 5)) + 0.55) + 15 * noise.noise((x * 0.013, y * 0.013, 7)))
-    sides = np.clip((abs(x + 20) - 90) / 260, 0, 1) ** 1.3 * 46 * np.clip((y - 60) / 200, 0, 1)
-    ridge = np.clip((y - 1300) / 1500, 0, 1) ** 1.2 * (330 + 260 * noise.ridged_multi_fractal((x * 0.00105 + 9, y * 0.00105, 3), 1.0, 2.1, 6, 1.0, 2.0) - 150)
-    lake = np.exp(-(((x - 10) / 120) ** 2 + ((y - 215) / 95) ** 2) ** 1.4)
+    hills = far * (52 * (noise.noise((x * 0.0042 + 3, far_away * 0.0042, 5)) + 0.55) + 15 * noise.noise((x * 0.013, far_away * 0.013, 7)))
+    sides = np.clip((abs(here + 20) - 90) / 260, 0, 1) ** 1.3 * 46 * np.clip((y - 60) / 200, 0, 1)
+    ridge = view["ridge"] * np.clip((y - 1300) / 1500, 0, 1) ** 1.2 * (330 + 260 * noise.ridged_multi_fractal((x * 0.00105 + 9, far_away * 0.00105, 3), 1.0, 2.1, 6, 1.0, 2.0) - 150)
+    lake = view["lake"] * np.exp(-(((here - 10) / 120) ** 2 + ((y - 215) / 95) ** 2) ** 1.4)
     return near + hills + sides + ridge - 13 * lake - 3
+
+
+#: Before every window the meadow begins at the same height.
+LIFT = height(0, 14, VIEWS["back"]) - height(0, 14)
 
 
 def land():
@@ -102,7 +120,7 @@ def land():
         half = 40 + y * 0.95
         for c in range(columns):
             x = (c / (columns - 1) * 2 - 1) * half
-            points.append((x, y, height(x, y)))
+            points.append((x, y, height(x, y) + LIFT))
     i = np.arange((rows - 1) * columns).reshape(rows - 1, columns)[:, :-1].ravel()
     faces = np.stack([i, i + 1, i + columns + 1, i + columns], 1)
     grass = material("grass", (0.085, 0.13, 0.03), other=(0.20, 0.18, 0.06), scale=0.03)
@@ -113,14 +131,15 @@ def land():
     shape.polygons.foreach_set("material_index", (far > 2450).astype(int))
     place(shape)
     water = material("water", (0.02, 0.05, 0.07), rough=0.06)
-    place(mesh("lake", [(-400, 90, -6.2), (400, 90, -6.2), (400, 400, -6.2), (-400, 400, -6.2)], [(0, 1, 2, 3)], water))
+    if VIEW["lake"]:
+        place(mesh("lake", [(-400, 90, -6.2), (400, 90, -6.2), (400, 400, -6.2), (-400, 400, -6.2)], [(0, 1, 2, 3)], water))
     # Woods: three kinds of trees, put down thousands of times.
     kinds = [far_tree(k) for k in range(5)]
     count = 0
     for _ in range(42000):
         y = 30 * (1500 / 30) ** dice.random()
         x = dice.uniform(-1, 1) * (25 + y * 0.85)
-        z = height(x, y)
+        z = height(x, y) + LIFT
         wood = noise.noise((x * 0.011 + 40, y * 0.011, 0)) + (0.34 if y > 330 else -0.12) + 0.25 * np.clip(abs(x) / 140 - 0.4, 0, 1)
         if z < -5.2 or wood < 0.08 or (y < 90 and abs(x) < 40):
             continue
@@ -201,7 +220,7 @@ def near_tree(x, y, high, seed):
         new = way * random.uniform(0.55, 0.9) + out * random.uniform(0.5, 0.8) + np.array([0, 0, 0.16])
         branch(at, new / np.linalg.norm(new), long * random.uniform(0.62, 0.84), thick * random.uniform(0.6, 0.78), depth + 1)
 
-    branch(np.array([x, y, height(x, y) - 0.2]), np.array([0.02, 0, 1.0]), high * 0.34, high * 0.021, 0)
+    branch(np.array([x, y, height(x, y) + LIFT - 0.2]), np.array([0.02, 0, 1.0]), high * 0.34, high * 0.021, 0)
     bark = material("bark", (0.06, 0.042, 0.03))
     place(mesh("wood", wood_points, wood_faces, bark))
     points, faces = [], []
@@ -217,11 +236,11 @@ def near_tree(x, y, high, seed):
     print("near tree", len(wood_faces), "pieces of wood", len(faces), "leaves")
 
 
-# The evening sun stands low at the left, outside of the picture.
+# The evening sun stands low. From the back window it is at the left, outside of the picture.
 sun = bpy.data.lights.new("sun", "SUN")
 sun.energy, sun.color, sun.angle = 9.5, (1.0, 0.62, 0.34), 0.02
 one = bpy.data.objects.new("sun", sun)
-one.rotation_euler = Vector((0.90, 0.30, -0.44)).to_track_quat("-Z", "Y").to_euler()
+one.rotation_euler = Vector(VIEW["sun"]).to_track_quat("-Z", "Y").to_euler()
 bpy.context.collection.objects.link(one)
 air = bpy.data.worlds.new("air")
 air.use_nodes = True
@@ -245,12 +264,11 @@ scene.render.resolution_x, scene.render.resolution_y = WIDE, WIDE * 3 // 4
 camera.data.shift_y = 0.125  # the horizon is at a third of the height
 scene.view_settings.view_transform = "Standard"
 scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "PNG", "RGBA"
-scene.render.filepath = str(OUT / f"{DO}.png")
+scene.render.filepath = str(OUT / (f"{DO}.png" if SIDE == "back" else f"{DO}-{SIDE}.png"))
 if DO == "land":
     land()
 else:
-    near_tree(-9.4, 12.5, 12.0, 4)
-    near_tree(10.6, 16.0, 12.0, 7)
-    near_tree(-17.5, 19.0, 12.0, 12)
+    for right, away, number in VIEW["trees"]:
+        near_tree(right, away, 12.0, number)
 
 bpy.ops.render.render(write_still=True)

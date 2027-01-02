@@ -2,6 +2,45 @@
 
 Newest first. Each entry says what was decided and why.
 
+## 2027-01-02: The whole realistic living room, and the choice (M9.5, part 1, STG-07, STG-10, STG-16)
+
+**What the owner decided**
+
+- **"Realistic | 3D | Flat"** in the settings and below the room.
+- **In a room without the realistic look, the drawn one is shown,** with a note and a button "Use the living room".
+- **A piano in the middle of the right wall,** where the drawn room has its fireplace. Everything else is as in the drawn room.
+- **The other characters stay as they are until part 2.** The settings say so.
+- **For now 80,000 triangles for the room and 270,000 for the whole scene.** The final numbers come in part 2.
+- A new installation starts with the drawn look. That is decided again after part 2.
+
+**How it is built, and why**
+
+- **The choice is saved as a yes or no of its own (`realistic`), beside `look: "3d"`.** An older Hobha cannot open settings in which `look` has a word that it does not
+  know, and it would not even start. It leaves out a field that it does not know. If a choice is changed there, only "realistic" is forgotten.
+- **If a file of the realistic look is missing, the drawn room comes,** and not "3D does not work". If the room is slow, the note also offers the drawn one.
+- **Each wall is a piece of its own,** so three.js leaves out the walls and windows that are not in the picture. What stands there is in `assets/blender/room/walls.py`.
+- **The new things have two light pictures of their own.** So the light of the back wall, which the owner knows, stays as fine as it was.
+- **Each window has its own land, trees, clouds and birds.** It is one evening with one sun: it is behind the left window, where the sky is brightest, and the right window
+  looks away from it. The pictures are from `outside.py`, which now knows four sides.
+- **The low shelf under the back window was left out,** because the owner liked that wall as it is.
+- **Small black spots where two bars of a window cross are gone,** also at the back. Two boxes lay in exactly the same plane there.
+- **Low and Medium draw fewer dots,** and have a simpler fire and simpler windows. Low also has no shadows, no bumps and no reflections in the room.
+- **No hidden switch is left in the app.** Films of the room are made with a build configuration outside of the repository.
+- **Past its edge the picture of the land goes on mirrored.** Who looks out of a window from the side sees farther than the picture is wide.
+- No new dependency.
+
+**Measured** on the owner's PC (AMD Radeon graphics in the processor) in a hidden browser, eleven figures, 2027-01-02. It is the time for one picture; 60 pictures a second leave
+16.7 ms. The real window is measured after this entry.
+
+| Look and quality | Dots | First view | Corner with two windows |
+|---|---|---|---|
+| Realistic, High | 1602 x 1248 | 10.6 ms | 10.0 ms |
+| Realistic, Medium | 1281 x 998 | | 8.4 ms |
+| Realistic, Low | 1041 x 811 | | 5.4 ms |
+| Drawn, High, before the trial and now | 1602 x 1248 | 8.8 to 9.1 ms in both | |
+
+The room has 75,464 triangles. The files in `assets/room` have 13.8 MB, and they are read only for this look. The fine light takes 17 minutes to calculate.
+
 ## 2027-01-02: A realistic, lively room, and what is seen when a tool runs (M9.5, STG-05, STG-10, STG-16)
 
 **What the owner decided**
@@ -20,7 +59,7 @@ Newest first. Each entry says what was decided and why.
 - **Fire, view and glow are made in code** (shaders), so they never repeat. The landscape is two pictures from Blender, one behind the other, that move against each other.
 - **The Earth is drawn by hand.** A map of Natural Earth (public domain) was planned, but not needed: the globe is small and easy to recognise.
 - **No new dependency.** The files in `assets/room` add about 9 MB.
-- **The look has no setting yet.** `ui/src/stage/trial.ts` turns it on for tests, and goes away when the setting comes.
+- **The look had no setting in the trial.** It has one since part 1 (the entry above).
 
 **How fast it is.** Measured on 2027-01-02 on the owner's Windows PC, on the graphics inside the AMD processor, in a real window with ten agents:
 

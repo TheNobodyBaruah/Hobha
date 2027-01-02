@@ -1,5 +1,5 @@
-// The realistic living room, a trial for M9.5. Everything in this folder is read only when somebody wants this look, so
-// the drawn look stays as it is.
+// The realistic living room (STG-16). Everything in this folder is read only when somebody wants this look, so the drawn
+// look stays as it is.
 
 import {
   ACESFilmicToneMapping,
@@ -15,6 +15,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  MirroredRepeatWrapping,
   type Object3D,
   PCFShadowMap,
   PlaneGeometry,
@@ -32,54 +33,85 @@ import {
 } from 'three'
 import { noisePicture } from '../effects'
 import type { Who } from '../cast'
-import { inTheWay } from '../furniture'
+import { inTheWay, type Side } from '../furniture'
 import { read as model, type Solid } from '../model'
 import { SKETCH, sketch } from '../pictures'
+import type { RealFinish } from '../quality'
 import type { Place } from '../seats'
 import { coals, Fire } from './fire'
-import { Outside } from './outside'
+import { Outside, WINDOWS } from './outside'
 import { creatureSurface, lights, MIRROR, surface } from './surfaces'
 
 const files = import.meta.glob<string>('../../../../assets/room/*.{jpg,webp,glb}', { query: '?url', import: 'default', eager: true })
 const FILES = Object.fromEntries(Object.entries(files).map(([path, file]) => [path.slice(path.lastIndexOf('/') + 1).split('.')[0]!, file]))
 
 /** These hold colours. All others hold numbers. */
-const COLOURS = ['planks', 'oak', 'plaster', 'stone', 'weave', 'carpet', 'clay', 'land', 'trees']
+const COLOURS = ['planks', 'oak', 'plaster', 'stone', 'weave', 'carpet', 'clay']
+/** And these, one of each for every window. */
+const OUTSIDE = ['land', 'trees']
 /** These lie flat, and get shadows. */
 const SHADED = ['shell', 'carpet', 'table']
 /** These hang on the wall or lie on the floor, so the camera never runs into them. */
-const FIXED = ['shell', 'room', 'carpet', 'table']
+const FIXED = ['shell', 'room', 'left', 'right', 'front', 'carpet', 'table']
+/** These have their light in the first picture for furniture, and all others in the second. The same as `BACK` in `living.py`. */
+const BACK = ['room', 'carpet', 'table', 'sofa', 'lamp', 'plant', 'armchair']
 /** How long the light outside needs to change and to come back, in seconds. */
 const EVENING = 300
 
 async function read(name: string): Promise<[string, Texture]> {
   const picture = await new TextureLoader().loadAsync(FILES[name]!)
-  if (COLOURS.includes(name)) picture.colorSpace = SRGBColorSpace
+  const kind = name.split('-')[0]!
+  if (COLOURS.includes(name) || OUTSIDE.includes(kind)) picture.colorSpace = SRGBColorSpace
   const light = /-(evening|fire)$/.test(name)
   if (light) {
     picture.channel = 1
     picture.flipY = false // as in the file of the shape
     picture.generateMipmaps = false // smaller ones would mix pieces that only lie beside each other
     picture.minFilter = LinearFilter
-  } else if (!['land', 'trees'].includes(name)) picture.wrapS = picture.wrapT = RepeatWrapping
+  } else if (OUTSIDE.includes(kind)) picture.wrapS = MirroredRepeatWrapping // who looks out from the side sees past its edge
+  else picture.wrapS = picture.wrapT = RepeatWrapping
   picture.anisotropy = light ? 1 : 8
   return [name, picture]
 }
 
-export async function openRealRoom(): Promise<RealRoom> {
-  const names = Object.keys(FILES).filter((name) => !['living', 'clankcub-fine', 'earth', 'noise'].includes(name))
+/** The name of a piece of furniture. What glows is a piece of its own in the file, beside the rest of it. */
+const nameOf = (piece: Object3D) => piece.name.replace('_shine', '')
+
+/** What stands free, so that the camera can run into it, and where. */
+export function standing(model: Group): { box: Box3; parts: Object3D[] }[] {
+  const all = new Map<string, Object3D[]>()
+  for (const piece of model.children) {
+    if (!FIXED.includes(nameOf(piece))) all.set(nameOf(piece), [...(all.get(nameOf(piece)) ?? []), piece])
+  }
+  return [...all.values()].map((parts) => {
+    const box = new Box3()
+    for (const part of parts) box.expandByObject(part)
+    return { box, parts }
+  })
+}
+
+export function makeWay(free: { box: Box3; parts: Object3D[] }[], camera: Vector3): void {
+  for (const { box, parts } of free) {
+    const visible = !inTheWay(box, camera)
+    for (const part of parts) part.visible = visible
+  }
+}
+
+export async function openRealRoom(finish: RealFinish): Promise<RealRoom> {
+  const other = ['living', 'clankcub-fine', 'earth', 'noise']
+  const names = Object.keys(FILES).filter((name) => !other.includes(name) && !(finish.plain && name.endsWith('-relief')))
   const shape = async (name: string) => model(await (await fetch(FILES[name]!)).arrayBuffer())
   const [living, bear, ...pictures] = await Promise.all([shape('living'), shape('clankcub-fine'), ...names.map(read)])
-  return new RealRoom(living, bear, new Map(pictures))
+  return new RealRoom(living, bear, new Map(pictures), finish)
 }
 
 export class RealRoom {
   readonly group = new Group()
   readonly background = new Color(0x2a2522)
   private readonly fire: Fire
-  private readonly outside: Outside
+  private readonly outside: Outside[]
   private readonly coals: ShaderMaterial
-  private readonly free: { box: Box3; parts: Object3D[] }[] = []
+  private readonly free: ReturnType<typeof standing>
   private readonly materials = new Map<string, MeshStandardMaterial>()
   private reflections: WebGLRenderTarget | null = null
   private readonly stool: LatheGeometry
@@ -90,31 +122,31 @@ export class RealRoom {
     model: Group,
     private readonly bear: Group,
     private readonly pictures: Map<string, Texture>,
+    private readonly finish: RealFinish,
   ) {
     const noise = noisePicture()
     this.coals = coals(noise)
     const lamp = this.lamp
     model.updateMatrixWorld(true)
-    for (const piece of [...model.children]) {
-      const name = piece.name.replace('_shine', '')
+    for (const piece of model.children) {
+      const name = nameOf(piece)
+      const from = name === 'shell' ? 'shell' : BACK.includes(name) ? 'things' : 'sides'
       piece.traverse((one) => {
         if (!(one instanceof Mesh)) return
         const kind = (one.material as { name: string }).name
-        const from = piece.name === 'shell' ? 'shell' : 'things'
         if (kind === 'ember') one.material = this.coals
         else if (kind === 'glow') one.material = lamp
         else one.material = this.surface(kind, from)
         one.receiveShadow = SHADED.includes(name)
       })
-      if (!FIXED.includes(name)) {
-        const known = this.free.find(({ parts }) => parts.some((part) => part.name.replace('_shine', '') === name))
-        if (known) known.parts.push(piece)
-        else this.free.push({ box: new Box3().setFromObject(piece), parts: [piece] })
-      }
     }
-    this.fire = new Fire(noise)
-    this.outside = new Outside(pictures.get('land')!, pictures.get('trees')!, noise)
-    this.group.add(model, this.fire.group, this.outside.mesh, ...this.hung(), ...this.lamps())
+    this.free = standing(model)
+    this.fire = new Fire(noise, finish.simple)
+    this.outside = (Object.keys(WINDOWS) as Side[]).map((side) => {
+      const [land, trees] = OUTSIDE.map((name) => pictures.get(side === 'back' ? name : `${name}-${side}`)!)
+      return new Outside(side, land!, trees!, noise, finish.simple)
+    })
+    this.group.add(model, this.fire.group, ...this.outside.map(({ mesh }) => mesh), ...this.hung(), ...this.lamps())
 
     this.stool = new LatheGeometry(
       [[0, 0.02], [0.27, 0.02], [0.29, 0.05], [0.27, 0.12], [0.285, 0.36], [0.34, 0.39], [0.352, 0.41], [0.352, 0.44], [0.335, 0.458], [0, 0.46]].map(([x, y]) => new Vector2(x, y)), 40) // prettier-ignore
@@ -127,7 +159,7 @@ export class RealRoom {
     return (kind) => creatureSurface(kind, fine, noisePicture())
   }
 
-  /** The finer model of a creature, if there is one. In the trial there is only one. */
+  /** The finer model of a creature, if there is one. So far there is only one. */
   modelOf = (who: Who): Group | undefined => (who === 'clankcub' ? this.bear : undefined)
 
   prepare(renderer: WebGLRenderer, scene: Scene, camera: Vector3): void {
@@ -151,15 +183,12 @@ export class RealRoom {
     const burns = this.fire.show(time, camera)
     lights.fire.value.setRGB(1, 0.42, 0.13).multiplyScalar(burns)
     lights.evening.value.setRGB(1 - 0.1 * late, 1 - 0.13 * late, 1 - 0.07 * late)
-    this.outside.show(time, camera, late)
+    for (const one of this.outside) one.show(time, camera, late)
     this.coals.uniforms.time!.value = time
   }
 
   makeWay(camera: Vector3): void {
-    for (const { box, parts } of this.free) {
-      const visible = !inTheWay(box, camera)
-      for (const part of parts) part.visible = visible
-    }
+    makeWay(this.free, camera)
   }
 
   stools(places: Place[]): Mesh[] {
@@ -177,7 +206,7 @@ export class RealRoom {
 
   dispose(): void {
     this.fire.dispose()
-    this.outside.dispose()
+    for (const one of this.outside) one.dispose()
     this.reflections?.dispose()
     this.stool.dispose()
     for (const one of this.materials.values()) one.dispose()
@@ -187,14 +216,14 @@ export class RealRoom {
 
   private lit(times: number): void {
     this.lamp.color.set(0xffc98a).multiplyScalar(1.5 * times)
-    this.outside.mesh.material.uniforms.bright!.value = times
+    for (const { mesh } of this.outside) mesh.material.uniforms.bright!.value = times
     this.fire.bright(times)
   }
 
   private surface(kind: string, from: string): MeshStandardMaterial {
     const name = `${kind} ${from}`
     const lit = { evening: this.pictures.get(`${from}-evening`)!, fire: this.pictures.get(`${from}-fire`)! }
-    const made = this.materials.get(name) ?? surface(kind, (picture) => this.pictures.get(picture), lit)
+    const made = this.materials.get(name) ?? surface(kind, (picture) => this.pictures.get(picture), lit, this.finish.plain)
     this.materials.set(name, made)
     return made
   }

@@ -118,8 +118,8 @@
   }
   const realQualities: Record<Quality, string> = {
     high: 'Soft shadows, reflections, and as sharp as your screen allows.',
-    medium: 'Less sharp on fine screens, and simpler shadows.',
-    low: 'No shadows and no reflections. For slow computers.',
+    medium: 'Less sharp, with simpler shadows, fire and windows.',
+    low: 'Much less sharp, without shadows and without reflections on the floor. For slow computers.',
   }
   const qualities: Record<Quality, string> = {
     high: 'Dark outlines, soft shadows, and as sharp as your screen allows.',

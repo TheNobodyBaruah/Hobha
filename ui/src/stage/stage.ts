@@ -30,7 +30,7 @@ import { loudAt, type Moment, type Mood, type Voice } from './moods'
 import { bubbleSpot, isAway, type Label, turnTo } from './overlay'
 import { Pace } from './pace'
 import { Powers, type Using } from './powers'
-import { type Finish, FINISHES } from './quality'
+import { type Finish, FINISHES, REAL } from './quality'
 import { room, stools } from './room'
 import type { RealRoom } from './real/room'
 import { aimAt, lookedAt, nobody, type Role, SCENE, sceneAt, shooterAt, type Shot, targetAt, userAt } from './scene'
@@ -150,7 +150,7 @@ export class Stage {
    * show 3D. */
   static async open(canvas: HTMLCanvasElement, options: Options): Promise<Stage> {
     await Promise.all([loadModels(), loadEffects(), options.theme === 'living_room' && loadSketch()])
-    const real = options.realistic && options.theme === 'living_room' ? await (await import('./real/room')).openRealRoom() : null
+    const real = options.realistic && options.theme === 'living_room' ? await (await import('./real/room')).openRealRoom(REAL[options.quality]) : null
     return new Stage(canvas, options, real)
   }
 
@@ -159,12 +159,12 @@ export class Stage {
     private readonly options: Options,
     private readonly real: RealRoom | null,
   ) {
-    this.finish = FINISHES[options.quality]
+    this.finish = (real ? REAL : FINISHES)[options.quality]
     this.renderer = new WebGLRenderer({ canvas, antialias: this.finish.smooth })
     this.renderer.shadowMap.enabled = this.finish.shadows !== null
     if (this.finish.shadows !== null) this.renderer.shadowMap.type = this.finish.shadows
     this.lines = new OutlineEffect(this.renderer, { defaultThickness: 0.0032, defaultColor: [0.09, 0.06, 0.05] })
-    this.lines.enabled = this.finish.outlines && !real
+    this.lines.enabled = this.finish.outlines
     this.theme = THEMES[options.theme]
     const { group, background, furniture } = real ? { group: real.group, background: real.background, furniture: real } : room(this.theme)
     this.furniture = furniture

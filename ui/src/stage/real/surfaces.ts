@@ -49,7 +49,7 @@ const MAPS = `
   vec3 fire = texture2D(fireMap, vLightMapUv).rgb;
   vec3 fallen = evening * evening * ${MOST.evening} * eveningLight * mix(0.42, 1.0, getShadowMask()) + fire * fire * ${MOST.fire} * fireLight;
   irradiance += PI * fallen;
-  #ifdef USE_ENVMAP
+  #if defined(USE_ENVMAP) && !defined(PLAIN)
     vec3 place = ((vec4(geometryPosition, 1.0) - viewMatrix[3]) * viewMatrix).xyz;
     vec3 way = normalize(mix(reflect(-geometryViewDir, geometryNormal), geometryNormal, pow4(material.roughness)));
     way = transformDirectionByInverseViewMatrix(way, viewMatrix);
@@ -65,20 +65,22 @@ export interface Lit {
   fire: Texture
 }
 
-/** One surface of the room. The lights of the stage do not touch it, but creatures throw their shadow on it. */
-export function surface(kind: string, picture: (name: string) => Texture | undefined, { evening, fire }: Lit): MeshStandardMaterial {
+/** One surface of the room. The lights of the stage do not touch it, but creatures throw their shadow on it. A plain one has no
+ * bumps and mirrors nothing, which is much less work for the graphics card. */
+export function surface(kind: string, picture: (name: string) => Texture | undefined, { evening, fire }: Lit, plain = false): MeshStandardMaterial {
   const { rough, metal = 0, deep = 0 } = SURFACES[kind] ?? { rough: 0.8 }
   const from = SAME[kind] ?? kind
   const material = new MeshStandardMaterial({
     name: kind,
     vertexColors: true,
     roughness: rough,
-    metalness: metal,
+    metalness: plain ? 0 : metal, // metal without anything to mirror is black
     map: picture(from) ?? null,
-    normalMap: picture(`${from}-relief`) ?? null,
+    normalMap: (!plain && picture(`${from}-relief`)) || null,
     normalScale: new Vector2(deep, deep),
     lightMap: evening,
   })
+  if (plain) material.defines = { ...material.defines, PLAIN: '' }
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       fireMap: { value: fire },

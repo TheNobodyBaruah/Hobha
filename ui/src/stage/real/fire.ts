@@ -20,7 +20,7 @@ import {
 const AT = new Vector3(6.6, 0.2, -11.67)
 /** Where flames can be, in metres. */
 const ROOM = new Vector3(1.3, 1.2, 0.46)
-const STEPS = 14
+const STEPS = { fine: 14, simple: 8 }
 const SPARKS = 22
 /** The tips of both candles on the beam. */
 const CANDLES = [new Vector3(5.15, 2.655, -11.5), new Vector3(5.38, 2.565, -11.5)]
@@ -46,7 +46,7 @@ const shining = (vertexShader: string, fragmentShader: string, noise: Texture | 
     blending: AdditiveBlending,
   })
 
-const flames = (noise: Texture | null) => {
+const flames = (noise: Texture | null, steps: number) => {
   const material = shining(
     `varying vec3 vPlace; void main() { vPlace = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     `
@@ -73,10 +73,10 @@ const flames = (noise: Texture | null) => {
       vec3 near = min(one, two), far = max(one, two);
       float from = max(max(max(near.x, near.y), near.z), 0.0), to = min(min(far.x, far.y), far.z);
       if (to <= from) discard;
-      float step_ = (to - from) / float(${STEPS});
+      float step_ = (to - from) / float(${steps});
       float shift = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       vec3 sum = vec3(0.0);
-      for (int i = 0; i < ${STEPS}; i++) {
+      for (int i = 0; i < ${steps}; i++) {
         vec3 p = eye + way * (from + (float(i) + shift) * step_);
         float hot = heat(vec3(p.x, p.y + HALF.y, p.z));
         vec3 colour = mix(vec3(1.0, 0.13, 0.015), vec3(1.0, 0.42, 0.07), smoothstep(0.05, 0.45, hot));
@@ -174,8 +174,8 @@ export class Fire {
   private readonly flames: Mesh<BoxGeometry, ShaderMaterial>
   private readonly materials: ShaderMaterial[]
 
-  constructor(noise: Texture | null) {
-    this.flames = new Mesh(new BoxGeometry(ROOM.x, ROOM.y, ROOM.z), flames(noise))
+  constructor(noise: Texture | null, simple: boolean) {
+    this.flames = new Mesh(new BoxGeometry(ROOM.x, ROOM.y, ROOM.z), flames(noise, simple ? STEPS.simple : STEPS.fine))
     this.flames.position.copy(AT).setY(AT.y + ROOM.y / 2)
     const spark = new Mesh(squares(SPARKS), sparks(noise))
     spark.position.copy(AT)

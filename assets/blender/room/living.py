@@ -1,8 +1,8 @@
-"""The realistic living room (M9.5): one corner with fireplace, window, sofa, table and carpet.
+"""The realistic living room (M9.5). What stands along the other three walls is in `walls.py`.
 
     blender --background --python assets/blender/room/living.py -- SURFACES OUTPUT look|bake|shape SIZE SAMPLES
 
-`look` draws a picture from the first camera. `bake` calculates how much light falls on every spot, once from the evening
+`look` draws a picture from the first camera, or with one more word (`fire`, `sofa`, `left`, `right`, `front`) from elsewhere. `bake` calculates how much light falls on every spot, once from the evening
 and the lamps and once from the fire alone, and writes the shape. `shape` writes only the shape. So the stage needs no lights of its own for the room,
 and the light of the fire can still flicker. Everything was made up for Hobha (STG-15)."""
 
@@ -17,6 +17,7 @@ here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent)]
 from sculpt import ball, limb, melted, slope, surface  # noqa: E402
 from shapes import Room, linear, turned, unit  # noqa: E402
+from walls import Walls  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :]
 SURFACES, OUT, DO = Path(ARGS[0]), Path(ARGS[1]), ARGS[2]
@@ -30,28 +31,46 @@ WINDOW = (-3.2, 3.2, 1.0, 4.9)
 FIRE = 6.6  # the middle of the fireplace
 COVERS = (0x8E3B33, 0x2F6468, 0xB98336, 0x46557A, 0x6F4159, 0x5B7341, 0x3A3532)
 
+#: The other walls: how each is turned, where its middle is, and its window, measured along the wall (as in `furniture.ts`).
+SIDES = {
+    "left": (np.pi / 2, (-14, 0, 0), 12, (-7.6, -4.0, 1.0, 4.9)),
+    "right": (-np.pi / 2, (14, 0, 0), 12, (5.0, 8.6, 1.0, 4.9)),
+    "front": (np.pi, (0, 0, 12), 14, (-9.2, -4.8, 1.0, 4.9)),
+}
+#: These stood here first, and have a picture of their light for themselves. So it stays as fine as it was.
+BACK = ("room", "carpet", "table", "sofa", "lamp", "plant", "armchair")
+
 room = Room()
-#: Which shapes are in the mesh `things`, in its order.
-things_faces = []
+walls = Walls(room)
+#: The large, even faces of the other walls. They need less room in the picture of the light.
+large = set()
 dice = np.random.default_rng(11)
 
 
 def shell():
-    """Floor and walls. They are large and even, so they get a light picture of their own."""
+    """Floor and back wall. They are large and even, so they get a light picture of their own."""
     room.begin("shell")
     w, d, h = 14, 12, 13
     room.sheet("planks", 0xFFFFFF, [(-w, 0, d), (w, 0, d), (w, 0, -d), (-w, 0, -d)])
     x0, x1, y0, y1 = WINDOW
     for a, b, c, e in ((-w, x0, 0, h), (x1, w, 0, h), (x0, x1, 0, y0), (x0, x1, y1, h)):
         room.sheet("plaster", WALL, [(a, c, -d), (b, c, -d), (b, e, -d), (a, e, -d)])
-    room.sheet("plaster", WALL, [(-w, 0, d), (-w, 0, -d), (-w, h, -d), (-w, h, d)])
-    room.sheet("plaster", WALL, [(w, 0, -d), (w, 0, d), (w, h, d), (w, h, -d)])
-    room.sheet("plaster", WALL, [(w, 0, d), (-w, 0, d), (-w, h, d), (w, h, d)])
+    room.random.random(6)  # so that everything after it stays as the owner has seen it
 
 
-def panels(x0, x1):
-    """Painted wood along the lower part of the back wall."""
-    z = -12
+def side_wall(name):
+    """One of the other walls, around its window. What follows is measured from the middle of its foot."""
+    turn, at, half, (x0, x1, y0, y1) = SIDES[name]
+    room.begin(name, at, turn)
+    large.update(range(len(room.faces), len(room.faces) + 4))
+    for a, b, c, e in ((-half, x0, 0, 13), (x1, half, 0, 13), (x0, x1, 0, y0), (x0, x1, y1, 13)):
+        corners = [(a, c, 0), (b, c, 0), (b, e, 0), (a, e, 0)]
+        room.sheet("plaster", WALL, corners, uv=np.array(corners)[:, :2] / 2.2 + at[:2])  # one pattern over all four parts
+    window(SIDES[name][3], 0, 0.95, (4.5, 6, 46))
+
+
+def panels(x0, x1, z=-12):
+    """Painted wood along the lower part of a wall."""
     long, middle = x1 - x0, (x0 + x1) / 2
     room.box("plaster", PAINT, (middle, 0.14, z + 0.04), (long, 0.28, 0.08), grain=0)
     room.box("plaster", PAINT, (middle, 1.03, z + 0.05), (long, 0.07, 0.10), grain=0)
@@ -63,41 +82,45 @@ def panels(x0, x1):
         room.box("plaster", PAINT, (x, 0.57, z + 0.024), (0.12, 0.6, 0.048))
 
 
-def window():
-    x0, x1, y0, y1 = WINDOW
+def window(opening=WINDOW, wall=-12, curtain=1.36, folds=(6.5, 10, 84)):
+    """`folds`: how many a curtain has, and how finely it is made."""
+    x0, x1, y0, y1 = opening
     wide, high, x, y = x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2
+    parts = 3 if wide > 4 else 2
     for a in (x0, x1):  # the deep sides of the opening
-        room.box("plaster", PAINT, (a - 0.02 * np.sign(a), y, -12.14), (0.04, high, 0.32))
-    room.box("plaster", PAINT, (x, y1 - 0.02, -12.14), (wide, 0.04, 0.32))
+        room.box("plaster", PAINT, (a - 0.02 * np.sign(a - x), y, wall - 0.14), (0.04, high, 0.32))
+    room.box("plaster", PAINT, (x, y1 - 0.02, wall - 0.14), (wide, 0.04, 0.32))
     for a in (x0 - 0.1, x1 + 0.1):
-        room.box("plaster", PAINT, (a, y, -11.96), (0.2, high + 0.4, 0.08))
-    room.box("plaster", PAINT, (x, y1 + 0.1, -11.96), (wide + 0.4, 0.2, 0.08))
-    room.box("plaster", PAINT, (x, y1 + 0.235, -11.92), (wide + 0.56, 0.07, 0.17))
-    room.box("plaster", PAINT, (x, y0 - 0.035, -11.9), (wide + 0.5, 0.07, 0.5), edge=0.02)
-    for i in (0, 1, 2, 3):
-        a = x0 + 0.07 + (wide - 0.14) * i / 3
-        room.box("plaster", PAINT, (a, y, -12.17), (0.13 if i in (0, 3) else 0.11, high, 0.09))
+        room.box("plaster", PAINT, (a, y, wall + 0.04), (0.2, high + 0.4, 0.08))
+    room.box("plaster", PAINT, (x, y1 + 0.1, wall + 0.04), (wide + 0.4, 0.2, 0.088))  # never in one plane with the others: that would be a black spot
+    room.box("plaster", PAINT, (x, y1 + 0.235, wall + 0.08), (wide + 0.56, 0.07, 0.17))
+    room.box("plaster", PAINT, (x, y0 - 0.035, wall + 0.1), (wide + 0.5, 0.07, 0.5), edge=0.02)
+    for i in range(parts + 1):
+        a = x0 + 0.07 + (wide - 0.14) * i / parts
+        room.box("plaster", PAINT, (a, y, wall - 0.17), (0.13 if i in (0, parts) else 0.11, high, 0.09))
     for b, thick in ((y0 + 0.05, 0.12), (y1 - 0.06, 0.1), (y0 + high * 0.68, 0.09)):
-        room.box("plaster", PAINT, (x, b, -12.17), (wide, thick, 0.09))
-    for i in range(3):  # thin bars in the upper lights
-        a = x0 + 0.07 + (wide - 0.14) * (i + 0.5) / 3
-        room.box("plaster", PAINT, (a, y0 + high * 0.84, -12.17), (0.045, high * 0.3, 0.05))
+        room.box("plaster", PAINT, (x, b, wall - 0.17), (wide, thick, 0.082))
+    for i in range(parts):  # thin bars in the upper lights
+        a = x0 + 0.07 + (wide - 0.14) * (i + 0.5) / parts
+        room.box("plaster", PAINT, (a, y0 + high * 0.84, wall - 0.17), (0.045, high * 0.3, 0.05))
     # Curtains. Each fold is a little different.
     for side in (-1, 1):
-        phase = dice.random(4) * 6
+        phase = (dice if wall else walls.dice).random(4) * 6
 
         def cloth(u, v, side=side, phase=phase):
             gather = 0.86 + 0.14 * np.sin(np.pi * np.clip(1 - v * 0.9, 0, 1)) + 0.05 * v
-            x = side * (3.22 + 1.36 * (0.5 + (u - 0.5) * gather))
-            fold = np.sin(2 * np.pi * 6.5 * u + 0.5 * np.sin(5 * v + phase[0]) + phase[1]) + 0.35 * np.sin(2 * np.pi * 15 * u + phase[2] + 2 * v)
-            z = -11.66 + (0.075 + 0.03 * (1 - v)) * fold
-            return np.stack([x, 0.06 + 5.32 * v, z], 1)
+            across = x + side * (wide / 2 + 0.02 + curtain * (0.5 + (u - 0.5) * gather))
+            fold = np.sin(2 * np.pi * folds[0] * u + 0.5 * np.sin(5 * v + phase[0]) + phase[1]) + 0.35 * np.sin(2 * np.pi * (2.3 * folds[0] + 0.05) * u + phase[2] + 2 * v)
+            z = wall + 0.34 + (0.075 + 0.03 * (1 - v)) * fold
+            return np.stack([across, 0.06 + 5.32 * v, z], 1)
 
         place = cloth if side > 0 else (lambda u, v, c=cloth: c(1 - u, v))
-        room.grid("weave", CURTAIN, place, 10, 84, grain=1)
-    room.tube("metal", BRASS, [(-4.9, 5.46, -11.66), (4.9, 5.46, -11.66)], 0.035, 10)
+        room.grid("weave", CURTAIN, place, folds[1], folds[2], grain=1)
+    room.tube("metal", BRASS, [(x - wide / 2 - curtain - 0.34, 5.46, wall + 0.34), (x + wide / 2 + curtain + 0.34, 5.46, wall + 0.34)], 0.035, 10)
     for side in (-1, 1):
-        room.lathe("metal", BRASS, (side * 4.9, 5.46, -11.66), ball_profile(0.085), 14)
+        room.lathe("metal", BRASS, (x + side * (wide / 2 + curtain + 0.34), 5.46, wall + 0.34), ball_profile(0.085), 14)
+    if not wall:
+        return
     # On the sill: two pots and some books.
     plant(-2.55, 1.0, -11.84, 0.42, 9, pot=0xB7603F)
     plant(2.72, 1.0, -11.84, 0.34, 8, pot=0x5E7C86)
@@ -304,8 +327,8 @@ def cat():
     room.add(points + (1.15, 0.88, 0.1), slope(whole, points), [tuple(f) for f in faces], "weave", grey)
 
 
-def lamp(x, z):
-    room.begin("lamp", (x, 0, z))
+def lamp(x, z, name="lamp"):
+    room.begin(name, (x, 0, z))
     room.lathe("metal", BRASS, (0, 0, 0), [(0, 0), (0.2, 0), (0.2, 0.02), (0.05, 0.045), (0.016, 0.07), (0.016, 2.0), (0, 2.0)], 24)
     room.lathe("glow", 0xFFD9A0, (0, 1.72, 0), [(0.34, 0), (0.24, 0.44)], 28)
     for y, r in ((1.72, 0.342), (2.16, 0.242)):
@@ -349,9 +372,7 @@ def furnish():
     fireplace()
     prints()
     picture(FIRE, 3.42, 2.0 * 866 / 1200, 2.0, frame=0x8F6238, out=0.45)  # on the chimney
-    for side, away in ((1, 14), (-1, 14)):  # the strip along the other walls
-        room.box("plaster", PAINT, (side * (away - 0.03), 0.14, 0), (0.06, 0.28, 24), grain=2)
-    room.box("plaster", PAINT, (0, 0.14, 11.97), (28, 0.28, 0.06), grain=0)
+    room.random.random(6)  # as in `shell`
     room.begin("sofa", (-7.45, 0, -10.55), 0.06)
     sofa(4.2, TEAL, TEAL_LIGHT, 3)
     pillow(OCHRE, (-1.75, 1.13, 0.0), 0.62, (1.15, 0.35, 0.1))
@@ -362,6 +383,41 @@ def furnish():
     plant(0, 0, 0, 1.15, 15)
     room.begin("armchair", (10.9, 0, -9.3), -0.62)
     sofa(1.05, 0xB57B35, 0xC68C44, 1)
+    # From here on everything is new, so nothing before it changes.
+    side_wall("left")
+    panels(-12, -8.75, 0)
+    panels(-2.85, -0.03, 0)
+    panels(6.58, 12, 0)
+    walls.bookshelf()
+    side_wall("right")
+    panels(-12, 3.85, 0)
+    panels(9.75, 12, 0)
+    first = len(room.points)
+    walls.piano()
+    for i in range(first, len(room.points)):  # taller and wider, but not deeper: the camera stays only 0.8 m away
+        room.points[i] = room.points[i] * (1, 1.18, 1.18)
+    walls.mountains(0, 3.55)
+    walls.flowers(-6, 2.75)
+    side_wall("front")
+    panels(-12.9, -10.35, 0)
+    panels(-3.65, -1.23, 0)
+    panels(1.23, 14, 0)
+    walls.door()
+    walls.cabinet()
+    walls.clock(6.6, 3.45)
+    plant(8.1, 1.27, 0.33, 0.55, 10, pot=0x5E7C86)
+    room.begin("piano_stool", (12.72, 0, 0.1))
+    walls.piano_stool()
+    room.begin("side_table", (12.55, 0, -10.35), 0.4)
+    walls.side_table()
+    room.begin("plant_right", (12.75, 0, -6.9))
+    plant(0, 0, 0, 1.1, 13, pot=0x6F7F6A)
+    room.begin("plant_front", (-12.3, 0, 10.4))
+    plant(0, 0, 0, 1.35, 16)
+    room.begin("armchair_front", (10.6, 0, 8.4), -2.4)
+    sofa(1.05, TEAL, TEAL_LIGHT, 1)
+    pillow(OCHRE, (0, 1.12, 0.02), 0.46, (1.15, 0.1, 0.05))
+    lamp(12.5, 10.3, "lamp_front")
 
 
 def meshes():
@@ -396,12 +452,14 @@ def meshes():
 
     dark = ("ember", "glow")
     shell, _ = make("shell", lambda piece, kind: piece == "shell")
-    chosen = lambda piece, kind: piece != "shell" and kind not in dark
-    things, names = make("things", chosen)
-    things_faces.extend(i for i, (piece, kind) in enumerate(zip(room.piece, room.surface)) if chosen(piece, kind))
+    parts = {}
+    for name, own in (("things", True), ("sides", False)):
+        chosen = lambda piece, kind: piece != "shell" and kind not in dark and (piece in BACK) == own
+        ids = [i for i, (piece, kind) in enumerate(zip(room.piece, room.surface)) if chosen(piece, kind)]
+        parts[name] = (*make(name, chosen), ids)
     shine, more = make("shine", lambda piece, kind: kind in dark)
     shine.visible_shadow = shine.visible_diffuse = False
-    return materials, shell, (things, names), (shine, more)
+    return materials, shell, parts, (shine, more)
 
 
 METAL = {"metal": 1.0}
@@ -450,13 +508,19 @@ def light(kind, name, at, energy, colour, **more):
 def evening():
     """The sky behind the window, the lamp over the table, and the floor lamp."""
     x0, x1, y0, y1 = WINDOW
+    more = [light("POINT", "lamp_front", (12.5, 1.95, 10.3), 130, (1.0, 0.72, 0.42), shadow_soft_size=0.14)]
     sky = light("AREA", "window", (0, (y0 + y1) / 2, -12.05), 620, (1.0, 0.70, 0.52), shape="RECTANGLE", size=x1 - x0, size_y=y1 - y0)
     sky.rotation_euler = (-np.pi / 2 + 0.25, 0, 0)  # into the room, and a little down
+    for name, energy, colour in (("left", 170, (1.0, 0.62, 0.40)), ("right", 80, (0.78, 0.72, 0.92)), ("front", 120, (1.0, 0.72, 0.58))):
+        turn, at, _, (a0, a1, b0, b1) = SIDES[name]
+        where = turned(y=turn) @ np.array([(a0 + a1) / 2, (b0 + b1) / 2, -0.05]) + at
+        more.append(light("AREA", name, where, energy, colour, shape="RECTANGLE", size=a1 - a0, size_y=b1 - b0))
+        more[-1].rotation_euler = (-np.pi / 2 + 0.25, 0, turn)
     over = light("AREA", "table", (1.5, 9.0, 5.0), 1500, (1.0, 0.90, 0.78), shape="DISK", size=3.5)
     over.rotation_euler = (np.arctan2(-5.0, 9.0) * -1, np.arctan2(1.5, 9.0), 0)
     a = light("POINT", "lamp", (-10.35, 1.95, -10.9), 130, (1.0, 0.72, 0.42), shadow_soft_size=0.14)
     b = [light("POINT", f"candle{i}", (FIRE + x, 2.33 + high, -11.5), 2.2, (1.0, 0.62, 0.28), shadow_soft_size=0.02) for i, (x, high) in enumerate(((-1.45, 0.34), (-1.22, 0.25)))]
-    return [sky, over, a, *b]
+    return [sky, over, a, *b, *more]
 
 
 def flames():
@@ -479,15 +543,19 @@ def select(*things):
     bpy.context.view_layer.objects.active = things[0]
 
 
-def unwrap(shell, things):
+def unwrap_shell(shell):
     """A place of its own for every spot, in the picture of the light."""
     layer = shell.data.uv_layers.new(name="light")
     # The lower part of the back wall is seen best, so it gets the most room. Each: from, to, in the picture.
-    places = [(0.005, 0.005, 0.995, 0.50)] + [(0.005, 0.51, 0.33, 0.83), (0.67, 0.51, 0.995, 0.83), (0.335, 0.51, 0.665, 0.60), (0.335, 0.61, 0.665, 0.83)] + [(0.005, 0.84, 0.33, 0.995), (0.335, 0.84, 0.665, 0.995), (0.67, 0.84, 0.995, 0.995)]
-    for face, (a, b, c, d) in zip(shell.data.polygons, places):
+    places = [(0.005, 0.005, 0.995, 0.50)] + [(0.005, 0.51, 0.33, 0.83), (0.67, 0.51, 0.995, 0.83), (0.335, 0.51, 0.665, 0.60), (0.335, 0.61, 0.665, 0.83)]
+    for face, (a, b, c, d) in zip(shell.data.polygons, places, strict=True):
         for loop, uv in zip(face.loop_indices, ((a, b), (c, b), (c, d), (a, d))):
             layer.data[loop].uv = uv
     shell.data.uv_layers.active = layer
+
+
+def unwrap(things, ids):
+    """The same for everything that is not a large, even wall. `ids` are its faces, in its order."""
     things.data.uv_layers.active = things.data.uv_layers.new(name="light")
     select(things)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -499,7 +567,7 @@ def unwrap(shell, things):
     layer.foreach_get("uv", uv)
     uv = uv.reshape(-1, 2)
     at = 0
-    for i in things_faces:
+    for i in ids:
         count = len(room.faces[i])
         if room.chart[i] is not None:
             uv[at : at + count] = room.chart[i] * 0.05 + [3, 0]  # somewhere else, until all are packed
@@ -510,11 +578,11 @@ def unwrap(shell, things):
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
     bpy.ops.object.mode_set(mode="OBJECT")
-    # The carpet is large and its light is even, so it needs less room than the small things.
+    # The carpet and the walls are large and their light is even, so they need less room than the small things.
     layer = things.data.uv_layers["light"].data
     layer.foreach_get("uv", uv := uv.ravel())
-    small = np.repeat([room.piece[i] == "carpet" for i in things_faces], [2 * len(room.faces[i]) for i in things_faces])
-    layer.foreach_set("uv", np.where(small, uv * 0.45, uv))
+    size = np.repeat([0.45 if room.piece[i] == "carpet" else 0.3 if i in large else 1.0 for i in ids], [2 * len(room.faces[i]) for i in ids])
+    layer.foreach_set("uv", uv * size)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
@@ -578,7 +646,7 @@ def keep(name, light, most):
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 furnish()
-materials, shell_mesh, (things, names), (shine, shining) = meshes()
+materials, shell_mesh, parts, (shine, shining) = meshes()
 paint(materials)
 count = sum(len(f) - 2 for f in room.faces)
 print("triangles", count, {k: sum(len(f) - 2 for f, s in zip(room.faces, room.piece) if s == k) for k in sorted(set(room.piece))})
@@ -596,7 +664,14 @@ if DO == "look":
     bpy.context.collection.objects.link(camera)
     eye, to, fov = ((0, 4.7, 8.2), (0, 0.9, 0), 42)
     if len(ARGS) > 5:
-        eye, to, fov = ((FIRE - 1.2, 1.9, -7.2), (FIRE - 0.3, 1.5, -12), 46) if ARGS[5] == "fire" else ((-5.2, 2.3, -5.4), (-6.2, 1.5, -12), 50)
+        eye, to, fov = {
+            "fire": ((FIRE - 1.2, 1.9, -7.2), (FIRE - 0.3, 1.5, -12), 46),
+            "sofa": ((-5.2, 2.3, -5.4), (-6.2, 1.5, -12), 50),
+            "corner": ((9.0, 4.6, 6.0), (14, 4.7, 8.4), 30),
+            "left": ((1.5, 3.2, 0.5), (-14, 2.2, 0.5), 50),
+            "right": ((-1.5, 3.2, 0.5), (14, 2.2, 0.5), 50),
+            "front": ((0, 3.4, -4.5), (0, 2.2, 12), 50),
+        }[ARGS[5]]
     eye, to = (np.array((x, -z, y), float) for x, y, z in (eye, to))
     from mathutils import Vector
 
@@ -611,7 +686,9 @@ if DO == "look":
     bpy.ops.render.render(write_still=True)
 else:
     OUT.mkdir(parents=True, exist_ok=True)
-    unwrap(shell_mesh, things)
+    unwrap_shell(shell_mesh)
+    for thing, _, ids in parts.values():
+        unwrap(thing, ids)
     for material in materials.values():  # metal throws light back only as a mirror, and would stay black here
         material.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 0
     light_of = {}
@@ -622,19 +699,19 @@ else:
             one.hide_render = False
         if kind == "fire":
             air.node_tree.nodes["Background"].inputs[1].default_value = 0
-        for thing in (shell_mesh, things):
+        for thing in (shell_mesh, *(thing for thing, _, _ in parts.values())):
             light_of[thing.name, kind] = bake(materials, thing, f"{thing.name}-{kind}", SIZE)
     MOST = {"evening": 2.0, "fire": 4.0}
     for (thing, kind), light_ in light_of.items():
         keep(f"{thing}-{kind}", filled(light_, 0.008 if kind == "evening" else 1e-5), MOST[kind])
     # Each piece becomes a thing of its own, so that the stage can hide what is in the way.
-    for thing, all_names in ((things, names), (shine, shining)):
+    for thing, all_names in (*((thing, names) for thing, names, _ in parts.values()), (shine, shining)):
         values = np.empty(len(thing.data.polygons), np.int32)
         thing.data.attributes["piece"].data.foreach_get("value", values)
         for i, name in enumerate(all_names):
             one = thing.copy()
             one.data = thing.data.copy()
-            one.name = name if thing is things else f"{name}_shine"
+            one.name = f"{name}_shine" if thing is shine else name
             bpy.context.collection.objects.link(one)
             import bmesh
 

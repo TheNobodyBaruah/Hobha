@@ -14,6 +14,20 @@ export interface Finish {
   smooth: boolean
 }
 
+/** The same for the realistic look (STG-16). It has no outlines. */
+export interface RealFinish extends Finish {
+  /** The room mirrors nothing and has no bumps. */
+  plain: boolean
+  /** Fewer details in the fire and outside the windows. */
+  simple: boolean
+}
+
+export const REAL: Record<Quality, RealFinish> = {
+  high: { outlines: false, shadows: PCFShadowMap, sharpest: 2, smooth: true, plain: false, simple: false },
+  medium: { outlines: false, shadows: BasicShadowMap, sharpest: 0.8, smooth: true, plain: false, simple: true },
+  low: { outlines: false, shadows: null, sharpest: 0.65, smooth: false, plain: true, simple: true },
+}
+
 export const FINISHES: Record<Quality, Finish> = {
   high: { outlines: true, shadows: PCFShadowMap, sharpest: 2, smooth: true },
   medium: { outlines: true, shadows: BasicShadowMap, sharpest: 1, smooth: true },
