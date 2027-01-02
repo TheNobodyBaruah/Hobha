@@ -22,6 +22,8 @@ interface Skin {
   stained?: boolean
   /** It does not light up when its character floats or is hit: black glass would turn grey. */
   dark?: boolean
+  /** While its character floats, its colour gets brighter and no white is added. So dark places stay dark. All skins with bumps do this. */
+  deep?: boolean
   /** One sees through it, and it throws no shadow. */
   thin?: boolean
 }
@@ -80,7 +82,7 @@ const SKINS: Record<string, Skin> = {
     colour: 'diffuseColor.rgb *= 0.70 + 0.50 * high;',
     light: 'float rim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.2); reflectedLight.directDiffuse *= 1.0 + 1.1 * rim; reflectedLight.indirectDiffuse *= 1.0 + 1.6 * rim;',
   },
-  horn: { rough: 0.3, mirrors: 1.3 },
+  horn: { rough: 0.3, mirrors: 1.3, deep: true },
   // A small cloud, thin at its edge.
   mist: { rough: 1, mirrors: 1, thin: true, light: 'diffuseColor.a = 0.55 * pow(saturate(dot(geometryNormal, geometryViewDir)), 1.6);' },
 } // prettier-ignore
@@ -113,9 +115,9 @@ export const toy = () => new MeshStandardMaterial({ vertexColors: true, roughnes
 export function skinOf(kind: string, pictures: SkinPictures): MeshStandardMaterial {
   const skin = SKINS[kind]
   if (!skin) throw new Error(`there is no recipe for ${kind}`)
-  const { rough, metal = 0, mirrors, bumps, light, stained, dark = false, thin = false } = skin
+  const { rough, metal = 0, mirrors, bumps, light, stained, dark = false, deep = !!bumps, thin = false } = skin
   const material = new MeshStandardMaterial({ name: kind, vertexColors: true, roughness: rough, metalness: metal, envMapIntensity: mirrors, transparent: thin, depthWrite: !thin })
-  Object.assign(material.userData, { dark, deep: !!bumps })
+  Object.assign(material.userData, { dark, deep })
   const relief = bumps && pictures[bumps[0]]
   const noise = stained && pictures.stains
   if ((bumps && !relief) || (stained && !noise) || (!bumps && !light && !skin.colour)) return material

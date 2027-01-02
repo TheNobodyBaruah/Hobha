@@ -17,6 +17,9 @@ export const FINE = Object.keys(MODELS) as Who[]
 const EYES: Partial<Record<Who, Partial<FaceColours>>> = {
   dewdrop: { iris: '#3f7fae', lid: '#2766ad', line: '#13243c', shut: '#10203a' },
   pebblepuff: { iris: '#8f5526', lid: '#9a6138', line: '#2f1d10', shut: '#2b1a0e' },
+  emberling: { iris: '#b06a24', lid: '#a8442b', line: '#2e130d', shut: '#2a110b' },
+  sproutkin: { iris: '#6d8f35', lid: '#4f8a38', line: '#1f2e17', shut: '#1c2a15' },
+  voltkit: { iris: '#a8742a', lid: '#3b3634', line: '#141112', shut: '#f3dfae' },
   frostpip: { iris: '#4f93ad', lid: '#d8ecf4', line: '#243a47', shut: '#243a47' },
 }
 

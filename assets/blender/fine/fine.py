@@ -11,7 +11,7 @@ import numpy as np
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent)]
 from figure import Figure, linear  # noqa: E402
-from sculpt import ball, limb, melted, moved, slope, surface  # noqa: E402
+from sculpt import ball, crystal, flattened, limb, melted, moved, round_normals, slope, surface  # noqa: E402
 
 # The kinds of surfaces. Hobha has a recipe for each of them in `ui/src/stage/real/skins.ts`.
 KINDS = ("skin", "steel", "glass", "rubber", "wet", "fin", "water", "rock", "crystal", "velvet", "ice", "horn", "mist", "glow", "eyes", "mouth")
@@ -80,6 +80,11 @@ def inside(shape, wide, seed=None, rough=0.0, size=0.05):
 
 
 class Fine(Figure):
+    def __init__(self, name, shoulder, **dirt):
+        """`dirt` is for a kind of surface whose deep corners look different here, such as `velvet=(0.3, (1, 0.9, 0.8))`."""
+        super().__init__(name, shoulder)
+        self.dirt = {**DIRT, **dirt}
+
     def add_skin(self, kind, shape, colours, bone, low, high, grain):
         """A soft shape. `colours` is one colour, or a function that gives every point its own."""
         points, faces = surface(shape, low, high, grain)
@@ -140,6 +145,65 @@ class Fine(Figure):
         for at, n in zip(points, slope(shape, points)):
             self.dome(at, n, size, colour, bone)
 
+    def claw(self, foot, tip, colour, bone, long=0.05, wide=0.013):
+        """A small claw at the end of a toe that goes from `foot` to `tip`."""
+        way = unit(np.array(tip) - foot)
+        self.add_solid(crystal(tip + way * 0.01, tip + way * (0.01 + long), wide, sides=6, shoulder=0.3), colour, bone, edge=0.001, kind="horn")
+
+    def paws(self, arms, legs, claw, thick=0.079, out=0.185, grain=(0.0235, 0.0235), long=1.0):
+        """Soft arms and legs with fingers and toes, in the places of those in `figure.py`. `arms` and `legs` are their colours."""
+
+        def arm(side, name):
+            x, y, z = self.bones[f"arm_{name}"][1]
+            x = abs(x)
+            line = limb((side * (x - 0.02), y, z, thick * 0.94), (side * (x + 0.065), y - 0.12, z + 0.03, thick), (side * (x + 0.092), y - 0.225, z + 0.055, thick * 0.86))
+            wrist = np.array((side * (x + 0.094), y - 0.235, z + 0.062))
+            tips = [wrist + (side * a, -b, c) for a, b, c in ((-0.046, 0.05, 0.045), (0.0, 0.068, 0.05), (0.046, 0.055, 0.024))]
+            shape = melted(0.02, line, paw(wrist, tips, 0.042, 0.027, 0.018))
+            low = (min(side * (x - 0.19), side * (x + 0.24)), y - 0.42, z - 0.15), (max(side * (x - 0.19), side * (x + 0.24)), y + 0.15, z + 0.22)
+            self.add_skin("velvet", shape, arms, f"arm_{name}", *low, grain[0])
+            for tip in tips:
+                self.claw(wrist, tip + unit(tip - wrist) * 0.012, claw, f"arm_{name}", 0.034 * long, 0.0105)
+
+        def leg(side, _):
+            line = limb((side * (out - 0.045), 0.55, 0.1, 0.119), (side * (out - 0.01), 0.535, 0.28, 0.11), (side * out, 0.55, 0.4, 0.098))
+            heel = np.array((side * out, 0.56, 0.42))
+            tips = [heel + (side * a, b, c) for a, b, c in ((-0.065, 0.075, 0.05), (0.0, 0.096, 0.056), (0.065, 0.073, 0.046))]
+            shape = melted(0.02, line, paw(heel, tips, 0.052, 0.036, 0.018))
+            low = (min(side * (out - 0.21), side * (out + 0.21)), 0.36, -0.1), (max(side * (out - 0.21), side * (out + 0.21)), 0.77, 0.6)
+            self.add_skin("velvet", shape, legs, "feet", *low, grain[1])
+            for tip in tips:
+                self.claw(heel, tip + unit(tip - heel) * 0.014, claw, "feet", 0.05 * long)
+
+        self.pair(arm)
+        self.pair(leg)
+
+    def whiskers(self, face, roots, colour, dots=None):
+        """Thin hairs on both sides. Each root is (x, y, how far out, how far up)."""
+        for side in (1, -1):
+            for x, y, out, up in roots:
+                root = onto(face, [(side * x, y, 0.7)], (0, 0, -1))[0]
+                if dots is not None:
+                    self.dome(root, (side * 0.5, 0, 1), 0.007, dots, "head", kind="horn", flat=0.35)
+                line = [root, root + [side * out * 0.5, up * 0.5 + 0.016, 0.04], root + [side * out, up, 0.0]]
+                self.add_tube(line, 0.002, colour, "head", around=4, steps=5, kind="horn")
+
+    def sheet(self, kind, place, colours, bone, parts=(24, 12), thick=0.012):
+        """Something thin with a soft edge, such as a leaf. Its points are counted across (-1 to 1) and along (0 to 1): `place`
+        says where each is in space, and `colours` which colour it has."""
+        along, across = parts
+        v, t = (one.ravel() for one in np.meshgrid(np.linspace(-1, 1, across + 1), np.linspace(0, 1, along + 1)))
+        first = (np.arange(along)[:, None] * (across + 1) + np.arange(across)).ravel()
+        faces = np.stack([first, first + 1, first + across + 2, first, first + across + 2, first + across + 1], axis=1).reshape(-1, 3)
+        middle = place(v, t)
+        normals = round_normals(middle, faces)
+        deep = 0.5 * thick * np.sqrt(np.clip(np.minimum(1 - np.abs(v), np.minimum(t, 1 - t) * 2) * 3, 0, 1))[:, None]
+        points = np.vstack([middle + normals * deep, middle - normals * deep])
+        faces = np.vstack([faces, faces[:, ::-1] + len(middle)])
+        own = np.vstack([colours(v, t)] * 2)
+        self.pieces.append((kind, points, np.vstack([normals, -normals]), faces, own, {bone: np.ones(len(points))}, None))
+        print(f"  {bone} {kind}: {len(faces)} triangles")
+
     def save(self, path):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         skeleton = self._skeleton()
@@ -172,7 +236,7 @@ class Fine(Figure):
         scene.render.bake.target = "VERTEX_COLORS"
         for thing in bpy.data.objects:
             thing.hide_render = thing.name in ("eyes", "mouth", "mist", "glow")  # a picture on the skin takes no light away
-        for thing in [one for one in bpy.data.objects if one.name in DIRT]:
+        for thing in [one for one in bpy.data.objects if one.name in self.dirt]:
             data = thing.data
             for material in data.materials:
                 material.use_nodes = True
@@ -191,7 +255,7 @@ class Fine(Figure):
             colour = np.empty(len(data.loops) * 4, np.float32)
             layer.data.foreach_get("color", colour)
             colour = colour.reshape(-1, 4)
-            deep, tint = DIRT[thing.name]
+            deep, tint = self.dirt[thing.name]
             clean = np.clip((light[corners] - 0.15) / 0.75, 0, 1)[:, None] ** 0.8
             colour[:, :3] = colour[:, :3] * (deep + (1 - deep) * clean) * np.array(tint) ** (1 - clean)
             layer.data.foreach_set("color", colour.ravel())
@@ -227,4 +291,4 @@ def made(one):
     one.save(str(Path(sys.argv[sys.argv.index("--") + 1]).resolve()))
 
 
-__all__ = ["Fine", "ball", "cut_out", "eyeballs", "grown", "inside", "limb", "lumps", "made", "melted", "moved", "onto", "painted", "paw", "soft", "unit"]
+__all__ = ["Fine", "ball", "cut_out", "eyeballs", "flattened", "grown", "inside", "limb", "lumps", "made", "melted", "moved", "onto", "painted", "paw", "soft", "unit"]
