@@ -46,6 +46,9 @@ export async function loadModels(get = async (file: string) => (await fetch(file
 /** What a creature is made of in the realistic look: its skin, and for a finer model also steel, stone, ice and more. */
 export type Solid = (kind: string) => MeshStandardMaterial
 
+/** So much light comes from a character that floats, and more in a flash. */
+const WEAK = 0.07
+
 /** One figure of a model. `solid` is only for the realistic look. Its shape is in the memory of the graphics card only once, however many sit there. */
 export function finished(who: Who, model: Group, face?: Face, solid?: Solid): Figure {
   const group = clone(model)
@@ -81,7 +84,12 @@ export function finished(who: Who, model: Group, face?: Face, solid?: Solid): Fi
     }),
     light: (now, more) => {
       light = now
-      for (const one of own.values()) lit(one, now, more)
+      for (const one of own.values()) {
+        const { dark, deep } = one.userData
+        // White light would fill dark cracks and folds. So these get a brighter colour first, and white only in the flash of a hit.
+        const colour = deep ? Math.min(more, WEAK) : 0
+        lit(one, now * (1 + 4 * colour), dark ? 0 : more - colour)
+      }
       shine()
     },
     dispose: () => {

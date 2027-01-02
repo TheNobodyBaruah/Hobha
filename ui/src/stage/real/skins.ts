@@ -20,6 +20,8 @@ interface Skin {
   light?: string
   /** It uses the noise. */
   stained?: boolean
+  /** It does not light up when its character floats or is hit: black glass would turn grey. */
+  dark?: boolean
   /** One sees through it, and it throws no shadow. */
   thin?: boolean
 }
@@ -52,9 +54,9 @@ const clear = (bend: string, tint: string, milky: string) => `
 
 const SKINS: Record<string, Skin> = {
   skin: { rough: 0.42, metal: 0.45, mirrors: 1.3, stained: true, colour: worn(true) },
-  steel: { rough: 0.3, metal: 1, mirrors: 1.6, stained: true, colour: worn(false) },
-  rubber: { rough: 0.82, mirrors: 0.8, stained: true, colour: worn(false) },
-  glass: { rough: 0.07, mirrors: 2.2 },
+  steel: { rough: 0.3, metal: 1, mirrors: 1.6, dark: true, stained: true, colour: worn(false) },
+  rubber: { rough: 0.82, mirrors: 0.8, dark: true, stained: true, colour: worn(false) },
+  glass: { rough: 0.07, mirrors: 2.2, dark: true },
   // Wet skin: its folds shine softly, and the drops on it like glass.
   wet: {
     rough: 0.34, mirrors: 1.7, bumps: ['wet', 1.7, 0.75],
@@ -111,8 +113,9 @@ export const toy = () => new MeshStandardMaterial({ vertexColors: true, roughnes
 export function skinOf(kind: string, pictures: SkinPictures): MeshStandardMaterial {
   const skin = SKINS[kind]
   if (!skin) throw new Error(`there is no recipe for ${kind}`)
-  const { rough, metal = 0, mirrors, bumps, light, stained, thin = false } = skin
+  const { rough, metal = 0, mirrors, bumps, light, stained, dark = false, thin = false } = skin
   const material = new MeshStandardMaterial({ name: kind, vertexColors: true, roughness: rough, metalness: metal, envMapIntensity: mirrors, transparent: thin, depthWrite: !thin })
+  Object.assign(material.userData, { dark, deep: !!bumps })
   const relief = bumps && pictures[bumps[0]]
   const noise = stained && pictures.stains
   if ((bumps && !relief) || (stained && !noise) || (!bumps && !light && !skin.colour)) return material

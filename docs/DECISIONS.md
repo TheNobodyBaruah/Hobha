@@ -26,16 +26,20 @@ Newest first. Each entry says what was decided and why.
 - **A character whose file is broken keeps its drawn shape.** Before, one broken file would have cost the whole realistic room.
 - **Repaired on the way:** one who only listens (ELM-07) got darker only on its paint, and Clankcub's steel stayed bright. And the flat picture of a mouth counted as a wall
   when the dirt was calculated, which left a dark square around Clankcub's mouth.
+- **Clankcub's black glass, steel and rubber do not light up** while it floats or is hit, as before. The first version of the repair above made its black glass grey.
+  Skins with dark cracks and folds get a brighter colour while they float, and white light only in a flash. Done in the shader, the same cost 1.3 ms from near, so it is done once for each
+  material and not for each dot.
 - No new dependency. The files in `assets/fine` have 5.1 MB, of which Clankcub's 1.7 MB were there before.
 
 **Measured** on the owner's PC in a hidden browser, eleven figures, 1468 x 1248 dots on High. It is the time for one picture; 60 pictures a second leave 16.7 ms.
 
 | | Before | Now |
 |---|---|---|
-| Realistic, High, whole table | 10.6 to 10.8 ms | 11.3 to 11.5 ms |
-| Realistic, High, two new characters from near | 10.3 to 10.5 ms | 12.2 to 12.3 ms |
-| Realistic, Medium / Low, whole table | 9.0 to 9.1 ms / not measured | 9.8 to 10.1 ms / 6.5 to 6.6 ms |
+| Realistic, High, whole table | 10.6 to 10.8 ms | 11.3 to 11.7 ms |
+| Realistic, High, two new characters from near | 10.3 to 10.5 ms | 12.1 to 12.4 ms |
+| Realistic, Medium / Low, whole table | 9.0 to 9.1 ms / 5.8 to 5.9 ms | 9.8 to 10.1 ms / 6.1 to 6.6 ms |
 | Drawn, High, whole table | 8.6 to 9.0 ms | 8.7 to 9.1 ms |
+| From the click until the realistic room is there, twelve times | 943 to 1,077 ms | 1,191 to 1,332 ms |
 | Memory of the whole browser, realistic | 1,243 to 1,417 MB | 1,261 to 1,452 MB |
 
 - Each new character costs about 0.27 ms, half for its shape and half for its skin. With all of them that gives about 13 ms. Shadows cost almost nothing.

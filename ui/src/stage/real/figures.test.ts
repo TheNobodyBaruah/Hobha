@@ -1,6 +1,6 @@
 // The finer characters of the realistic look, without a graphics card. How they look is seen only in the window.
 
-import { Box3, type Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, type SkinnedMesh, Texture } from 'three'
+import { Box3, type Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, type SkinnedMesh, Texture } from 'three'
 import { afterEach, expect, test, vi } from 'vitest'
 import { CAST, type Who } from '../cast'
 import { Creature } from '../creature'
@@ -13,7 +13,7 @@ import { isSkin, skinOf } from './skins'
 const files = import.meta.glob<string>(['../../../../assets/fine/*.glb', '../../../../assets/models/*.glb', '../../../../assets/room/living.glb'], { query: '?inline', import: 'default', eager: true })
 const bytes = (name: string) => Uint8Array.from(atob(files[`../../../../assets/${name}.glb`]!.split(',')[1]!), (letter) => letter.charCodeAt(0)).buffer
 const file = (name: string) => read(bytes(name))
-const meshes = (group: Group) => {
+const meshes = (group: Object3D) => {
   const all: SkinnedMesh[] = []
   group.traverse((one) => one instanceof Mesh && all.push(one as SkinnedMesh))
   return all
@@ -80,6 +80,29 @@ test('elm-07 stg-16 one who only listens gets darker everywhere, and not only it
   const seen = new Map(meshes(one.group).map(({ material }) => [(material as MeshStandardMaterial).name || 'face', (material as MeshStandardMaterial).color.r]))
   for (const kind of ['rock', 'crystal', 'horn', 'face']) expect(seen.get(kind), kind).toBe(0.5)
   one.dispose()
+})
+
+test('elm-07 stg-16 clankcub gets darker everywhere, but its black glass, steel and rubber do not light up in a flash', async () => {
+  const figure = finished('clankcub', await file('fine/clankcub'), undefined, (kind) => skinOf(kind, {}))
+  figure.light(0.5, 0.4)
+  const seen = new Map(meshes(figure.group).map(({ material }) => [(material as MeshStandardMaterial).name, material as MeshStandardMaterial]))
+  for (const kind of ['skin', 'steel', 'rubber', 'glass']) {
+    expect(seen.get(kind)!.color.r, kind).toBe(0.5)
+    expect(seen.get(kind)!.emissive.r, kind).toBe(kind === 'skin' ? 0.4 : 0)
+  }
+  figure.dispose()
+})
+
+test('stg-12 stg-16 cracked rock gets a brighter colour while it floats, and white only in the flash of a hit', async () => {
+  const figure = finished('pebblepuff', await file('fine/pebblepuff'), undefined, (kind) => skinOf(kind, {}))
+  const rock = meshes(figure.group).find((mesh) => kindOf(mesh) === 'rock')!.material as unknown as MeshStandardMaterial
+  figure.light(1, 0.07)
+  expect([rock.color.r, rock.emissive.r]).toEqual([1.28, 0])
+  figure.light(1, 0.4)
+  expect(rock.emissive.r).toBeCloseTo(0.33)
+  figure.light(1, 0)
+  expect([rock.color.r, rock.emissive.r]).toEqual([1, 0])
+  figure.dispose()
 })
 
 test('stg-14 stg-16 wet eyes show the same expressions, and only they are lit by the room', () => {
