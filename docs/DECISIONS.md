@@ -30,7 +30,7 @@ Newest first. Each entry says what was decided and why.
 - No new dependency.
 
 **Measured** on the owner's PC (AMD Radeon graphics in the processor) in a hidden browser, eleven figures, 2027-01-02. It is the time for one picture; 60 pictures a second leave
-16.7 ms. The real window is measured after this entry.
+16.7 ms.
 
 | Look and quality | Dots | First view | Corner with two windows |
 |---|---|---|---|
@@ -40,6 +40,19 @@ Newest first. Each entry says what was decided and why.
 | Drawn, High, before the trial and now | 1602 x 1248 | 8.8 to 9.1 ms in both | |
 
 The room has 75,464 triangles. The files in `assets/room` have 13.8 MB, and they are read only for this look. The fine light takes 17 minutes to calculate.
+
+**In a real window** on the same PC and day, with ten agents and High:
+
+| | Drawn look | Realistic look |
+|---|---|---|
+| Alone, recording with tools, full screen, full screen recording with tools | 60 pictures a second in each | 60 in each |
+| Longest time between two pictures in these parts | 17.8 ms | 17.5 ms |
+| Load of the graphics, full screen | 34 %, recording 42 % | 39 %, recording 49 % |
+| From the click until the room is there, three times | 276 to 284 ms | 1,042 to 1,136 ms |
+
+- **Memory:** in a hidden browser the drawn room needed about 670 to 720 MB for the whole browser, and the realistic one 1,190 to 1,440 MB. Most of it is on the graphics
+  card, which shares the memory of the computer here. After opening and closing it eight times nothing was left over. Smaller pictures can be looked at in part 2.
+- Medium is only a little faster than High on this computer. No weaker computer and no Mac has shown the room yet.
 
 ## 2027-01-02: A realistic, lively room, and what is seen when a tool runs (M9.5, STG-05, STG-10, STG-16)
 
